@@ -61,7 +61,7 @@ int main(int argc, char **argv) {
   ok(cine_imdb_matches(html, "tt1375666"), "IMDb confirmation accepts the same id");
   ok(!cine_imdb_matches(html, "tt15239678"), "IMDb confirmation rejects a different title");
   ok(cine_pick_trailer(html, url, sizeof url, &dur, name, sizeof name), "trailer list parsed");
-  ok(strstr(url, "/trailer/inception-inceputul-4893/") != NULL, "first clip of 1-4 min wins over the 54s teaser");
+  ok(strstr(url, "/trailer/inception-inceputul-5103/") != NULL, "latest trailer is the highest numeric id");
   ok(dur == 138, "duration 02:18 is 138 s");
   free(html);
 
@@ -73,8 +73,36 @@ int main(int argc, char **argv) {
   snprintf(path, sizeof path, "%s/trailer-inception.html", dir);
   html = read_all(path);
   ok(cine_iframe_url(html, iframe, sizeof iframe), "iframe URL extracted");
-  ok(!strcmp(iframe, "https://video.cinemagia.ro/if/265781&_ref=1&movie_id=34077&width=640&height=390&allowfullscreen=1&skip_ads=1&skip_related=1&config_name=cinemagia_videojs&embed_js=0&id=cinemagiaObject265781"),
-     "iframe keeps video id, movie_id and cinemagia_videojs config");
+  ok(!strcmp(iframe, "https://video.cinemagia.ro/if/265781"), "iframe keeps the video id and drops &_ref");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/autocomplete-clayface.json", dir);
+  js = read_all(path);
+  ok(cine_match_search(js, "Clayface", 2026, url, sizeof url), "Clayface 2026 matches autocomplete");
+  ok(!strcmp(url, "https://www.cinemagia.ro/filme/clayface-3324047/"), "escaped Clayface URL is unescaped and the query is stripped");
+  ok(cine_match_search(js, "Clayface", 0, url, sizeof url), "Clayface matches when Stremio has no year");
+  free(js);
+
+  snprintf(path, sizeof path, "%s/movie-clayface.html", dir);
+  html = read_all(path);
+  ok(cine_imdb_matches(html, "tt34890576"), "a Clayface page with no IMDb link still matches");
+  ok(cine_pick_trailer(html, url, sizeof url, &dur, name, sizeof name), "Clayface trailer list parsed");
+  ok(strstr(url, "/trailer/clayface-44875/") != NULL, "Clayface picks trailer 44875, the highest id");
+  ok(!strstr(url, "43585") && !strstr(url, "42205"), "Clayface does not keep an older trailer");
+  ok(dur == 101, "Clayface 44875 duration 01:41 is 101 s");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/trailer-clayface.html", dir);
+  html = read_all(path);
+  ok(cine_iframe_url(html, iframe, sizeof iframe), "Clayface iframe URL extracted");
+  ok(!strcmp(iframe, "https://video.cinemagia.ro/if/1rhacang3m"), "Clayface iframe drops &_ref and the rest");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/iframe-clayface.html", dir);
+  html = read_all(path);
+  ok(cine_pick_mp4(html, 0, mp4, sizeof mp4, alt, sizeof alt), "Clayface iframe yields an MP4");
+  ok(!strcmp(mp4, "https://content.video.imedia.ro/storage/movie/ca/ng/3m/1rhacang3m_mp4_360p_1790846382.mp4"),
+     "timestamped _mp4_360p_<ts>.mp4 is accepted");
   free(html);
 
   snprintf(path, sizeof path, "%s/iframe-360.html", dir);

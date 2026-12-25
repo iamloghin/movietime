@@ -449,7 +449,8 @@ void detail_paint_lib(void) {}
 #include "screens/player.h"
 static struct { unsigned tok, cineTok, gen; char type[16], id[SB_ID], name[256]; int busy, cine; } TR;
 static int meta_year_of(const cJSON *m) {
-  int y = (int)js_num(m, "year", 0); if (y) return y;
+  int y = (int)js_numstr(m, "year", 0); if (y) return y;
+  const char *ys = js_str(m, "year", ""); if (ys[0]) { y = atoi(ys); if (y) return y; }
   const char *ri = js_str(m, "releaseInfo", js_str(m, "released", "")); return ri[0] ? atoi(ri) : 0;
 }
 static void trailer_cancel_busy(void) {

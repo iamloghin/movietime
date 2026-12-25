@@ -7,8 +7,9 @@
 #include <string.h>
 
 static const char *fixDir;
-static int fails, hits, lastOk;
+static int fails, hits, lastOk, badHdr, badHost;
 static char lastUrl[2048], lastErr[64];
+static const char *DESK_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 static char *read_all(const char *path) {
   FILE *f = fopen(path, "rb"); if (!f) { fprintf(stderr, "missing %s\n", path); exit(2); }
@@ -21,9 +22,13 @@ static void ok(int cond, const char *msg) {
   else { printf("FAIL  %s\n", msg); fails++; }
 }
 static const char *fixture_for(const char *url) {
+  if (strstr(url, "HeaderAutocomplete") && strstr(url, "Clayface")) return "autocomplete-clayface.json";
   if (strstr(url, "HeaderAutocomplete")) return "autocomplete-inception.json";
+  if (strstr(url, "clayface-3324047")) return "movie-clayface.html";
   if (strstr(url, "/filme/")) return "movie-inception.html";
+  if (strstr(url, "clayface-44875")) return "trailer-clayface.html";
   if (strstr(url, "/trailer/")) return "trailer-inception.html";
+  if (strstr(url, "/if/1rhacang3m")) return "iframe-clayface.html";
   if (strstr(url, "video.cinemagia.ro/if/")) return "iframe-360.html";
   return NULL;
 }
@@ -31,7 +36,8 @@ static const char *fixture_for(const char *url) {
 typedef struct { char *url; NetCb cb; void *ud; } QReq;
 static QReq qq[16]; static int nq;
 unsigned net_get_hdr(const char *url, const char *extraHeader, NetCb cb, void *ud) {
-  (void)extraHeader;
+  if (!extraHeader || !strstr(extraHeader, DESK_UA) || strstr(extraHeader, "Android") || strstr(extraHeader, "Mobile")) badHdr = 1;
+  if (!url || strstr(url, "m.cinemagia.ro") || (strstr(url, "cinemagia.ro") && !strstr(url, "www.cinemagia.ro") && !strstr(url, "video.cinemagia.ro"))) badHost = 1;
   if (nq >= 16) { fprintf(stderr, "queue full\n"); exit(2); }
   qq[nq].url = strdup(url); qq[nq].cb = cb; qq[nq].ud = ud; nq++;
   return 1;
@@ -74,6 +80,16 @@ int main(int argc, char **argv) {
   cine_find("", 0, "", 0, on_cine, NULL);
   cine_tick();
   ok(hits == 1 && !strcmp(lastErr, "unavailable"), "empty title still delivers a failure on the tick");
+
+  hits = 0; lastOk = 0; lastUrl[0] = 0;
+  cine_find("Clayface", 2026, "tt34890576", 0, on_cine, NULL);
+  pump();
+  cine_tick();
+  ok(hits == 1 && lastOk, "Clayface lookup delivers a trailer");
+  ok(!strcmp(lastUrl, "https://content.video.imedia.ro/storage/movie/ca/ng/3m/1rhacang3m_mp4_360p_1790846382.mp4"),
+     "Clayface delivers the latest trailer MP4");
+  ok(!badHdr, "every Cinemagia request sends the desktop User-Agent");
+  ok(!badHost, "Cinemagia requests stay on www/video, never the mobile host");
 
   hits = 0;
   unsigned tok = cine_find("Inception", 2010, "tt1375666", 0, on_cine, NULL);

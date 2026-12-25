@@ -4,7 +4,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 CA="$ROOT/assets/cacert.pem"
-UA_CH='Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36'
+UA_CH='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
 UA_APP='StremioOrigin/0.1 (Android; phone)'
 fail=0
 say() { printf '%s\n' "$*"; }
@@ -40,6 +40,35 @@ PY
     200*video/mp4*|206*video/mp4*) say "ok  Cinemagia MP4 reachable without Referer, app player UA" ;;
     *) say "FAIL  Cinemagia MP4 $code"; fail=1 ;;
   esac
+fi
+
+say "== Clayface latest trailer iframe + timestamped MP4 =="
+CIF='https://video.cinemagia.ro/if/1rhacang3m'
+cif=$(curl -sS -o /tmp/cine-live-clay.html -w '%{http_code}' --cacert "$CA" -A "$UA_CH" -H 'Referer: https://www.cinemagia.ro/' --max-time 20 "$CIF")
+if [ "$cif" != 200 ] || ! grep -q '1rhacang3m_mp4_.*\.mp4' /tmp/cine-live-clay.html; then
+  say "FAIL  Clayface iframe HTTP $cif or missing timestamped MP4"; fail=1
+else
+  python3 - <<'PY' || fail=1
+import re
+from pathlib import Path
+t = Path('/tmp/cine-live-clay.html').read_text(errors='replace')
+urls = re.findall(r'https://[^"\']+\.mp4', t)
+print('clayface iframe mp4s', len(urls))
+for u in urls:
+    print(u)
+if not any('1rhacang3m_mp4_' in u and u.endswith('.mp4') for u in urls):
+    raise SystemExit(1)
+Path('/tmp/cine-live-clay-mp4s.txt').write_text('\n'.join(urls) + '\n')
+PY
+  while IFS= read -r cmp4; do
+    [ -n "$cmp4" ] || continue
+    ccode=$(curl -sS -o /dev/null -w '%{http_code} %{content_type}' --cacert "$CA" -A "$UA_APP" --max-time 20 -L -r 0-1023 "$cmp4")
+    say "Clayface MP4 range $cmp4 -> $ccode"
+    case "$ccode" in
+      200*video/mp4*|206*video/mp4*) say "ok  Clayface timestamped MP4 reachable" ;;
+      *) say "FAIL  Clayface MP4 $ccode"; fail=1 ;;
+    esac
+  done < /tmp/cine-live-clay-mp4s.txt
 fi
 
 say "== classic IMDb trailer =="

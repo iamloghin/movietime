@@ -18,17 +18,18 @@ int  cine_match_search_n(const char *json, const char *title, int year, char url
 
 /* First IMDb title id on a Cinemagia page ("tt" + digits). */
 int  cine_page_imdb(const char *html, char *out, size_t cap);
-/* 1 when want is empty, or the page carries that same id */
+/* 1 when want is empty, the page carries that same id, or the page has no IMDb id yet */
 int  cine_imdb_matches(const char *html, const char *want);
 
-/* trailer_holder list: first clip of 60-240 s, else the first clip. Duration in seconds (0 unknown). */
+/* trailer_holder list: the latest clip, the highest numeric -<id>/. Falls back to the first holder.
+   Duration in seconds (0 unknown). */
 int  cine_pick_trailer(const char *html, char *url, size_t cap, int *duration, char *name, size_t ncap);
 
-/* Trailer page iframe: https://video.cinemagia.ro/if/<id>&... */
+/* Trailer page iframe: https://video.cinemagia.ro/if/<id>  (&_ref=... and ?query stripped) */
 int  cine_iframe_url(const char *html, char *url, size_t cap);
 
-/* iframe <source> MP4s. lowQuality prefers 360p; otherwise the sharpest (720p, then 360p, then any MP4).
-   alt gets the other cut when there is one. */
+/* iframe MP4s, including timestamped names. lowQuality prefers 360p; otherwise the sharpest
+   (720p, then 360p, then any https .mp4). alt gets the other cut when there is one. */
 int  cine_pick_mp4(const char *html, int lowQuality, char *url, size_t cap, char *alt, size_t acap);
 
 /* 1 Cinemagia, 2 classic IMDb/YouTube, 0 neither */

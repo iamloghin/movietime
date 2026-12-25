@@ -9,7 +9,8 @@
 #include <ctype.h>
 #include <time.h>
 
-#define CINE_UA "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.6778.135 Mobile Safari/537.36"
+/* Desktop Chrome: a mobile UA makes www.cinemagia.ro redirect to m.cinemagia.ro, whose HTML has no trailer_holder. */
+#define CINE_UA "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 #define CINE_HDR "User-Agent: " CINE_UA "\nAccept: text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8\nAccept-Language: ro-RO,ro;q=0.9,en-US;q=0.8,en;q=0.7\nReferer: https://www.cinemagia.ro/"
 
 static void cpy(char *d, size_t cap, const char *s) { snprintf(d, cap, "%s", s ? s : ""); }
@@ -61,6 +62,26 @@ static void urlenc(const char *s, char *out, size_t cap) {
   out[o] = 0;
 }
 static void strip_query(char *url) { char *q = strchr(url, '?'); if (q) *q = 0; char *h = strchr(url, '#'); if (h) *h = 0; }
+static void unescape_slashes(char *url) {
+  char *w = url;
+  for (char *r = url; r && *r; ) {
+    if (r[0] == '\\' && r[1] == '/') { *w++ = '/'; r += 2; }
+    else *w++ = *r++;
+  }
+  if (url) *w = 0;
+}
+static void canon_movie_url(char *url, size_t cap) {
+  unescape_slashes(url);
+  strip_query(url);
+  if (!strncmp(url, "https://m.cinemagia.ro/", 23) || !strncmp(url, "http://m.cinemagia.ro/", 22)) {
+    char tmp[512]; const char *path = strstr(url, ".ro/");
+    snprintf(tmp, sizeof tmp, "https://www.cinemagia.ro%s", path ? path + 3 : "/");
+    cpy(url, cap, tmp);
+  } else if (!strncmp(url, "//m.cinemagia.ro/", 17)) {
+    char tmp[512]; snprintf(tmp, sizeof tmp, "https://www.cinemagia.ro%s", url + 16);
+    cpy(url, cap, tmp);
+  }
+}
 static void html_amp(char *s) {
   char *w = s;
   for (char *r = s; *r; ) {
@@ -100,8 +121,8 @@ int cine_match_search_n(const char *json, const char *title, int year, char urls
     if (year > 0 && y > 0) {
       int d = y - year; if (d < 0) d = -d;
       if (d == 0) sc += 30; else if (d == 1) sc += 10; else continue;
-    }
-    if (nh < 12) { hit[nh].sc = sc; cpy(hit[nh].url, sizeof hit[nh].url, u); strip_query(hit[nh].url); nh++; }
+    } /* year missing on either side: the title match still stands */
+    if (nh < 12) { hit[nh].sc = sc; cpy(hit[nh].url, sizeof hit[nh].url, u); canon_movie_url(hit[nh].url, sizeof hit[nh].url); nh++; }
   }
   for (int i = 1; i < nh; i++) { Hit x = hit[i]; int k = i - 1; while (k >= 0 && hit[k].sc < x.sc) { hit[k + 1] = hit[k]; k--; } hit[k + 1] = x; }
   int n = 0;
@@ -142,7 +163,7 @@ int cine_page_imdb(const char *html, char *out, size_t cap) {
 }
 int cine_imdb_matches(const char *html, const char *want) {
   if (!want || !want[0]) return 1;
-  char got[24]; if (!cine_page_imdb(html, got, sizeof got)) return 0;
+  char got[24]; if (!cine_page_imdb(html, got, sizeof got)) return 1; /* upcoming pages can lack an IMDb link: the title match already chose this page */
   return !strcmp(got, want);
 }
 
@@ -154,6 +175,16 @@ static int parse_dur(const char *s) {
 }
 static int listing_trailer(const char *url) {
   return strstr(url, "/trailer/filme-noi") || strstr(url, "/trailer/ultimele-adaugate") || strstr(url, "/trailer/?") || !strstr(url, "/trailer/");
+}
+/* trailing -<digits> before the final slash: clayface-44875 -> 44875 */
+static int trailer_num_id(const char *url) {
+  if (!url) return 0;
+  const char *end = url + strlen(url);
+  while (end > url && (end[-1] == '/' || end[-1] == '?' || end[-1] == '#')) end--;
+  const char *p = end;
+  while (p > url && p[-1] >= '0' && p[-1] <= '9') p--;
+  if (p == end || p == url || p[-1] != '-') return 0;
+  return atoi(p);
 }
 static int grab_href(const char *blk, char *url, size_t cap) {
   const char *h = strstr(blk, "href=\""); if (!h) h = strstr(blk, "href='"); if (!h) return 0;
@@ -167,7 +198,8 @@ static int grab_href(const char *blk, char *url, size_t cap) {
 int cine_pick_trailer(const char *html, char *url, size_t cap, int *duration, char *name, size_t ncap) {
   if (url && cap) url[0] = 0; if (duration) *duration = 0; if (name && ncap) name[0] = 0;
   if (!html || !url || cap < 8) return 0;
-  char first[512] = "", firstName[128] = ""; int firstDur = 0;
+  char first[512] = "", firstName[128] = "", best[512] = "", bestName[128] = "";
+  int firstDur = 0, bestDur = 0, bestId = 0;
   const char *p = html;
   while ((p = strstr(p, "trailer_holder"))) {
     const char *end = strstr(p, "</div>"); if (!end) end = p + 900;
@@ -177,12 +209,11 @@ int cine_pick_trailer(const char *html, char *url, size_t cap, int *duration, ch
     if (d) { const char *gt = strchr(d, '>'); if (gt) dur = parse_dur(gt + 1); }
     char nm[128] = ""; const char *t = strstr(blk, "title=\""); if (t) { t += 7; const char *te = strchr(t, '"'); if (te) { size_t ln = (size_t)(te - t); if (ln >= sizeof nm) ln = sizeof nm - 1; memcpy(nm, t, ln); nm[ln] = 0; } }
     if (!first[0]) { cpy(first, sizeof first, href); firstDur = dur; cpy(firstName, sizeof firstName, nm); }
-    if (dur >= 60 && dur <= 240) {
-      cpy(url, cap, href); if (duration) *duration = dur; if (name && ncap) cpy(name, ncap, nm[0] ? nm : "Trailer");
-      return 1;
-    }
+    int id = trailer_num_id(href);
+    if (id > bestId) { bestId = id; cpy(best, sizeof best, href); bestDur = dur; cpy(bestName, sizeof bestName, nm); }
     p += 14;
   }
+  if (bestId > 0) { cpy(url, cap, best); if (duration) *duration = bestDur; if (name && ncap) cpy(name, ncap, bestName[0] ? bestName : "Trailer"); return 1; }
   if (first[0]) { cpy(url, cap, first); if (duration) *duration = firstDur; if (name && ncap) cpy(name, ncap, firstName[0] ? firstName : "Trailer"); return 1; }
   return 0;
 }
@@ -200,7 +231,10 @@ int cine_iframe_url(const char *html, char *url, size_t cap) {
   for (char *e = url; *e; e++) if (*e == '"' || *e == '\'' || *e == ' ' || *e == '<' || *e == '>') { *e = 0; break; }
   html_amp(url);
   const char *live = strstr(url, "https://video.cinemagia.ro/if/"); if (live && live != url) memmove(url, live, strlen(live) + 1);
-  return strstr(url, "video.cinemagia.ro/if/") != NULL;
+  /* /if/1rhacang3m&_ref=1&... : the player address is the id alone */
+  char *id = strstr(url, "/if/");
+  if (id) { id += 4; for (char *e = id; *e; e++) if (*e == '&' || *e == '?') { *e = 0; break; } }
+  return strstr(url, "video.cinemagia.ro/if/") != NULL && id && id[0];
 }
 
 static int res_of_src(const char *tag, const char *src) {
@@ -211,7 +245,20 @@ static int res_of_src(const char *tag, const char *src) {
   if (strstr(src, "_480p")) return 480;
   if (strstr(src, "_360p")) return 360;
   if (strstr(src, "_mp4.mp4")) return 360; /* older cuts: one MP4, treated as the 360p source */
-  return 0;
+  return 1; /* any other .mp4, including timestamped names with no resolution tag */
+}
+static int is_mp4_url(const char *src) {
+  if (!src || strncmp(src, "https://", 8)) return 0;
+  const char *m = strstr(src, ".mp4"); if (!m) return 0;
+  return m[4] == 0 || m[4] == '?' || m[4] == '&' || m[4] == '"' || m[4] == '\'';
+}
+static void consider_mp4(const char *tag, const char *src, char *best, char *second, char *low, int *bestR, int *secondR, int *lowR) {
+  if (!is_mp4_url(src)) return;
+  int r = res_of_src(tag ? tag : "", src);
+  if (r > *bestR) { if (best[0]) { cpy(second, 2048, best); *secondR = *bestR; } cpy(best, 2048, src); *bestR = r; }
+  else if (r > *secondR && strcmp(src, best)) { cpy(second, 2048, src); *secondR = r; }
+  if (r > 0 && r < *lowR) { cpy(low, 2048, src); *lowR = r; }
+  else if (!low[0]) { cpy(low, 2048, src); *lowR = r; }
 }
 int cine_pick_mp4(const char *html, int lowQuality, char *url, size_t cap, char *alt, size_t acap) {
   if (url && cap) url[0] = 0; if (alt && acap) alt[0] = 0;
@@ -226,16 +273,18 @@ int cine_pick_mp4(const char *html, int lowQuality, char *url, size_t cap, char 
       s += 5; const char *e = strchr(s, q);
       if (e) {
         char src[2048]; size_t ln = (size_t)(e - s); if (ln >= sizeof src) ln = sizeof src - 1; memcpy(src, s, ln); src[ln] = 0; html_amp(src);
-        if (strstr(src, ".mp4") && strstr(src, "imedia.ro")) {
-          int r = res_of_src(tag, src);
-          if (r > bestR) { if (best[0]) { cpy(second, sizeof second, best); secondR = bestR; } cpy(best, sizeof best, src); bestR = r; }
-          else if (r > secondR && strcmp(src, best)) { cpy(second, sizeof second, src); secondR = r; }
-          if (r > 0 && r < lowR) { cpy(low, sizeof low, src); lowR = r; }
-          else if (!low[0]) { cpy(low, sizeof low, src); lowR = r; }
-        }
+        consider_mp4(tag, src, best, second, low, &bestR, &secondR, &lowR);
       }
     }
     p = end + 1;
+  }
+  if (!best[0]) { /* some iframes put the MP4 outside a <source> tag */
+    for (p = html; (p = strstr(p, "https://")); p++) {
+      char src[2048]; size_t ln = 0;
+      while (p[ln] && p[ln] != '"' && p[ln] != '\'' && p[ln] != ' ' && p[ln] != '<' && p[ln] != '>' && ln + 1 < sizeof src) ln++;
+      memcpy(src, p, ln); src[ln] = 0; html_amp(src);
+      consider_mp4("", src, best, second, low, &bestR, &secondR, &lowR);
+    }
   }
   if (!best[0]) return 0;
   if (lowQuality && low[0]) { cpy(url, cap, low); if (alt && acap && best[0] && strcmp(best, low)) cpy(alt, acap, best); }
@@ -326,6 +375,7 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
 }
 static void ask_movie(CJob *j) {
   cpy(j->page, sizeof j->page, j->cand[j->icand]);
+  canon_movie_url(j->page, sizeof j->page);
   cine_get(j->page, on_movie, j);
 }
 static void on_search(int st, const unsigned char *body, size_t len, void *ud) {
