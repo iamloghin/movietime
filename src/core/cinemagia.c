@@ -261,6 +261,8 @@ static void c_unref(CJob *j) {
 }
 static void c_finish(CJob *j, int ok, const char *err) {
   if (j->sent) return; j->sent = 1; j->ok = ok; cpy(j->err, sizeof j->err, err ? err : ""); j->deliver = 1;
+  j->refs++; /* held until cine_tick delivers, as trailer send() does */
+  fprintf(stderr, "[cine] %s: %s %s\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "found" : "miss", ok ? j->out.url : j->err);
 }
 static void c_deliver(CJob *j) {
   j->deliver = 0;
@@ -272,10 +274,14 @@ static void on_trailer_page(int st, const unsigned char *body, size_t len, void 
 static void on_movie(int st, const unsigned char *body, size_t len, void *ud);
 static void on_search(int st, const unsigned char *body, size_t len, void *ud);
 static void ask_movie(CJob *j);
-static void cine_get(const char *url, NetCb cb, CJob *j) { j->refs++; net_get_hdr(url, CINE_HDR, cb, j); }
+static void cine_get(const char *url, NetCb cb, CJob *j) {
+  fprintf(stderr, "[cine] GET %.180s\n", url ? url : "");
+  j->refs++; net_get_hdr(url, CINE_HDR, cb, j);
+}
 
 static void on_iframe(int st, const unsigned char *body, size_t len, void *ud) {
-  CJob *j = ud; (void)len;
+  CJob *j = ud;
+  fprintf(stderr, "[cine] iframe status %d bytes %zu\n", st, len);
   if (!j->cancelled && st >= 200 && st < 300 && body) {
     char mp4[2048], alt[2048];
     if (cine_pick_mp4((const char *)body, j->lq, mp4, sizeof mp4, alt, sizeof alt)) {
@@ -294,14 +300,16 @@ static void on_iframe(int st, const unsigned char *body, size_t len, void *ud) {
   c_finish(j, 0, st <= 0 ? "unavailable" : "no mp4"); c_unref(j);
 }
 static void on_trailer_page(int st, const unsigned char *body, size_t len, void *ud) {
-  CJob *j = ud; (void)len;
+  CJob *j = ud;
+  fprintf(stderr, "[cine] trailer page status %d bytes %zu\n", st, len);
   if (!j->cancelled && st >= 200 && st < 300 && body && cine_iframe_url((const char *)body, j->iframe, sizeof j->iframe)) {
     cine_get(j->iframe, on_iframe, j); c_unref(j); return;
   }
   c_finish(j, 0, "no iframe"); c_unref(j);
 }
 static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
-  CJob *j = ud; (void)len;
+  CJob *j = ud;
+  fprintf(stderr, "[cine] title page status %d bytes %zu\n", st, len);
   if (j->cancelled) { c_unref(j); return; }
   if (st >= 200 && st < 300 && body && cine_imdb_matches((const char *)body, j->imdb)) {
     char turl[512], tname[128]; int dur = 0;
@@ -321,7 +329,8 @@ static void ask_movie(CJob *j) {
   cine_get(j->page, on_movie, j);
 }
 static void on_search(int st, const unsigned char *body, size_t len, void *ud) {
-  CJob *j = ud; (void)len;
+  CJob *j = ud;
+  fprintf(stderr, "[cine] autocomplete status %d bytes %zu\n", st, len);
   if (j->cancelled) { c_unref(j); return; }
   if (st >= 200 && st < 300 && body) j->ncand = cine_match_search_n((const char *)body, j->name, j->year, j->cand, 4);
   if (j->ncand > 0) { j->icand = 0; ask_movie(j); c_unref(j); return; }
@@ -332,6 +341,7 @@ unsigned cine_find(const char *name, int year, const char *imdb, int lowQuality,
   CJob *j = calloc(1, sizeof *j); j->tok = nextCTok++; j->cb = cb; j->ud = ud; j->refs = 1; j->lq = !!lowQuality;
   j->year = year; cpy(j->name, sizeof j->name, name); cpy(j->imdb, sizeof j->imdb, imdb);
   j->deadline = now_s() + 16; j->next = cjobs; cjobs = j;
+  fprintf(stderr, "[cine] lookup \"%s\" year %d imdb %s lang %s\n", j->name, year, j->imdb[0] ? j->imdb : "-", i18n_lang());
   if (!name || !name[0]) { c_finish(j, 0, "unavailable"); unsigned tok = j->tok; c_unref(j); return tok; }
   char enc[400], url[560]; urlenc(name, enc, sizeof enc);
   snprintf(url, sizeof url, "https://www.cinemagia.ro/dispatcher.php?controller=HeaderAutocomplete&q=%s", enc);
@@ -345,7 +355,7 @@ void cine_tick(void) {
   for (CJob *j = cjobs, *n; j; j = n) {
     j->refs++;
     if (!j->sent && t >= j->deadline) c_finish(j, 0, "timeout");
-    if (j->deliver) c_deliver(j);
+    if (j->deliver) { c_deliver(j); c_unref(j); } /* the ref c_finish took */
     n = j->next; c_unref(j);
   }
 }

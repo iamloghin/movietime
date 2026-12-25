@@ -3005,12 +3005,18 @@ void player_tick(float dt) {
   if (liveLoadAt > 0 && live_title() && !P.isTrailer && P.started && !P.live && !P.failed && !video_live() && now_() - liveLoadAt > (getenv("SB_LIVE_WAIT") ? atof(getenv("SB_LIVE_WAIT")) : LIVE_START_WAIT) + liveExtra + (video_load_completed() ? 6 : 0)) {
     liveLoadAt = 0; fprintf(stderr, "[player] the channel's stream did not start in %.0f s (%.0f s more for a held decoder)\n", LIVE_START_WAIT, liveExtra); if (liveExtra <= 0 && !video_load_completed()) live_host_failed(P.url); fail(T("This channel isn't answering right now")); vs = video_state(); }
   if (vs == VID_ERROR && !P.failed && P.started && P.relay[0] && !P.relayOff) { P.relayOff = 1; hproxy_tap_off(P.relay); fprintf(stderr, "[player] error through the relay: the file straight\n"); video_load(P.url); tv_text_again(); vs = video_state(); } /* (as before the relay) */
-  if (vs == VID_ERROR && !P.failed && P.started) { if (P.alt[0] && !P.altTried) { P.altTried = 1; fprintf(stderr, "[player] error, the fallback URL\n");
+  if (vs == VID_ERROR && !P.failed && P.started) { if (P.alt[0] && !P.altTried) { P.altTried = 1; fprintf(stderr, "[player] error, the fallback URL %.160s\n", P.alt);
       if (P.isTrailer && trUsingCine && trSrc.classicUrl[0] && !strcmp(P.alt, trSrc.classicUrl)) { trUsingCine = 0; trailer_apply_subs(1); }
       video_load(P.alt); tv_text_again(); }
     else if (P.isTrailer && trUsingCine && trSrc.classicUrl[0] && strcmp(P.url, trSrc.classicUrl)) { /* Cinemagia (and its lower MP4) failed: the classic cut */
       trUsingCine = 0; trailer_apply_subs(1); snprintf(P.url, sizeof P.url, "%s", trSrc.classicUrl); snprintf(P.alt, sizeof P.alt, "%s", trSrc.classicAlt); P.altTried = 0;
       P.isHls = strstr(P.url, ".m3u8") != NULL; fprintf(stderr, "[player] Cinemagia failed, the IMDb / YouTube trailer\n"); video_load(P.url); tv_text_again(); }
+#ifdef SB_PHONE
+    else if (P.isTrailer && trUsingCine) { /* Romanian chooser: Cinemagia was picked alone, offer Original */
+      fprintf(stderr, "[player] Cinemagia trailer failed to load: %s\n", video_error());
+      fail(T("Cinemagia trailer failed to load"));
+      { extern void phone_trailer_cine_failed(void); phone_trailer_cine_failed(); } }
+#endif
     else { if (!P.errAt) P.errAt = now_(); if (!P.sizeTok || P.sizeAns || now_() - P.errAt > 4) fail(fail_reason()); } } /* the first URL failed: the same file the other way; the reason waits for the server's answer (4 s at most) */
   /* a channel that loaded and shows no picture 12 s on (it answers, then nothing: a dead origin behind a CDN, a key
      refused, a playlist that never moves): its next stream, as an error would; the preview gives up the same way */

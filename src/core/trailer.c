@@ -469,70 +469,6 @@ unsigned trailer_find(const char *imdbId, const char *ytIds, int lowQuality, Tra
   unsigned tok = j->tok; job_unref(j); /* the start's own ref */
   return tok;
 }
-/* Romanian UI: Cinemagia first, IMDb / YouTube kept for the fallback and the player's switch */
-typedef struct Pair {
-  unsigned tok, classicTok, cineTok; int cancelled, refs, lq, deliver;
-  int gotCine, gotClassic, cineOk, classicOk;
-  Trailer cine, classic; TrailerCb cb; void *ud;
-  struct Pair *next;
-} Pair;
-static Pair *pairs; static unsigned nextPair = 0x40000000u;
-static void pair_unref(Pair *p) {
-  if (--p->refs > 0) return;
-  for (Pair **pp = &pairs; *pp; pp = &(*pp)->next) if (*pp == p) { *pp = p->next; break; }
-  free(p);
-}
-static void pair_deliver(Pair *p) {
-  p->deliver = 0;
-  if (p->cancelled || !p->cb) return;
-  int pick = cine_choose(p->cineOk, p->classicOk);
-  if (pick == 1) {
-    Trailer t = p->cine;
-    cpy(t.cineUrl, sizeof t.cineUrl, t.url);
-    if (p->classicOk) {
-      cpy(t.classicUrl, sizeof t.classicUrl, p->classic.url);
-      cpy(t.classicAlt, sizeof t.classicAlt, p->classic.alt);
-      cpy(t.classicMime, sizeof t.classicMime, p->classic.mime);
-      t.nClassicSubs = p->classic.nsubs; if (t.nClassicSubs) memcpy(t.classicSubs, p->classic.subs, t.nClassicSubs * sizeof *t.classicSubs);
-      /* playback of the Cinemagia MP4 fails: the classic URL is the player's fallback */
-      if (!t.alt[0]) cpy(t.alt, sizeof t.alt, p->classic.url);
-      else if (p->classic.url[0] && strcmp(t.alt, p->classic.url)) { /* keep the Cinemagia lower MP4 as alt; classic stays on classicUrl */ }
-    }
-    p->cb(&t, NULL, p->ud); return;
-  }
-  if (pick == 2) {
-    Trailer t = p->classic;
-    cpy(t.classicUrl, sizeof t.classicUrl, t.url); cpy(t.classicAlt, sizeof t.classicAlt, t.alt); cpy(t.classicMime, sizeof t.classicMime, t.mime);
-    t.nClassicSubs = t.nsubs; if (t.nsubs) memcpy(t.classicSubs, t.subs, t.nsubs * sizeof *t.classicSubs);
-    p->cb(&t, NULL, p->ud); return;
-  }
-  p->cb(NULL, "unavailable", p->ud);
-}
-static void pair_maybe(Pair *p) { if (p->gotCine && p->gotClassic && !p->deliver) p->deliver = 1; }
-static void on_pair_cine(const Trailer *t, const char *err, void *ud) {
-  Pair *p = ud; (void)err; p->cineTok = 0; p->gotCine = 1;
-  if (t && t->url[0]) { p->cine = *t; p->cineOk = 1; }
-  pair_maybe(p); pair_unref(p);
-}
-static void on_pair_classic(const Trailer *t, const char *err, void *ud) {
-  Pair *p = ud; (void)err; p->classicTok = 0; p->gotClassic = 1;
-  if (t && t->url[0]) { p->classic = *t; p->classicOk = 1; }
-  pair_maybe(p); pair_unref(p);
-}
-static int meta_year(const cJSON *meta) {
-  int y = (int)js_num(meta, "year", 0); if (y) return y;
-  const char *ri = js_str(meta, "releaseInfo", js_str(meta, "released", "")); return ri[0] ? atoi(ri) : 0;
-}
-static unsigned trailer_find_ro(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud) {
-  Pair *p = calloc(1, sizeof *p); p->tok = nextPair++; p->cb = cb; p->ud = ud; p->lq = !!lowQuality; p->refs = 1; p->next = pairs; pairs = p;
-  char imdb[24], yt[128]; trailer_imdb_id(meta, id, imdb, sizeof imdb); trailer_yt_ids(meta, yt, sizeof yt);
-  const char *name = js_str(meta, "name", "");
-  p->refs++; p->cineTok = cine_find(name, meta_year(meta), imdb, lowQuality, on_pair_cine, p);
-  if (imdb[0] || yt[0]) { p->refs++; p->classicTok = trailer_find(imdb, yt, lowQuality, on_pair_classic, p); }
-  else { p->gotClassic = 1; pair_maybe(p); }
-  unsigned tok = p->tok; pair_unref(p); return tok;
-}
-
 unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, TrailerCb cb, void *ud) {
   /* an addon's trailer given as a plain video address (a stream with a url, not a YouTube id): played as it is */
   { const cJSON *ts = js_arr(meta, "trailerStreams"), *t; if (ts) cJSON_ArrayForEach(t, ts) { const char *u = js_str(t, "url", "");
@@ -542,8 +478,9 @@ unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, Tr
       cJSON_AddStringToObject(o, hls ? "hls" : "url", u); if (hls) cJSON_AddStringToObject(o, "url", u);
       cJSON_AddStringToObject(o, "name", js_str(t, "title", js_str(t, "name", "Trailer"))); cJSON_AddStringToObject(o, "source", "addon");
       j->out = o; fprintf(stderr, "[trailer] %s -> the addon's own address\n", id ? id : ""); return j->tok; } }
-  if (cine_wanted() && meta && js_str(meta, "name", "")[0]) return trailer_find_ro(meta, id, lowQuality, cb, ud);
+  /* Original / classic path: IMDb then YouTube. Romanian Cinemagia is chosen in the Trailer sheet, not here. */
   char imdb[24], yt[128]; trailer_imdb_id(meta, id, imdb, sizeof imdb); trailer_yt_ids(meta, yt, sizeof yt);
+  fprintf(stderr, "[trailer] classic lookup id=%s imdb=%s yt=%s lang=%s\n", id ? id : "", imdb[0] ? imdb : "-", yt[0] ? yt : "-", i18n_lang());
   if (!imdb[0] && !yt[0]) { /* nothing to look up: the answer still comes on a tick */
     Job *j = calloc(1, sizeof *j); j->tok = nextTok++; j->cb = cb; j->ud = ud; j->sent = 1; j->out = err_obj("unavailable"); j->deliver = 1; j->refs = 1; j->next = jobs; jobs = j;
     return j->tok; }
@@ -551,16 +488,10 @@ unsigned trailer_find_meta(const cJSON *meta, const char *id, int lowQuality, Tr
 }
 void trailer_cancel(unsigned tok) {
   for (Job *j = jobs; j; j = j->next) if (j->tok == tok) j->cancelled = 1;
-  for (Pair *p = pairs; p; p = p->next) if (p->tok == tok) { p->cancelled = 1; if (p->classicTok) trailer_cancel(p->classicTok); if (p->cineTok) cine_cancel(p->cineTok); }
 }
 void trailer_tick(void) {
   cine_tick();
   double t = now_s();
-  for (Pair *p = pairs, *n; p; p = n) {
-    p->refs++;
-    if (p->deliver) { pair_deliver(p); p->refs--; }
-    n = p->next; pair_unref(p);
-  }
   if (!jobs) return;
   for (Job *j = jobs, *n; j; j = n) {
     j->refs++; /* nothing below may free it while it is looked at */

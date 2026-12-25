@@ -445,24 +445,91 @@ void detail_paint_lib(void) {}
 
 /* ---- a title's trailer in the player (the Trailer action, the held card's menu): as the TV's title page does ---- */
 #include "core/trailer.h"
+#include "core/cinemagia.h"
 #include "screens/player.h"
-static struct { unsigned tok; char type[16], id[SB_ID]; int busy; } TR;
-static void on_trailer(const Trailer *t, const char *err, void *ud) {
-  (void)err; (void)ud; TR.busy = 0; TR.tok = 0;
-  fprintf(stderr, "[trailer] found: %s, the player %s\n", t ? "yes" : "no", player_waiting() ? "waits" : "does not wait");
-  if (!player_waiting()) return;
-  if (!t) { player_close(); toast(T("No trailer available"), 2600, NULL); return; }
+static struct { unsigned tok, cineTok, gen; char type[16], id[SB_ID], name[256]; int busy, cine; } TR;
+static int meta_year_of(const cJSON *m) {
+  int y = (int)js_num(m, "year", 0); if (y) return y;
+  const char *ri = js_str(m, "releaseInfo", js_str(m, "released", "")); return ri[0] ? atoi(ri) : 0;
+}
+static void trailer_cancel_busy(void) {
+  if (TR.tok) trailer_cancel(TR.tok);
+  if (TR.cineTok) cine_cancel(TR.cineTok);
+  TR.tok = TR.cineTok = 0;
+}
+static void play_found(const Trailer *t) {
   Stream s; memset(&s, 0, sizeof s); snprintf(s.url, sizeof s.url, "%s", t->url); snprintf(s.name, sizeof s.name, "%s", T(t->name[0] ? t->name : "Trailer"));
   if (t->alt[0]) player_fallback(t->alt);
   player_trailer_subs(t->subs, t->nsubs);
   player_trailer_sources(t);
+  fprintf(stderr, "[trailer] play source=%s url=%.180s\n", t->source[0] ? t->source : "?", t->url);
   app_play(&s, "other", TR.id, TR.id, 0);
 }
-static void trailer_go(const cJSON *m) { TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL); }
-static void on_trailer_meta(cJSON *m, void *ud) { if ((unsigned)(uintptr_t)ud != 1 || !TR.busy) return; trailer_go(m); }
-void detail_trailer(const char *type, const char *id, const char *name) {
-  (void)name; if (TR.busy && TR.tok) trailer_cancel(TR.tok);
-  snprintf(TR.type, sizeof TR.type, "%s", type); snprintf(TR.id, sizeof TR.id, "%s", id); TR.busy = 1; TR.tok = 0;
-  player_prepare("other", id, id, T("Trailer"));
-  cJSON *m = sb_meta_cached(type, id); if (m) trailer_go(m); else sb_meta(type, id, on_trailer_meta, (void *)(uintptr_t)1);
+static void on_orig_pick(int i);
+static void start_classic(void);
+static void offer_original(const char *why) {
+  const char *lines[1] = { T("Play Original") };
+  fprintf(stderr, "[trailer] %s: offering Original\n", why ? why : "cinemagia failed");
+  toast(T(why ? why : "No Cinemagia trailer"), 2800, NULL);
+  choices_open(T(why ? why : "No Cinemagia trailer"), lines, 1, -1, on_orig_pick);
 }
+static void on_trailer(const Trailer *t, const char *err, void *ud) {
+  (void)ud; TR.busy = 0; TR.tok = 0;
+  fprintf(stderr, "[trailer] classic %s%s%s, the player %s\n", t ? "yes" : "no", err ? " err=" : "", err ? err : "", player_waiting() ? "waits" : "does not wait");
+  if (!player_waiting()) return;
+  if (!t) { player_close(); toast(T("No trailer available"), 2600, NULL); return; }
+  play_found(t);
+}
+static void on_cine(const Trailer *t, const char *err, void *ud) {
+  (void)ud; TR.busy = 0; TR.cineTok = 0;
+  fprintf(stderr, "[trailer] cinemagia %s%s%s, the player %s\n", t ? "yes" : "no", err ? " err=" : "", err ? err : "", player_waiting() ? "waits" : "does not wait");
+  if (!player_waiting()) return;
+  if (!t) { player_close(); offer_original("No Cinemagia trailer"); return; }
+  Trailer play = *t;
+  snprintf(play.cineUrl, sizeof play.cineUrl, "%s", play.url);
+  play.classicUrl[0] = 0; play.classicAlt[0] = 0;
+  play_found(&play);
+}
+static void cine_go(const cJSON *m) {
+  const char *name = js_str(m, "name", TR.name);
+  char imdb[24]; trailer_imdb_id(m, TR.id, imdb, sizeof imdb);
+  fprintf(stderr, "[trailer] cinemagia lookup name=\"%s\" year=%d imdb=%s\n", name, meta_year_of(m), imdb[0] ? imdb : "-");
+  TR.cineTok = cine_find(name, meta_year_of(m), imdb, 0, on_cine, NULL);
+}
+static void trailer_go(const cJSON *m) { TR.tok = trailer_find_meta(m, TR.id, 0, on_trailer, NULL); }
+static void on_trailer_meta(cJSON *m, void *ud) { if ((unsigned)(uintptr_t)ud != TR.gen || !TR.busy) return; if (TR.cine) cine_go(m); else trailer_go(m); }
+static void start_lookup(int cine) {
+  trailer_cancel_busy();
+  TR.busy = 1; TR.cine = cine; TR.gen++;
+  player_prepare("other", TR.id, TR.id, T("Trailer"));
+  fprintf(stderr, "[trailer] start %s id=%s lang=%s\n", cine ? "cinemagia" : "original", TR.id, i18n_lang());
+  cJSON *m = sb_meta_cached(TR.type, TR.id);
+  if (m) { if (cine) cine_go(m); else trailer_go(m); }
+  else sb_meta(TR.type, TR.id, on_trailer_meta, (void *)(uintptr_t)TR.gen);
+}
+static void start_classic(void) { start_lookup(0); }
+static void on_orig_pick(int i) { (void)i; start_classic(); }
+static void on_src_pick(int i) {
+  fprintf(stderr, "[trailer] chooser pick %s\n", i == 0 ? "cinemagia" : i == 1 ? "original" : "none");
+  if (i == 0) start_lookup(1);
+  else if (i == 1) start_classic();
+}
+void phone_trailer_cine_failed(void) {
+  fprintf(stderr, "[trailer] Cinemagia playback failed\n");
+  player_close();
+  offer_original("Cinemagia trailer failed to load");
+}
+void detail_trailer(const char *type, const char *id, const char *name) {
+  trailer_cancel_busy(); TR.busy = 0;
+  snprintf(TR.type, sizeof TR.type, "%s", type ? type : "");
+  snprintf(TR.id, sizeof TR.id, "%s", id ? id : "");
+  snprintf(TR.name, sizeof TR.name, "%s", name ? name : "");
+  fprintf(stderr, "[trailer] tap lang=%s romanian=%d id=%s\n", i18n_lang(), cine_wanted(), TR.id);
+  if (cine_wanted()) {
+    const char *lines[2] = { T("Cinemagia"), T("Original") };
+    choices_open(T("Trailer"), lines, 2, -1, on_src_pick);
+    return;
+  }
+  start_classic();
+}
+
