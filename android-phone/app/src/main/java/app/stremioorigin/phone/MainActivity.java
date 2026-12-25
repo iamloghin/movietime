@@ -37,7 +37,7 @@ public class MainActivity extends SDLActivity {
     protected void onCreate(Bundle savedInstanceState) {
         self = this; appCtx = getApplicationContext(); if (getIntent() != null && getIntent().getBooleanExtra("openDownloads", false)) openDl = true; /* (started from the downloads' notification) */
         /* development: test settings as the native side reads them from its environment
-           (adb shell am start -n app.stremioorigin.phone/.MainActivity --es env "SB_UPD_GH=http://127.0.0.1:8765/r.json") */
+           (adb shell am start -n app.stremioorigin.phone.original/app.stremioorigin.phone.MainActivity --es env "SB_UPD_GH=http://127.0.0.1:8765/r.json") */
         String env = getIntent() != null && (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0 ? getIntent().getStringExtra("env") : null; /* (debug builds only: another app could start a release build with these) */
         if (env != null) for (String kv : env.split(";")) { int q = kv.indexOf('='); if (q > 0) try { android.system.Os.setenv(kv.substring(0, q).trim(), kv.substring(q + 1), true); } catch (Throwable e) { } }
         crashHook(this); exitInfo(this); netWatch(this); audioWatch(this);
@@ -316,7 +316,7 @@ public class MainActivity extends SDLActivity {
          opens the app from the "my package was replaced" broadcast (kept to updates this app started: update.reopen);
        - Android 10 and up otherwise (an app in the back may not open a screen; the installer's answer is refused too,
          measured on Android 12): the system's install screen, which ends on Open. */
-    static final String INSTALL_STATUS = "app.stremioorigin.phone.INSTALL_STATUS";
+    static final String INSTALL_STATUS = "app.stremioorigin.phone.original.INSTALL_STATUS";
     private static void install(final MainActivity a, File apk) throws IOException {
         if (Build.VERSION.SDK_INT >= 29 && !android.provider.Settings.canDrawOverlays(a)) {
             android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_INSTALL_PACKAGE)
