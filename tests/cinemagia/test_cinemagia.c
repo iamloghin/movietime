@@ -1,0 +1,98 @@
+/* Lookup, parsing and fallback for Cinemagia trailers, against the verified live formats. */
+#include "core/cinemagia.h"
+#include "core/net.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* the parser tests never hit the network or the UI language */
+unsigned net_get_hdr(const char *url, const char *extraHeader, NetCb cb, void *ud) {
+  (void)url; (void)extraHeader; (void)cb; (void)ud; return 0;
+}
+const char *i18n_lang(void) { return "en"; }
+
+static int fails;
+static void ok(int cond, const char *msg) {
+  if (cond) printf("ok  %s\n", msg);
+  else { printf("FAIL  %s\n", msg); fails++; }
+}
+static char *read_all(const char *path) {
+  FILE *f = fopen(path, "rb"); if (!f) { fprintf(stderr, "missing %s\n", path); exit(2); }
+  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+  char *b = malloc((size_t)n + 1); if (fread(b, 1, (size_t)n, f) != (size_t)n) { fprintf(stderr, "read %s\n", path); exit(2); }
+  b[n] = 0; fclose(f); return b;
+}
+
+int main(int argc, char **argv) {
+  const char *dir = argc > 1 ? argv[1] : "tests/cinemagia/fixtures";
+  char path[512], url[512], name[128], imdb[24], iframe[768], mp4[2048], alt[2048];
+  int dur = 0;
+
+  ok(cine_lang_wants("ro"), "Romanian UI wants Cinemagia");
+  ok(!cine_lang_wants("en") && !cine_lang_wants("de") && !cine_lang_wants(NULL), "other languages stay on IMDb/YouTube");
+  ok(cine_choose(1, 1) == 1 && cine_choose(1, 0) == 1, "Cinemagia wins when it resolved");
+  ok(cine_choose(0, 1) == 2, "classic fallback when Cinemagia misses");
+  ok(cine_choose(0, 0) == 0, "neither source");
+
+  snprintf(path, sizeof path, "%s/autocomplete-inception.json", dir);
+  char *js = read_all(path);
+  ok(cine_match_search(js, "Inception", 2010, url, sizeof url), "Inception 2010 matches autocomplete");
+  ok(!strcmp(url, "https://www.cinemagia.ro/filme/inception-inceputul-34077/"), "query string stripped from the movie URL");
+  ok(cine_match_search(js, "Începutul", 2010, url, sizeof url) && strstr(url, "inception-inceputul-34077"), "Romanian title matches title_2");
+  ok(!cine_match_search(js, "Inception", 1999, url, sizeof url), "wrong year is rejected");
+  ok(!cine_match_search(js, "Interstellar", 2014, url, sizeof url), "unrelated title is rejected");
+  free(js);
+
+  snprintf(path, sizeof path, "%s/autocomplete-dune.json", dir);
+  js = read_all(path);
+  ok(cine_match_search(js, "Dune: Part Two", 2024, url, sizeof url) && strstr(url, "dune-part-two-3105461"), "Dune Part Two matches");
+  ok(cine_match_search(js, "Dune Part Two", 2024, url, sizeof url), "punctuation-folded Dune title matches");
+  free(js);
+
+  snprintf(path, sizeof path, "%s/autocomplete-breaking-bad.json", dir);
+  js = read_all(path);
+  ok(cine_match_search(js, "Breaking Bad", 2008, url, sizeof url) && strstr(url, "breaking-bad-24790"), "series live under /filme/ too");
+  ok(cine_match_search(js, "Breaking Bad", 2008, url, sizeof url) && !strstr(url, "el-camino"), "the 2008 series wins over the 2019 film");
+  free(js);
+
+  snprintf(path, sizeof path, "%s/movie-inception.html", dir);
+  char *html = read_all(path);
+  ok(cine_page_imdb(html, imdb, sizeof imdb) && !strcmp(imdb, "tt1375666"), "IMDb id read from the movie page");
+  ok(cine_imdb_matches(html, "tt1375666"), "IMDb confirmation accepts the same id");
+  ok(!cine_imdb_matches(html, "tt15239678"), "IMDb confirmation rejects a different title");
+  ok(cine_pick_trailer(html, url, sizeof url, &dur, name, sizeof name), "trailer list parsed");
+  ok(strstr(url, "/trailer/inception-inceputul-4893/") != NULL, "first clip of 1-4 min wins over the 54s teaser");
+  ok(dur == 138, "duration 02:18 is 138 s");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/movie-wrong-imdb.html", dir);
+  html = read_all(path);
+  ok(!cine_imdb_matches(html, "tt1375666"), "a page for another IMDb id is not a match");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/trailer-inception.html", dir);
+  html = read_all(path);
+  ok(cine_iframe_url(html, iframe, sizeof iframe), "iframe URL extracted");
+  ok(!strcmp(iframe, "https://video.cinemagia.ro/if/265781&_ref=1&movie_id=34077&width=640&height=390&allowfullscreen=1&skip_ads=1&skip_related=1&config_name=cinemagia_videojs&embed_js=0&id=cinemagiaObject265781"),
+     "iframe keeps video id, movie_id and cinemagia_videojs config");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/iframe-360.html", dir);
+  html = read_all(path);
+  ok(cine_pick_mp4(html, 0, mp4, sizeof mp4, alt, sizeof alt), "360p-only iframe yields an MP4");
+  ok(!strcmp(mp4, "https://content.video.imedia.ro/storage/movie/26/57/81/265781_mp4.mp4"), "plain _mp4.mp4 source is accepted");
+  ok(!strstr(mp4, ".ogv"), "ogg sources are ignored");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/iframe-720.html", dir);
+  html = read_all(path);
+  ok(cine_pick_mp4(html, 0, mp4, sizeof mp4, alt, sizeof alt), "720p iframe yields an MP4");
+  ok(strstr(mp4, "_mp4_720p_") != NULL, "full quality prefers 720p");
+  ok(strstr(alt, "_mp4_360p_") != NULL || strstr(alt, "_360p_") != NULL, "360p kept as the fallback cut");
+  ok(cine_pick_mp4(html, 1, mp4, sizeof mp4, alt, sizeof alt) && strstr(mp4, "360p") != NULL, "low quality prefers 360p");
+  free(html);
+
+  if (fails) { printf("%d failed\n", fails); return 1; }
+  printf("all passed\n");
+  return 0;
+}
