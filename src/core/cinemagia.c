@@ -206,10 +206,10 @@ int cine_iframe_url(const char *html, char *url, size_t cap) {
 static int res_of_src(const char *tag, const char *src) {
   const char *r = strstr(tag, "data-res=\""); if (!r) r = strstr(tag, "data-res='");
   if (r) return atoi(r + 10);
-  if (strstr(src, "_1080p_")) return 1080;
-  if (strstr(src, "_720p_")) return 720;
-  if (strstr(src, "_480p_")) return 480;
-  if (strstr(src, "_360p_")) return 360;
+  if (strstr(src, "_1080p")) return 1080;
+  if (strstr(src, "_720p")) return 720;
+  if (strstr(src, "_480p")) return 480;
+  if (strstr(src, "_360p")) return 360;
   if (strstr(src, "_mp4.mp4")) return 360; /* older cuts: one MP4, treated as the 360p source */
   return 0;
 }

@@ -84,6 +84,12 @@ int main(int argc, char **argv) {
   ok(!strstr(mp4, ".ogv"), "ogg sources are ignored");
   free(html);
 
+  snprintf(path, sizeof path, "%s/iframe-360p-name.html", dir);
+  html = read_all(path);
+  ok(cine_pick_mp4(html, 0, mp4, sizeof mp4, alt, sizeof alt), "iframe with _mp4_360p.mp4 yields an MP4");
+  ok(!strcmp(mp4, "https://content.video.imedia.ro/storage/movie/30/45/20/304520_mp4_360p.mp4"), "source URL is read from the player, not guessed");
+  free(html);
+
   snprintf(path, sizeof path, "%s/iframe-720.html", dir);
   html = read_all(path);
   ok(cine_pick_mp4(html, 0, mp4, sizeof mp4, alt, sizeof alt), "720p iframe yields an MP4");
