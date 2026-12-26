@@ -126,6 +126,50 @@ int main(int argc, char **argv) {
   ok(cine_pick_mp4(html, 1, mp4, sizeof mp4, alt, sizeof alt) && strstr(mp4, "360p") != NULL, "low quality prefers 360p");
   free(html);
 
+  char durf[16];
+  cine_format_dur(159, durf, sizeof durf); ok(!strcmp(durf, "2m39s"), "159 s formats as 2m39s");
+  cine_format_dur(125, durf, sizeof durf); ok(!strcmp(durf, "2m05s"), "125 s formats as 2m05s");
+  cine_format_dur(60, durf, sizeof durf); ok(!strcmp(durf, "1m"), "60 s formats as 1m");
+  cine_format_dur(30, durf, sizeof durf); ok(!strcmp(durf, "30s"), "30 s formats as 30s");
+  cine_format_dur(0, durf, sizeof durf); ok(durf[0] == 0, "missing duration formats as empty");
+
+  snprintf(path, sizeof path, "%s/movie-dune-part-three.html", dir);
+  html = read_all(path);
+  CineClip clips[CINE_MAX];
+  int nc = cine_list_trailers(html, clips, CINE_MAX);
+  ok(nc == 7, "Dune Part Three lists all 7 trailers, including trailer_hide");
+  ok(nc == 7 && strstr(clips[0].url, "dune-part-three-45273") && strstr(clips[6].url, "dune-part-three-41609"),
+     "Dune Part Three keeps Cinemagia page order, featured trailer first");
+  const char *wantDur[] = { "2m39s", "30s", "1m", "33s", "2m48s", "38s", "2m27s" };
+  int durOk = nc == 7;
+  for (int i = 0; i < nc && i < 7; i++) {
+    cine_format_dur(clips[i].duration, durf, sizeof durf);
+    if (strcmp(durf, wantDur[i])) durOk = 0;
+  }
+  ok(durOk, "Dune Part Three durations format as 2m39s, 30s, 1m, 33s, 2m48s, 38s, 2m27s");
+  ok(cine_pick_trailer(html, url, sizeof url, &dur, name, sizeof name) && strstr(url, "46049"),
+     "latest-id pick still chooses the highest Dune trailer id");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/movie-no-trailers.html", dir);
+  html = read_all(path);
+  ok(cine_list_trailers(html, clips, CINE_MAX) == 0, "a movie page with no trailers lists 0");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/movie-one-trailer.html", dir);
+  html = read_all(path);
+  nc = cine_list_trailers(html, clips, CINE_MAX);
+  ok(nc == 1 && strstr(clips[0].url, "solo-trailer-10001") && clips[0].duration == 65, "one trailer is listed for direct play");
+  cine_format_dur(clips[0].duration, durf, sizeof durf); ok(!strcmp(durf, "1m05s"), "one-trailer duration 01:05 formats as 1m05s");
+  free(html);
+
+  snprintf(path, sizeof path, "%s/movie-inception.html", dir);
+  html = read_all(path);
+  nc = cine_list_trailers(html, clips, CINE_MAX);
+  ok(nc == 4 && strstr(clips[0].url, "inception-teaser-1") && strstr(clips[3].url, "inception-featurette"),
+     "Inception list keeps page order");
+  free(html);
+
   if (fails) { printf("%d failed\n", fails); return 1; }
   printf("all passed\n");
   return 0;

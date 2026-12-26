@@ -133,8 +133,35 @@ static cJSON *read_person(const char *id) { char f[1200]; profiles_file_of(id, f
 static void *switch_run(void *a) { (void)a; plat_thread_background(5); char id[12]; pthread_mutex_lock(&SWT.mu); snprintf(id, sizeof id, "%s", SWT.id); pthread_mutex_unlock(&SWT.mu);
   store_writes_wait(); cJSON *t = read_person(id); /* (its file as last written: a switch away a moment ago queues that write, and a switch straight back read the file before it, losing what was just set) */ pthread_mutex_lock(&SWT.mu); SWT.tree = t; SWT.ready = 1; pthread_mutex_unlock(&SWT.mu); return NULL; }
 int profiles_switching(void) { return SWT.busy; }
+int profiles_session_locked(void) { const char *id = profiles_session_id(); return id[0] != 0; }
+const char *profiles_session_id(void) {
+  static char id[12]; cJSON *p = pl(); const char *lk = p ? pjs(p, "lock", "") : "";
+  const Profile *r = lk[0] ? profiles_get(lk) : NULL;
+  if (!r || r->del) { id[0] = 0; return id; }
+  snprintf(id, sizeof id, "%s", lk); return id;
+}
+int profiles_session_lock(const char *id) {
+  if (!pl() && pacct[0]) list_begin(); /* one profile: the list is made the first time it is needed */
+  cJSON *p = pl(); const Profile *r = id ? profiles_get(id) : NULL;
+  if (!p || !r || r->del) return 0;
+  cJSON_DeleteItemFromObjectCaseSensitive(p, "lock"); cJSON_AddStringToObject(p, "lock", id);
+  store_root_set_node("profiles", p); fprintf(stderr, "[profiles] session locked to %s\n", id); return 1;
+}
+void profiles_session_unlock(void) {
+  cJSON *p = pl(); if (!p || !cJSON_GetObjectItemCaseSensitive(p, "lock")) return;
+  cJSON_DeleteItemFromObjectCaseSensitive(p, "lock"); store_root_set_node("profiles", p);
+  fprintf(stderr, "[profiles] session lock cleared\n");
+}
+int profiles_session_restore(void) {
+  const char *id = profiles_session_id(); if (!id[0]) return 0;
+  if (!strcmp(profiles_active(), id) && (store_person_on() == !!strcmp(id, PROF_MAIN))) return 1;
+  if (!strcmp(id, PROF_MAIN)) { use_main_now(); return 1; }
+  char f[1200]; profiles_file_of(id, f, sizeof f); store_person_attach(read_person(id), f); set_active(id);
+  fprintf(stderr, "[profiles] session restored %s\n", id); run_hooks(); return 1;
+}
 int profiles_use(const char *id) {
   const Profile *p = profiles_get(id); if (!p || p->del || SWT.busy) return 0;
+  if (profiles_session_locked() && strcmp(id, profiles_session_id())) { fprintf(stderr, "[profiles] switch refused: session locked\n"); return 0; }
   if (!strcmp(id, profiles_active()) && (store_person_on() == !!strcmp(id, PROF_MAIN))) return 1;
   if (!strcmp(id, PROF_MAIN)) { use_main_now(); return 1; }
   store_flush(); SWT.busy = 1; SWT.ready = 0; snprintf(SWT.id, sizeof SWT.id, "%s", id);
@@ -180,6 +207,8 @@ void profiles_account_enter(const char *a) {
   if (!pl() && pacct[0]) { list_begin(); fprintf(stderr, "[profiles] the account's first profile made\n"); }
   /* the person last in use, back (read now: a cold start, the splash covers it) */
   const char *act = profiles_active();
+  /* a session lock already checked this profile's PIN: it comes straight back, even when the profile itself is locked */
+  if (profiles_session_locked()) { profiles_session_restore(); return; }
   /* a locked person never comes back by itself: the start is main's, and their code is asked when they are chosen (else
      Back on Who's watching, a phone's play or a home-screen card at the start left them in use without it) */
   if (strcmp(act, PROF_MAIN) && profiles_locked(act) && !profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] the person last in use is locked: the start is main's\n"); set_active(PROF_MAIN); act = PROF_MAIN; }
@@ -188,8 +217,11 @@ void profiles_account_enter(const char *a) {
 }
 void profiles_account_leave(void) {
   cJSON *p = pl(); store_person_attach(NULL, NULL);
+  if (p) { cJSON_DeleteItemFromObjectCaseSensitive(p, "lock"); store_root_set_node("profiles", p); } /* logout: the lock goes with the session */
+  p = pl();
   if (p && pacct[0]) {
     cJSON *c = cJSON_Duplicate(p, 1); cJSON_DeleteItemFromObjectCaseSensitive(c, "active"); cJSON_AddStringToObject(c, "active", PROF_MAIN);
+    cJSON_DeleteItemFromObjectCaseSensitive(c, "lock");
     { struct timespec tw; clock_gettime(CLOCK_REALTIME, &tw); static double lastAt; double at = tw.tv_sec + tw.tv_nsec / 1e9; if (at <= lastAt) at = lastAt + 0.001; lastAt = at; cJSON_AddNumberToObject(c, "parkedAt", at); } /* (to the millisecond, never two alike: the oldest is always the one parked first) */ char f[1200]; park_name(pacct, f, sizeof f); store_write_json(f, c); cJSON_Delete(c);
     fprintf(stderr, "[profiles] this account's profiles parked\n");
     /* two parked accounts at most: the oldest goes, with its profiles' files */

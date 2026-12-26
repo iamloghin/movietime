@@ -529,7 +529,7 @@ static int topnav_key(int k) {
   /* the face (with profiles): in the clock's glass, after Library; OK opens the other faces, Down goes into the page */
   if (topNav.idx == NAV_FACE) {
     if (!profiles_on()) topNav.idx = NAV_LIB;
-    else if (k == K_OK) { whos_strip_open(); return 1; }
+    else if (k == K_OK) { if (!profiles_session_locked()) whos_strip_open(); return 1; }
     else if (k == K_DOWN) { Scr cur = (SCR == SCR_DETAIL || SCR == SCR_SIM) ? SCR_HOME : SCR; topNav.idx = NAV_HOME; for (int j = 2; j < 5; j++) if (chipScr(j) == cur) topNav.idx = j; topnav_enter_content(); return 1; }
     else if (k == K_UP || k == K_RIGHT) { nudge_start(&topNav.nudge, k); return 1; } /* (the end of the bar) */
     /* K_LEFT: on as from past Library (idx 5 - 1 = Library) */
@@ -632,7 +632,7 @@ static void chip_act(int i, int b) { (void)b; Scr tg = chipScr(i); Scr cur = (SC
   else topnav_enter_content(); }
 /* the face of the one watching, beside Search: the strip of faces on OK (screens/whos.c) */
 static void face_focus(int i, int b) { (void)b; (void)i; if (!topNav.active || topNav.idx != NAV_FACE) { topnav_flush(1); topNav.active = 1; topNav.idx = NAV_FACE; topnav_paint(); } }
-static void face_act(int i, int b) { (void)i; (void)b; app_overlay_close(); face_focus(0, 0); whos_strip_open(); }
+static void face_act(int i, int b) { (void)i; (void)b; app_overlay_close(); face_focus(0, 0); if (!profiles_session_locked()) whos_strip_open(); }
 float topnav_editk; /* the Appearance studio (screens/board.c): 0..1 as it opens: the Settings + Search pill goes up and away, the tabs' capsule narrows to the studio's title; the clock pill stays (Colour and Clock show on it) */
 const char *topnav_edit_label = "Appearance"; /* the capsule's words while it is open (English: translated here) */
 /* the tabs' capsule, from its left end to its right (right to left the tabs stand the other way round) */

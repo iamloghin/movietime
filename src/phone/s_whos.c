@@ -55,6 +55,7 @@ static void finish(void) { W.open = W.closing = 0; W.chosen[0] = 0; if (app_over
 static void choose(const char *id, float cx, float cy, float d) {
   { int sw = strcmp(id, profiles_active()) != 0; if (sw && !profiles_use(id)) return; /* (a switch already on its way) */ if (sw) { extern void cast_profile_switched(const char *); cast_profile_switched(id); } } /* (the TV it is connected to switches too) */
   snprintf(W.chosen, sizeof W.chosen, "%s", id); W.chooseAt = app_now(); W.cx0 = cx; W.cy0 = cy; W.d0 = d;
+  if (profiles_on()) profiles_session_lock(id); /* chosen, and the code already checked: this session stays here until logout */
   sound_play(SND_PROFILE); pplat_haptic_k(HK_POP, 0.8f); fprintf(stderr, "[whos] chose %s\n", id); }
 static void pin_open(const char *id, int forWhat) { snprintf(W.pinId, sizeof W.pinId, "%s", id); W.pinFor = forWhat; W.nd = 0; W.dig[0] = 0; set_mode(M_PIN); }
 static void edit_open(const char *id) {
@@ -253,22 +254,23 @@ void profcarry_applied(void) { whos_person_refresh(); } /* (the account brought 
 void whos_tick(void) {
   if (SCR == SCR_LOGIN) { W.startShown = 0; return; } /* (signing in: the page comes once Home is there, as at a start) */
   if (W.startShown || !app_splash_done) return;
-  if (!profiles_on() || !profiles_ask_at_start() || getenv("SB_NO_WHOS")) { W.startShown = 1; return; }
+  if (profiles_session_locked()) { profiles_session_restore(); W.startShown = 1; return; } /* already chosen this sign-in: straight in, no code again */
+  if (!profiles_on() || getenv("SB_NO_WHOS")) { W.startShown = 1; return; } /* signed out, or no profiles yet: nothing to choose */
   extern int welcome_is_open(void); if (app_launch_cast || player_open()) { W.startShown = 1; return; } if (app_overlay || welcome_is_open() || SCR != SCR_HOME) return;
   W.startShown = 1; open_page(M_PICK, 0); }
 /* the bar's faces held up (phone.c): a face picked on the fly; a locked one (not the one watching) asks its code on the page */
-void whos_quick(const char *id) { if (!profiles_on() || !id) return; if (!strcmp(id, profiles_active())) return;
+void whos_quick(const char *id) { if (!profiles_on() || !id || profiles_session_locked()) return; if (!strcmp(id, profiles_active())) return;
   if (profiles_locked(id)) { open_page(M_PICK, 1); pin_open(id, PIN_CHOOSE); W.quick = 1; return; }
   if (!profiles_use(id)) return; { extern void cast_profile_switched(const char *); cast_profile_switched(id); } sound_play(SND_PROFILE); pplat_haptic_k(HK_POP, 0.8f); fprintf(stderr, "[whos] chose %s (on the fly)\n", id); }
-void whos_open(int manage) { (void)manage; if (!profiles_on()) return; open_page(M_PICK, 1); }
-void whos_edit(const char *id) { if (!profiles_on()) return; open_page(M_PICK, 1); W.edFrom = 1; if (id && profiles_locked(id)) pin_open(id, PIN_EDIT); else edit_open(id); }
+void whos_open(int manage) { (void)manage; if (!profiles_on() || profiles_session_locked()) return; open_page(M_PICK, 1); }
+void whos_edit(const char *id) { if (!profiles_on()) return; if (profiles_session_locked() && (!id || strcmp(id, profiles_session_id()))) return; open_page(M_PICK, 1); W.edFrom = 1; if (id && profiles_locked(id)) pin_open(id, PIN_EDIT); else edit_open(id); }
 void whos_edit_from(const char *id, float x, float y, float d) { (void)x; (void)y; (void)d; whos_edit(id); }
-void whos_strip_open(void) { whos_open(0); }
+void whos_strip_open(void) { if (profiles_session_locked()) return; whos_open(0); }
 int  whos_is_open(void) { return W.open; }
 int  whos_covers(void) { return W.open && !W.closing && W.in.v > 0.999f; }
 void whos_bar_face(float cx, float cy, float d, float focus) { (void)focus; const Profile *p = profiles_get(profiles_active()); if (p) face_draw(p->seed, p->pal, cx, cy, d, NULL, 1); }
 void whos_bar_target(float *cx, float *cy, float *d) { *cx = SB_W - PAD - 30; *cy = INS_T + 40; *d = 60; }
-void whos_open_on(const char *id) { (void)id; whos_open(0); }
+void whos_open_on(const char *id) { (void)id; if (profiles_session_locked()) return; whos_open(0); }
 void whos_cast_badge(const char *id) { (void)id; }
 void whos_player_badge(void) {}
 int whos_fit_check(const char *assetDir) { (void)assetDir; return 0; } /* (the TV page's words fit its boxes; the phone's are measured as they draw) */

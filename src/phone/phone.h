@@ -115,6 +115,9 @@ void ph_dl_retry(int i); void ph_dl_tick(void); void ph_dl_remove(int i); void p
 void ph_streams_download(const Item *it, const char *vid, const char *ep); /* the streams sheet, a pick downloads */
 void ph_fly(const char *poster, int slot);  /* a poster flies from the finger to a place of the bar (2 Library, 3 Downloads) */         /* when the last finger touched: a sheet opened under a finger skips its lift */  /* the dim, the panel, its handle; returns the panel's top */
 void  choices_open(const char *title, const char **lines, int n, int cur, void (*pick)(int i));
+void  choices_set_line(int i, const char *line); /* a choice already open: its label, live */
+void  choices_set_enabled(int i, int on);        /* off: dimmed, and a tap does nothing */
+int   choices_up(void);
 
 /* ---- the kit ---- */
 void  top_bar(const char *title, int back, float scrolled);

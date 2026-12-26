@@ -270,25 +270,28 @@ float sheet_panel(float h, float a) {
   return y;
 }
 /* a list of choices */
-static struct { char title[128]; char l[14][128]; int n, cur, wt[14]; void (*pick)(int); Scroll v; } CH; /* wt: a row's own weight (a font's name in that font), 0 the list's */
-static void ch_act(int i, int b) { (void)b; ph_sheet_close(); if (CH.pick) CH.pick(i); }
+#define CH_MAX 20
+static struct { char title[128]; char l[CH_MAX][128]; int n, cur, wt[CH_MAX], off[CH_MAX]; void (*pick)(int); Scroll v; } CH; /* wt: a row's own weight (a font's name in that font), 0 the list's; off: dimmed and not picked */
+static void ch_act(int i, int b) { (void)b; if (i >= 0 && i < CH.n && CH.off[i]) return; ph_sheet_close(); if (CH.pick) CH.pick(i); }
 static void ch_draw(float a) {
   float rowH = 92, listH = CH.n * rowH, maxList = SB_H * 0.6f; if (listH > maxList) listH = maxList; float h = 116 + listH + INS_B + 24, y = sheet_panel(h, a), x0 = 12 + 20, xw = SB_W - 2 * x0;
   text_draw(CH.title, SB_W / 2, y + 40, F_BODY + 2, 800, TXT, -0.2f, SB_W - 2 * PAD, ALIGN_CENTER);
-  float top = y + 100; gfx_clip_push(0, top, SB_W, listH); CH.v.max = CH.n * rowH - listH; scroll_tick(&CH.v); ph_drag(0, top, SB_W, listH, &CH.v, 1);
+  float top = y + 100; gfx_clip_push(0, top, SB_W, listH); CH.v.max = CH.n * rowH - listH; if (CH.v.max < 0) CH.v.max = 0; scroll_tick(&CH.v); ph_drag(0, top, SB_W, listH, &CH.v, 1);
   gfx_rrect(x0, top - CH.v.pos, xw, CH.n * rowH, 26, WHITE_A(10)); /* the list's own group, as on a phone's settings */
-  for (int i = 0; i < CH.n; i++) { float ry = top + i * rowH - CH.v.pos; if (ry + rowH < top || ry > top + listH) continue; int on = i == CH.cur;
-    { float pk = press_k(x0, ry, xw, rowH); if (pk > 0) gfx_rrect(x0, ry, xw, rowH, i == 0 || i == CH.n - 1 ? 26 : 0, WHITE_A((int)(22 * pk))); }
+  for (int i = 0; i < CH.n; i++) { float ry = top + i * rowH - CH.v.pos; if (ry + rowH < top || ry > top + listH) continue; int on = i == CH.cur, dim = CH.off[i];
+    if (!dim) { float pk = press_k(x0, ry, xw, rowH); if (pk > 0) gfx_rrect(x0, ry, xw, rowH, i == 0 || i == CH.n - 1 ? 26 : 0, WHITE_A((int)(22 * pk))); }
     if (i) gfx_rect(x0 + 28, ry, xw - 28, 1, WHITE_A(16));
-    text_draw(CH.l[i], x0 + 28, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, CH.wt[i] ? CH.wt[i] : on ? 700 : 500, on ? TXT : WHITE_A(215), 0, xw - 110, ALIGN_START);
-    if (on) icon_draw("ph_check", x0 + xw - 64, ry + rowH / 2 - 20, 40, ACC2);
-    hit_act(x0, ry, xw, rowH, ch_act, i, 0); }
+    text_draw(CH.l[i], x0 + 28, ry + rowH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, CH.wt[i] ? CH.wt[i] : on ? 700 : 500, dim ? WHITE_A(90) : on ? TXT : WHITE_A(215), 0, xw - 110, ALIGN_START);
+    if (on && !dim) icon_draw("ph_check", x0 + xw - 64, ry + rowH / 2 - 20, 40, ACC2);
+    if (!dim) hit_act(x0, ry, xw, rowH, ch_act, i, 0); }
   gfx_clip_pop();
 }
 static const PhSheet chSheet = { ch_draw, NULL, NULL };
 void choices_open(const char *title, const char **lines, int n, int cur, void (*pick)(int i)) {
-  snprintf(CH.title, sizeof CH.title, "%s", title); CH.n = n > 14 ? 14 : n; for (int i = 0; i < CH.n; i++) snprintf(CH.l[i], sizeof CH.l[i], "%s", lines[i]); CH.cur = cur; CH.pick = pick; memset(&CH.v, 0, sizeof CH.v); memset(CH.wt, 0, sizeof CH.wt); ph_sheet_open(&chSheet); }
-void choices_weights(const int *wt, int n) { for (int i = 0; i < n && i < 14; i++) CH.wt[i] = wt[i]; } /* (after choices_open: each row in its own font) */
+  snprintf(CH.title, sizeof CH.title, "%s", title); CH.n = n > CH_MAX ? CH_MAX : n; for (int i = 0; i < CH.n; i++) snprintf(CH.l[i], sizeof CH.l[i], "%s", lines[i]); CH.cur = cur; CH.pick = pick; memset(&CH.v, 0, sizeof CH.v); memset(CH.wt, 0, sizeof CH.wt); memset(CH.off, 0, sizeof CH.off); ph_sheet_open(&chSheet); }
+void choices_weights(const int *wt, int n) { for (int i = 0; i < n && i < CH_MAX; i++) CH.wt[i] = wt[i]; } /* (after choices_open: each row in its own font) */
+void choices_set_line(int i, const char *line) { if (i >= 0 && i < CH.n && line) snprintf(CH.l[i], sizeof CH.l[i], "%s", line); }
+void choices_set_enabled(int i, int on) { if (i >= 0 && i < CH.n) CH.off[i] = !on; }
 int choices_up(void) { return sheet == &chSheet; }
 
 /* ---- the bar at the bottom: the profile (or Back) on the left, the three places in a glass pill, Search and
@@ -582,7 +585,7 @@ static void bar_draw_in(void) {
     { float ba = 1 - clampf(u / 0.5f, 0, 1); if (ba > 0.01f) icon_draw_rot("ph_back", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * ba)), -90 * u); } /* (the arrow turns away first) */
     if (u > 0.01f) { const Profile *pp = profiles_on() ? profiles_get(profiles_active()) : NULL; /* the one watching on the tabs (Settings with a tap, the faces held); no account: Settings' sign */
       if (pp) { float fd = 2 * r - 22, fu = clampf((u - 0.22f) / 0.78f, 0, 1), q = fu - 1, fs = 1 + 2.0f * q * q * q + 1.0f * q * q; if (fs > 0.02f) face_draw(pp->seed, pp->pal, c0, cy, fd * fs, NULL, 1); } /* (then the face grows in whole, settling softly: never see-through, its layers showing through each other) */ else icon_draw_rot("ph_sliders", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * u)), 90 * (1 - u)); }
-    { float fx, fy, x0, y0; int held; if (is_root() && profiles_on() && !qpOpen && ph_finger(&fx, &fy, &x0, &y0, &held) && hypotf(x0 - c0, y0 - cy) < r && hypotf(fx - x0, fy - y0) < 24) { if (!qpAt) qpAt = app_now(); else if (app_now() - qpAt > 0.45) { qpAt = 0; qpOpen = 1; qpUsed = 1; tween_to(&qpA, 1, 0.3f, EASE_OUT); pplat_haptic_k(HK_POP, 0.8f); ph_press_cancel(); } } else qpAt = 0; } }
+    { float fx, fy, x0, y0; int held; if (is_root() && profiles_on() && !profiles_session_locked() && !qpOpen && ph_finger(&fx, &fy, &x0, &y0, &held) && hypotf(x0 - c0, y0 - cy) < r && hypotf(fx - x0, fy - y0) < 24) { if (!qpAt) qpAt = app_now(); else if (app_now() - qpAt > 0.45) { qpAt = 0; qpOpen = 1; qpUsed = 1; tween_to(&qpA, 1, 0.3f, EASE_OUT); pplat_haptic_k(HK_POP, 0.8f); ph_press_cancel(); } } else qpAt = 0; } }
   { extern const char *update_avail(void); if (update_avail() && is_root()) gfx_circle(SLOT(0) + 30, cy - 30, 9, RGB(0x34, 0xc7, 0x59)); }
   qpDrawAt[0] = SLOT(0); qpDrawAt[1] = cy; /* (the faces over it are drawn last, over the whole bar) */ /* a newer version out: a green dot on Settings (About installs it), as on the TV */
   /* right: Search and the TV */

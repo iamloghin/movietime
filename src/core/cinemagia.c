@@ -195,6 +195,50 @@ static int grab_href(const char *blk, char *url, size_t cap) {
   live = strstr(url, "http://www.cinemagia.ro/"); if (live && live != url) memmove(url, live, strlen(live) + 1);
   return url[0] != 0;
 }
+static void abs_trailer_url(char *url, size_t cap) {
+  if (!url || url[0] != '/') return;
+  char tmp[512]; snprintf(tmp, sizeof tmp, "https://www.cinemagia.ro%s", url); cpy(url, cap, tmp);
+}
+static int holder_clip(const char *html, const char *p, char *href, size_t hcap, int *dur, char *name, size_t ncap) {
+  const char *next = strstr(p + 14, "trailer_holder");
+  const char *end = next ? next : p + 1200;
+  char blk[1400]; size_t n = (size_t)(end - p); if (n >= sizeof blk) n = sizeof blk - 1; memcpy(blk, p, n); blk[n] = 0;
+  if (!grab_href(blk, href, hcap) || listing_trailer(href)) return 0;
+  abs_trailer_url(href, hcap);
+  if (dur) {
+    *dur = 0; const char *d = strstr(blk, "class=\"duration\""); if (!d) d = strstr(blk, "class='duration'");
+    if (d) { const char *gt = strchr(d, '>'); if (gt) *dur = parse_dur(gt + 1); }
+  }
+  if (name && ncap) {
+    name[0] = 0; const char *t = strstr(blk, "title=\""); if (t) { t += 7; const char *te = strchr(t, '"'); if (te) { size_t ln = (size_t)(te - t); if (ln >= ncap) ln = ncap - 1; memcpy(name, t, ln); name[ln] = 0; } }
+  }
+  (void)html;
+  return 1;
+}
+int cine_list_trailers(const char *html, CineClip *out, int max) {
+  if (!html || !out || max <= 0) return 0;
+  int n = 0; const char *p = html;
+  while (n < max && (p = strstr(p, "trailer_holder"))) {
+    char href[512] = ""; int dur = 0;
+    if (holder_clip(html, p, href, sizeof href, &dur, NULL, 0)) {
+      int dup = 0; for (int i = 0; i < n; i++) if (!strcmp(out[i].url, href)) dup = 1;
+      if (!dup) { cpy(out[n].url, sizeof out[n].url, href); out[n].duration = dur; n++; }
+    }
+    p += 14;
+  }
+  return n;
+}
+void cine_format_dur(int seconds, char *out, size_t cap) {
+  if (!out || !cap) return; out[0] = 0; if (seconds <= 0) return;
+  int h = seconds / 3600, m = (seconds / 60) % 60, s = seconds % 60;
+  if (h > 0) {
+    if (s) snprintf(out, cap, "%dh%02dm%02ds", h, m, s);
+    else if (m) snprintf(out, cap, "%dh%02dm", h, m);
+    else snprintf(out, cap, "%dh", h);
+  } else if (m > 0 && s > 0) snprintf(out, cap, "%dm%02ds", m, s);
+  else if (m > 0) snprintf(out, cap, "%dm", m);
+  else snprintf(out, cap, "%ds", s);
+}
 int cine_pick_trailer(const char *html, char *url, size_t cap, int *duration, char *name, size_t ncap) {
   if (url && cap) url[0] = 0; if (duration) *duration = 0; if (name && ncap) name[0] = 0;
   if (!html || !url || cap < 8) return 0;
@@ -202,12 +246,8 @@ int cine_pick_trailer(const char *html, char *url, size_t cap, int *duration, ch
   int firstDur = 0, bestDur = 0, bestId = 0;
   const char *p = html;
   while ((p = strstr(p, "trailer_holder"))) {
-    const char *end = strstr(p, "</div>"); if (!end) end = p + 900;
-    char blk[1200]; size_t n = (size_t)(end - p); if (n >= sizeof blk) n = sizeof blk - 1; memcpy(blk, p, n); blk[n] = 0;
-    char href[512] = ""; if (!grab_href(blk, href, sizeof href) || listing_trailer(href)) { p += 14; continue; }
-    int dur = 0; const char *d = strstr(blk, "class=\"duration\""); if (!d) d = strstr(blk, "class='duration'");
-    if (d) { const char *gt = strchr(d, '>'); if (gt) dur = parse_dur(gt + 1); }
-    char nm[128] = ""; const char *t = strstr(blk, "title=\""); if (t) { t += 7; const char *te = strchr(t, '"'); if (te) { size_t ln = (size_t)(te - t); if (ln >= sizeof nm) ln = sizeof nm - 1; memcpy(nm, t, ln); nm[ln] = 0; } }
+    char href[512] = "", nm[128] = ""; int dur = 0;
+    if (!holder_clip(html, p, href, sizeof href, &dur, nm, sizeof nm)) { p += 14; continue; }
     if (!first[0]) { cpy(first, sizeof first, href); firstDur = dur; cpy(firstName, sizeof firstName, nm); }
     int id = trailer_num_id(href);
     if (id > bestId) { bestId = id; cpy(best, sizeof best, href); bestDur = dur; cpy(bestName, sizeof bestName, nm); }
@@ -295,11 +335,13 @@ int cine_pick_mp4(const char *html, int lowQuality, char *url, size_t cap, char 
 /* ---- async lookup ------------------------------------------------------------------------------ */
 typedef struct CJob {
   unsigned tok; int cancelled, refs, lq, icand, ncand, deliver, sent;
+  int kind; /* 0 find+play latest, 1 list trailers, 2 play one trailer URL */
   char name[256], imdb[24], page[512], trailerUrl[512], iframe[768];
   char cand[4][512];
   int year, duration;
+  CineClip clips[CINE_MAX]; int nclips;
   Trailer out; int ok; char err[32];
-  CineCb cb; void *ud; double deadline;
+  CineCb cb; CineListCb lcb; void *ud; double deadline;
   struct CJob *next;
 } CJob;
 static CJob *cjobs; static unsigned nextCTok = 1;
@@ -311,11 +353,19 @@ static void c_unref(CJob *j) {
 static void c_finish(CJob *j, int ok, const char *err) {
   if (j->sent) return; j->sent = 1; j->ok = ok; cpy(j->err, sizeof j->err, err ? err : ""); j->deliver = 1;
   j->refs++; /* held until cine_tick delivers, as trailer send() does */
-  fprintf(stderr, "[cine] %s: %s %s\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "found" : "miss", ok ? j->out.url : j->err);
+  if (j->kind == 1) fprintf(stderr, "[cine] %s: list %s %d\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "ok" : "miss", ok ? j->nclips : 0);
+  else fprintf(stderr, "[cine] %s: %s %s\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "found" : "miss", ok ? j->out.url : j->err);
 }
 static void c_deliver(CJob *j) {
   j->deliver = 0;
-  if (j->cancelled || !j->cb) return;
+  if (j->cancelled) return;
+  if (j->kind == 1) {
+    if (!j->lcb) return;
+    if (j->ok) j->lcb(j->nclips, j->clips, NULL, j->ud);
+    else j->lcb(0, NULL, j->err[0] ? j->err : "unavailable", j->ud);
+    return;
+  }
+  if (!j->cb) return;
   if (j->ok) j->cb(&j->out, NULL, j->ud); else j->cb(NULL, j->err[0] ? j->err : "unavailable", j->ud);
 }
 static void on_iframe(int st, const unsigned char *body, size_t len, void *ud);
@@ -361,6 +411,10 @@ static void on_movie(int st, const unsigned char *body, size_t len, void *ud) {
   fprintf(stderr, "[cine] title page status %d bytes %zu\n", st, len);
   if (j->cancelled) { c_unref(j); return; }
   if (st >= 200 && st < 300 && body && cine_imdb_matches((const char *)body, j->imdb)) {
+    if (j->kind == 1) {
+      j->nclips = cine_list_trailers((const char *)body, j->clips, CINE_MAX);
+      c_finish(j, 1, NULL); c_unref(j); return; /* a page with no trailers is a count of 0 */
+    }
     char turl[512], tname[128]; int dur = 0;
     if (cine_pick_trailer((const char *)body, turl, sizeof turl, &dur, tname, sizeof tname)) {
       cpy(j->trailerUrl, sizeof j->trailerUrl, turl); j->duration = dur; cpy(j->out.name, sizeof j->out.name, tname);
@@ -387,15 +441,32 @@ static void on_search(int st, const unsigned char *body, size_t len, void *ud) {
   c_finish(j, 0, "no match"); c_unref(j);
 }
 
-unsigned cine_find(const char *name, int year, const char *imdb, int lowQuality, CineCb cb, void *ud) {
-  CJob *j = calloc(1, sizeof *j); j->tok = nextCTok++; j->cb = cb; j->ud = ud; j->refs = 1; j->lq = !!lowQuality;
+static unsigned cine_start_lookup(const char *name, int year, const char *imdb, int lowQuality, int kind, CineCb cb, CineListCb lcb, void *ud) {
+  CJob *j = calloc(1, sizeof *j); j->tok = nextCTok++; j->cb = cb; j->lcb = lcb; j->ud = ud; j->refs = 1; j->lq = !!lowQuality; j->kind = kind;
   j->year = year; cpy(j->name, sizeof j->name, name); cpy(j->imdb, sizeof j->imdb, imdb);
   j->deadline = now_s() + 16; j->next = cjobs; cjobs = j;
-  fprintf(stderr, "[cine] lookup \"%s\" year %d imdb %s lang %s\n", j->name, year, j->imdb[0] ? j->imdb : "-", i18n_lang());
+  fprintf(stderr, "[cine] %s \"%s\" year %d imdb %s lang %s\n", kind == 1 ? "list" : "lookup", j->name, year, j->imdb[0] ? j->imdb : "-", i18n_lang());
   if (!name || !name[0]) { c_finish(j, 0, "unavailable"); unsigned tok = j->tok; c_unref(j); return tok; }
   char enc[400], url[560]; urlenc(name, enc, sizeof enc);
   snprintf(url, sizeof url, "https://www.cinemagia.ro/dispatcher.php?controller=HeaderAutocomplete&q=%s", enc);
   cine_get(url, on_search, j);
+  unsigned tok = j->tok; c_unref(j); return tok;
+}
+unsigned cine_find(const char *name, int year, const char *imdb, int lowQuality, CineCb cb, void *ud) {
+  return cine_start_lookup(name, year, imdb, lowQuality, 0, cb, NULL, ud);
+}
+unsigned cine_list(const char *name, int year, const char *imdb, CineListCb cb, void *ud) {
+  return cine_start_lookup(name, year, imdb, 0, 1, NULL, cb, ud);
+}
+unsigned cine_play_url(const char *trailerUrl, int duration, int lowQuality, CineCb cb, void *ud) {
+  CJob *j = calloc(1, sizeof *j); j->tok = nextCTok++; j->cb = cb; j->ud = ud; j->refs = 1; j->lq = !!lowQuality; j->kind = 2;
+  j->duration = duration > 0 ? duration : 0; j->deadline = now_s() + 16; j->next = cjobs; cjobs = j;
+  cpy(j->trailerUrl, sizeof j->trailerUrl, trailerUrl);
+  cpy(j->out.name, sizeof j->out.name, "Trailer");
+  fprintf(stderr, "[cine] play %.180s\n", j->trailerUrl);
+  if (!trailerUrl || !trailerUrl[0] || listing_trailer(j->trailerUrl)) { c_finish(j, 0, "unavailable"); unsigned tok = j->tok; c_unref(j); return tok; }
+  abs_trailer_url(j->trailerUrl, sizeof j->trailerUrl);
+  cine_get(j->trailerUrl, on_trailer_page, j);
   unsigned tok = j->tok; c_unref(j); return tok;
 }
 void cine_cancel(unsigned tok) { for (CJob *j = cjobs; j; j = j->next) if (j->tok == tok) j->cancelled = 1; }

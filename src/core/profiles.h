@@ -42,6 +42,14 @@ int  profiles_is_main(void);                /* main in use */
 int  profiles_ask_at_start(void);           /* show Who's watching at start (when profiles_on) */
 void profiles_set_ask_at_start(int on);
 
+/* Session lock: after a profile is chosen (and its PIN checked), the account stays on that profile
+   across launches until logout. Switching is refused while locked. 0 profiles: never locked. */
+int  profiles_session_locked(void);
+const char *profiles_session_id(void);     /* locked id, or "" */
+int  profiles_session_lock(const char *id);/* 1 when stored; refused if the profile is missing */
+void profiles_session_unlock(void);        /* logout: the next sign-in asks again */
+int  profiles_session_restore(void);       /* put the locked profile in use, PIN already checked */
+
 /* changes made here (each takes a new revision); 0 when refused */
 int  profiles_add(const char *name, unsigned seed, int pal, char *outId, size_t cap); /* refused: 5 already, a bad name, too little room */
 int  profiles_rename(const char *id, const char *name);

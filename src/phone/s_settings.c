@@ -139,7 +139,7 @@ static float head(float y, const char *t) { text_draw(t, PAD + 12, y + 10, F_SMA
 /* ---- the actions ---- */
 static void logout_now(void) { if (sb_signed_in()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
 /* Log out signs the whole account out: with main locked and another profile in use, main's code first (as on the TV) */
-static void logout_act(int a, int b) { (void)a; (void)b; if (profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); extern void whos_lock_then(const char *, void (*)(void)); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); }
+static void logout_act(int a, int b) { (void)a; (void)b; if (!profiles_session_locked() && profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); extern void whos_lock_then(const char *, void (*)(void)); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); } /* (locked to a profile: Log out is the way out, and it asks no code) */
 static void on_sync(int changed, void *ud) { (void)changed; (void)ud; S.syncing = 0; toast(T("Addons updated"), 1800, NULL); }
 static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.syncing = 1; sb_sync_addons(on_sync, NULL); }
 /* an addon's own sheet: its name and what it does, on or off on this phone, set it up (its page), move it up or
@@ -537,7 +537,7 @@ static float rows_page(float y) {
 
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
-      if (profiles_on()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching, first) */
+      if (profiles_on() && !profiles_session_locked()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching; hidden while the session is locked to one profile) */
       y += head(y, T("Watch")); grp(y, 2);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
       nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y = grp_end();

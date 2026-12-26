@@ -317,9 +317,34 @@ static void test_addons(void) {
     int ch = back ? profsync_merge_bundle(b, back, NULL) : 0; profiles_use(b); wait_switch();
     CHECK(ch == 0 && !strcmp(store_get("adOn_com.a", ""), "true"), "an older entry from the account never undoes a newer switch here");
     cJSON_Delete(back); cJSON_Delete(it); cJSON_Delete(bb); profiles_use(PROF_MAIN); wait_switch(); } }
+static void test_session(void) {
+  fresh(); seed_account("acct0009ffff"); profiles_account_enter("acct0009ffff");
+  CHECK(profiles_on() && profiles_count() == 1 && !profiles_session_locked(), "fresh login: one profile, nothing locked yet");
+  CHECK(profiles_session_lock(PROF_MAIN) && profiles_session_locked() && !strcmp(profiles_session_id(), PROF_MAIN), "choosing main locks the session");
+  char id[12]; CHECK(profiles_add("Kid", 2, 2, id, sizeof id), "another profile while locked");
+  CHECK(profiles_set_pin(id, "2468"), "the other profile has a code");
+  CHECK(!profiles_use(id), "locked: a switch to another profile is refused");
+  CHECK(profiles_is_main(), "still on the locked profile");
+  store_flush(); store_init(dir); profiles_account_enter("acct0009ffff");
+  CHECK(profiles_session_locked() && !strcmp(profiles_active(), PROF_MAIN), "next launch: the lock is still there, main comes straight back");
+  profiles_account_leave();
+  CHECK(!profiles_on() && !profiles_session_locked(), "logged out: no profiles on screen, lock gone");
+  profiles_account_enter("acct0009ffff");
+  CHECK(!profiles_session_locked() && profiles_count() == 2, "signed in again: profiles are back, and the choice is asked again");
+  CHECK(profiles_use(id), "before a new lock, the other profile can be chosen"); wait_switch();
+  CHECK(!strcmp(profiles_active(), id), "the code was checked by the page; the core then switches");
+  CHECK(profiles_session_lock(id), "locking the chosen profile");
+  store_flush(); store_init(dir); profiles_account_enter("acct0009ffff");
+  CHECK(profiles_session_locked() && !strcmp(profiles_active(), id) && store_person_on(), "next launch: the locked profile, code and all, comes straight back");
+  CHECK(!profiles_use(PROF_MAIN), "locked to that profile: main is refused too");
+  CHECK(profiles_delete(id), "the locked profile deleted");
+  CHECK(!profiles_session_locked() && profiles_is_main(), "a missing locked profile does not trap the session");
+  profiles_account_leave();
+  CHECK(!profiles_session_locked(), "logout after that leaves nothing locked");
+}
 int main(void) {
   snprintf(dir, sizeof dir, "%s/sb-profiles-test-%d", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", (int)getpid());
-  test_rule1(); test_routing(); test_lock(); test_merge(); test_parking(); test_recovery(); test_sync(); test_sets(); test_carry(); test_cap(); test_addons();
+  test_rule1(); test_routing(); test_lock(); test_merge(); test_parking(); test_recovery(); test_sync(); test_sets(); test_carry(); test_cap(); test_addons(); test_session();
   char cmd[700]; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
   printf(fails ? "%d of %d checks FAILED\n" : "all ok (%d checks)\n", fails ? fails : checks, checks); return fails ? 1 : 0;
 }

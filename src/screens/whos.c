@@ -85,7 +85,7 @@ static void open_page(int mode) {
   app_overlay = &page; }
 static void finish(void) { W.open = W.closing = W.choosing = 0; if (W.typing) start_text(0); if (app_overlay == &page) app_overlay = NULL; face_cache_clear(); }
 static void close_page(void) { if (!W.open || W.closing) return; W.closing = 1; W.closeAt = app_now(); tween_to(&W.in, 0, 0.3f, EASE_CSS_EASE); orbs_push(&W.co, ORB_BACK, 0.6f); }
-void whos_open(int manage) { (void)manage; if (player_open()) return; W.from = 1; W.sel = index_of(profiles_active()); W.onManage = 0; W.manage = 0; open_page(M_PICK); }
+void whos_open(int manage) { (void)manage; if (player_open() || profiles_session_locked()) return; W.from = 1; W.sel = index_of(profiles_active()); W.onManage = 0; W.manage = 0; open_page(M_PICK); }
 int whos_is_open(void) { return W.open; }
 int whos_start_done(void) { return W.startShown; } /* (the start's Who's watching settled: shown, or not to be shown) */
 int whos_covers(void) { return W.open && !W.closing && !W.choosing && W.in.v >= 0.999f; }
@@ -96,7 +96,8 @@ void whos_tick(void) {
   if (rsPending && !player_open() && !profiles_switching()) remote_switch_now(); /* (the film closed: the phone's switch now) */
   if (SCR == SCR_LOGIN) { W.startShown = 0; return; } /* (signing in: the page comes once Home is there, as at a start) */
   if (W.startShown || !app_splash_done) return;
-  if (!profiles_on() || !profiles_ask_at_start()) { if (app_splash_done) W.startShown = 1; return; }
+  if (profiles_session_locked()) { profiles_session_restore(); if (app_splash_done) W.startShown = 1; return; } /* chosen this sign-in: straight in, no code again */
+  if (!profiles_on()) { if (app_splash_done) W.startShown = 1; return; } /* signed out, or no profiles yet */
   if (app_launch_cast || player_open() || SCR == SCR_LOGIN || app_overlay || welcome_is_open()) { if (app_launch_cast || player_open()) W.startShown = 1; return; }
   W.startShown = 1; W.from = 0; W.sel = index_of(profiles_active()); W.onManage = 0; W.manage = 0; open_page(M_PICK); tween_set(&W.in, 1); W.openAt = app_now() + 0.45; } /* (the faces a moment later: the app's first busy second passes behind the still page) */
 
@@ -104,6 +105,7 @@ void whos_tick(void) {
 void whos_bar_target(float *cx, float *cy, float *d) { app_clock_face_slot(cx, cy, d); } /* (in the clock's glass) */
 static void choose(const char *id) {
   if (strcmp(id, profiles_active()) && !profiles_use(id)) return; /* (a switch already on its way) */
+  if (profiles_on()) profiles_session_lock(id); /* chosen, and the code already checked: this session stays here until logout */
   int i = index_of(id); W.choosing = 1; W.chooseAt = 0; W.fx = tile_x(i); W.fy = ROWY; W.fd = FD * (W.grow[i].s ? W.grow[i].s : 1); snprintf(W.chosen, sizeof W.chosen, "%s", id);
   if (W.mode == M_LOCK) { W.fy = 300; W.fd = FD; }
   sound_play(SND_PROFILE); fprintf(stderr, "[whos] chose %s\n", id); } /* (the page goes once the switch is done: its one long frame, language and boards made again, hidden behind the page) */
@@ -130,7 +132,7 @@ void whos_edit_from(const char *id, float x, float y, float d) { fromX = x; from
 /* a locked profile chosen in the clock's strip: its code pad at once, over the page it was chosen on (Who's watching
    never shows on the way); the face rises from where it was in the strip */
 void whos_lock_from(const char *id, float x, float y, float d) {
-  if (player_open() || !profiles_get(id)) return; int fresh = !W.open;
+  if (player_open() || !profiles_get(id) || profiles_session_locked()) return; int fresh = !W.open;
   if (fresh) { W.from = 3; W.sel = index_of(id); W.manage = 0; open_page(M_PICK); }
   lock_open(id, LP_CHOOSE); if (fresh) { W.prev = W.mode; W.modeAt = 0; W.lfx = x; W.lfy = y; W.lfd = d; } }
 /* a locked profile's code asked before an action elsewhere (Settings' Log out, main locked, another in use): its pad over
@@ -138,7 +140,7 @@ void whos_lock_from(const char *id, float x, float y, float d) {
 void whos_lock_then(const char *id, void (*then)(void)) {
   if (player_open() || !profiles_get(id) || W.open) return;
   W.from = 3; W.sel = index_of(id); W.manage = 0; open_page(M_PICK); lockThen = then; lock_open(id, LP_ACT); W.prev = W.mode; W.modeAt = 0; W.lfx = SB_W / 2; W.lfy = 300; W.lfd = FD; }
-void whos_edit(const char *id) { if (player_open()) return; int fresh = !W.open;
+void whos_edit(const char *id) { if (player_open()) return; if (profiles_session_locked() && (!id || strcmp(id, profiles_session_id()))) return; int fresh = !W.open;
   if (fresh) { W.from = 2; W.sel = id ? index_of(id) : profiles_count(); W.manage = 0; open_page(M_PICK); }
   if (id && !may_skip_lock(id, 1)) lock_open(id, LP_EDIT); else edit_open(id);
   /* from Settings: the editor (or its lock) is the page itself, fading in with the face already in its place; Who's
@@ -439,7 +441,7 @@ static void strip_draw_(void) {
     hit_add(cx - c / 2, cy - c / 2, c, c + 40, hit_strip, NULL, i, 0); gfx_opacity_pop(); } }
 static int strip_origin(float *x, float *y) { *x = (float)S.sel * 100; *y = 100; return 1; }
 static Screen strip = { NULL, NULL, strip_key, strip_tick, strip_draw, NULL, NULL, NULL, strip_origin, NULL };
-void whos_strip_open(void) { if (!profiles_on() || player_open()) return; S.n = 0; for (int i = 0; i < profiles_count() && S.n <= PROF_MAX; i++) if (strcmp(profiles_at(i)->id, profiles_active())) S.idx[S.n++] = i; /* (the one watching is in the clock already: only the others) */
+void whos_strip_open(void) { if (!profiles_on() || player_open() || profiles_session_locked()) return; S.n = 0; for (int i = 0; i < profiles_count() && S.n <= PROF_MAX; i++) if (strcmp(profiles_at(i)->id, profiles_active())) S.idx[S.n++] = i; /* (the one watching is in the clock already: only the others) */
   S.open = 1; S.closing = 0; S.sel = 0; S.at = app_now(); for (int i = 0; i <= PROF_MAX + 1; i++) { tween_set(&S.fS[i], i == 0); S.g[i].s = 1; S.g[i].v = 0; } tween_set(&S.in, 0); tween_to(&S.in, 1, 0.22f, EASE_OUT); app_overlay = &strip; }
 
 /* ---- what a switch starts again: everything that keeps a person's state ---- */
@@ -466,11 +468,11 @@ static void remote_switch_now(void) {
     float bx, by, bd; whos_bar_target(&bx, &by, &bd); swap_start(id, bx, by + bd / 2 + 60, bd * 1.4f); }
   fprintf(stderr, "[whos] the phone switched person: the TV follows\n"); toast(m, 2600, NULL); }
 void whos_remote_switch(const char *id, const char *phone) {
-  if (!id || !*id || strlen(id) >= sizeof rsId || !profiles_on()) return;
+  if (!id || !*id || strlen(id) >= sizeof rsId || !profiles_on() || profiles_session_locked()) return;
   snprintf(rsId, sizeof rsId, "%s", id); snprintf(rsPhone, sizeof rsPhone, "%s", phone ? phone : "");
   if (player_open()) { rsPending = 1; fprintf(stderr, "[whos] the phone switched person while a film plays: when it closes\n"); return; }
   remote_switch_now(); }
-void whos_open_on(const char *id) { if (player_open() || !profiles_on()) return; W.from = 0; W.sel = index_of(id); W.onManage = 0; W.manage = 0; open_page(M_PICK); }
+void whos_open_on(const char *id) { if (player_open() || !profiles_on() || profiles_session_locked()) return; W.from = 0; W.sel = index_of(id); W.onManage = 0; W.manage = 0; open_page(M_PICK); }
 /* whose session it is, small in the player's corner for its first seconds (a cast as someone else) */
 static struct { char id[12]; double at; } B;
 void whos_cast_badge(const char *id) { snprintf(B.id, sizeof B.id, "%s", id ? id : ""); B.at = app_now(); }

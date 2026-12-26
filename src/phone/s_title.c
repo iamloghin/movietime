@@ -24,6 +24,9 @@
 #include "screens/detail.h"
 #include "core/rating.h"
 
+static void cine_prefetch_meta(const cJSON *m);
+static void cine_prefetch_cancel(void);
+static void cine_prefetch_resume(void);
 typedef struct { const cJSON *v; char id[SB_VID], name[256], thumb[512], ov[700], date[32]; int ep, sn; } Ep;
 typedef struct { int sn, first, n; } Season;
 static struct { DetailParams p; Item it; cJSON *meta; int gotMeta, openStreams; unsigned gen; Ep *eps; int ne; Season seasons[64]; int ns, cur; int tab; ItemList sim; int simGot; Scroll v, sv, fv; char genres[200], facts[2][120]; char cast[CASTN][96]; char face[CASTN][512]; char faceId[CASTN][16]; char role[CASTN][96]; int tid[CASTN]; int ncast, faceGot, credOn, faceAsked; double castAt; Rating rate; int rateGot; int descOpen; int *watched; int fi; Timer1 in; } D;
@@ -90,6 +93,7 @@ static void on_meta(cJSON *m, void *ud) { if ((unsigned)(uintptr_t)ud != D.gen) 
   D.ncast = 0; const cJSON *c; cJSON_ArrayForEach(c, js_arr(m, "cast")) if (cJSON_IsString(c) && D.ncast < 9) snprintf(D.cast[D.ncast++], 96, "%s", c->valuestring);
   { memset(D.face, 0, sizeof D.face); memset(D.faceId, 0, sizeof D.faceId); memset(D.role, 0, sizeof D.role); memset(D.tid, 0, sizeof D.tid); memset(&D.rate, 0, sizeof D.rate); D.rateGot = 0; rating_get(D.it.type, D.it.id, on_rating, (void *)(uintptr_t)D.gen); D.faceGot = 0; D.credOn = 0; D.faceAsked = 0; D.castAt = app_now(); cast_tick(); }
   build_eps(); accent_scope(D.it.id, D.it.poster, D.it.logo);
+  cine_prefetch_meta(m);
   if (D.openStreams) { D.openStreams = 0; extern void title_play(int a, int b); title_play(0, 0); }
 }
 
@@ -258,7 +262,7 @@ static int ep_hid(int k) { if (!spoil_mode() || k < 0 || k >= D.ne || !D.eps[k].
 static void ep_act(int k, int b) { (void)b; if (k < 0 || k >= D.ne || hold_ended()) return; if (ep_hid(k)) { spoil_reveal(D.eps[k].id); pplat_haptic_k(HK_TICK, 0.6f); return; } Ep *e = &D.eps[k]; char nm[300]; snprintf(nm, sizeof nm, "S%d E%d  %s", e->sn, e->ep, e->name); extern int best_on(void); extern void player_choose_best(const char *type, const char *id, const char *vid); if (best_on()) player_choose_best(D.it.type, D.it.id, e->id); else ph_streams_show(&D.it, e->id, nm); } /* the best fit at once when that is on */
 
 static struct { Item it; float pos; int tab; } H[12]; static int nh, leftPage;
-static void load(const Item *it, int openStreams) { D.gen++; D.it = *it; D.meta = NULL; D.gotMeta = 0; D.openStreams = openStreams; D.ne = 0; D.ns = 0; D.tab = 0; D.descOpen = 0; D.ncast = 0; D.simGot = 0; itemlist_clear(&D.sim); memset(&D.v, 0, sizeof D.v); memset(&D.sv, 0, sizeof D.sv); memset(&D.fv, 0, sizeof D.fv); D.fi = -1;
+static void load(const Item *it, int openStreams) { cine_prefetch_cancel(); D.gen++; D.it = *it; D.meta = NULL; D.gotMeta = 0; D.openStreams = openStreams; D.ne = 0; D.ns = 0; D.tab = 0; D.descOpen = 0; D.ncast = 0; D.simGot = 0; itemlist_clear(&D.sim); memset(&D.v, 0, sizeof D.v); memset(&D.sv, 0, sizeof D.sv); memset(&D.fv, 0, sizeof D.fv); D.fi = -1;
   accent_scope(it->id, it->poster, it->logo); /* the colour now, from what the card had */ sb_meta(it->type, it->id, on_meta, (void *)(uintptr_t)D.gen); }
 static void enter(const void *params) {
   const DetailParams *p = params; bg_clear(); timer_start(&D.in, 0.35f);
@@ -272,8 +276,9 @@ static void enter(const void *params) {
     if (nh > 0 && (strcmp(H[nh - 1].it.id, D.it.id) || !D.gotMeta)) { load(&H[nh - 1].it, 0); D.v.pos = H[nh - 1].pos; D.tab = H[nh - 1].tab; }
     else if (nh > 0) accent_scope(D.it.id, D.it.poster, D.it.logo); }
   leftPage = 0;
+  cine_prefetch_resume();
 }
-static void leave(void) { spoil_forget(); faces_cancel(); accent_scope(NULL, NULL, NULL); leftPage = 1; if (nh > 0) { H[nh - 1].pos = D.v.pos; H[nh - 1].tab = D.tab; } }
+static void leave(void) { cine_prefetch_cancel(); spoil_forget(); faces_cancel(); accent_scope(NULL, NULL, NULL); leftPage = 1; if (nh > 0) { H[nh - 1].pos = D.v.pos; H[nh - 1].tab = D.tab; } }
 /* a title in a collection (a film series, a franchise): "Part 2 of 4 · Dune Collection" under its facts and a
    Collection pill, both opening the collection's page; known on a later frame (asked, never waited on) */
 static struct { char key[24], name[160], line[240]; int n, ix; unsigned ver, gen; Tween a; } CL;
@@ -467,6 +472,7 @@ static void play_found(const Trailer *t) {
   app_play(&s, "other", TR.id, TR.id, 0);
 }
 static void on_orig_pick(int i);
+static void on_src_pick(int i);
 static void start_classic(void);
 static void offer_original(const char *why) {
   const char *lines[1] = { T("Play Original") };
@@ -510,9 +516,128 @@ static void start_lookup(int cine) {
 }
 static void start_classic(void) { start_lookup(0); }
 static void on_orig_pick(int i) { (void)i; start_classic(); }
+
+/* Cinemagia trailer list for the title on screen: prefetched when the page opens, shown as Cinemagia (x). */
+static struct {
+  unsigned tok, seq; char id[SB_ID], type[16], name[256];
+  int state; /* 0 idle, 1 loading, 2 ready, 3 failed */
+  int n, chooser, pending, clipPick;
+  CineClip clips[CINE_MAX];
+  char line[48], clipLb[CINE_MAX][48];
+} PF;
+static void cine_label(void) {
+  if (PF.state == 1) snprintf(PF.line, sizeof PF.line, "%s (...)", T("Cinemagia"));
+  else if (PF.state == 2) snprintf(PF.line, sizeof PF.line, "%s (%d)", T("Cinemagia"), PF.n);
+  else snprintf(PF.line, sizeof PF.line, "%s", T("Cinemagia"));
+}
+static void cine_refresh_chooser(void) {
+  if (!PF.chooser || !choices_up()) return;
+  cine_label(); choices_set_line(0, PF.line);
+  choices_set_enabled(0, !(PF.state == 2 && PF.n == 0));
+}
+static void play_cine_clip(int i);
+static void open_cine_list(void);
+static void act_cine_choice(void) {
+  if (PF.state == 1) { PF.pending = 1; return; }
+  if (PF.state == 2 && PF.n == 0) return;
+  if (PF.state == 2 && PF.n == 1) { play_cine_clip(0); return; }
+  if (PF.state == 2 && PF.n > 1) { open_cine_list(); return; }
+  start_lookup(1); /* the list failed: the latest trailer, as before */
+}
+static void on_clip_pick(int i) { PF.clipPick = 0; play_cine_clip(i); }
+static void open_cine_list(void) {
+  const char *lines[CINE_MAX]; int n = PF.n < CINE_MAX ? PF.n : CINE_MAX;
+  for (int i = 0; i < n; i++) {
+    char dur[16]; cine_format_dur(PF.clips[i].duration, dur, sizeof dur);
+    if (dur[0]) snprintf(PF.clipLb[i], sizeof PF.clipLb[i], "%s %d (%s)", T("Trailer"), i + 1, dur);
+    else snprintf(PF.clipLb[i], sizeof PF.clipLb[i], "%s %d", T("Trailer"), i + 1);
+    lines[i] = PF.clipLb[i];
+  }
+  PF.chooser = 0; PF.clipPick = 1;
+  choices_open(T("Cinemagia"), lines, n, -1, on_clip_pick);
+}
+static void play_cine_clip(int i) {
+  if (i < 0 || i >= PF.n || !PF.clips[i].url[0]) { offer_original("No Cinemagia trailer"); return; }
+  trailer_cancel_busy();
+  TR.busy = 1; TR.cine = 1; TR.gen++;
+  player_prepare("other", TR.id, TR.id, T("Trailer"));
+  fprintf(stderr, "[trailer] cinemagia clip %d %s\n", i + 1, PF.clips[i].url);
+  TR.cineTok = cine_play_url(PF.clips[i].url, PF.clips[i].duration, 0, on_cine, NULL);
+}
+static void on_cine_list(int n, const CineClip *clips, const char *err, void *ud) {
+  if ((unsigned)(uintptr_t)ud != PF.seq) return;
+  PF.tok = 0;
+  if (err) { PF.state = 3; PF.n = 0; fprintf(stderr, "[trailer] cinemagia list failed: %s\n", err); }
+  else {
+    PF.state = 2; PF.n = n < 0 ? 0 : n > CINE_MAX ? CINE_MAX : n;
+    if (clips && PF.n) memcpy(PF.clips, clips, (size_t)PF.n * sizeof *PF.clips);
+    else PF.n = 0;
+    fprintf(stderr, "[trailer] cinemagia list %s: %d\n", PF.id, PF.n);
+  }
+  cine_refresh_chooser();
+  if (PF.pending) {
+    PF.pending = 0;
+    if (PF.state == 2 && PF.n == 0) {
+      const char *lines[2]; cine_label(); lines[0] = PF.line; lines[1] = T("Original");
+      PF.chooser = 1; choices_open(T("Trailer"), lines, 2, -1, on_src_pick); choices_set_enabled(0, 0);
+      return;
+    }
+    act_cine_choice();
+  }
+}
+static void cine_list_start(const cJSON *m, const char *type, const char *id, const char *name) {
+  if (!cine_wanted() || !id || !id[0]) return;
+  if (PF.tok) cine_cancel(PF.tok);
+  PF.tok = 0; PF.seq++; PF.state = 1; PF.n = 0;
+  snprintf(PF.id, sizeof PF.id, "%s", id);
+  snprintf(PF.type, sizeof PF.type, "%s", type ? type : "");
+  snprintf(PF.name, sizeof PF.name, "%s", name ? name : "");
+  const char *nm = m ? js_str(m, "name", PF.name) : PF.name;
+  char imdb[24] = ""; if (m) trailer_imdb_id(m, id, imdb, sizeof imdb);
+  int year = m ? meta_year_of(m) : 0;
+  fprintf(stderr, "[trailer] cinemagia prefetch \"%s\" year=%d imdb=%s\n", nm, year, imdb[0] ? imdb : "-");
+  PF.tok = cine_list(nm, year, imdb, on_cine_list, (void *)(uintptr_t)PF.seq);
+  cine_refresh_chooser();
+}
+static void on_prefetch_meta(cJSON *m, void *ud) {
+  if ((unsigned)(uintptr_t)ud != PF.seq || PF.state != 1) return;
+  if (!m) { PF.state = 3; cine_refresh_chooser(); if (PF.pending) { PF.pending = 0; start_lookup(1); } return; }
+  cine_list_start(m, PF.type, PF.id, PF.name);
+}
+static void cine_ensure_list(const char *type, const char *id, const char *name) {
+  if (!cine_wanted() || !id || !id[0]) return;
+  if (!strcmp(PF.id, id) && (PF.state == 1 || PF.state == 2)) return;
+  cJSON *m = NULL;
+  if (D.meta && !strcmp(D.it.id, id)) m = D.meta;
+  if (!m) m = sb_meta_cached(type, id);
+  if (m) { cine_list_start(m, type, id, name); return; }
+  if (PF.tok) cine_cancel(PF.tok);
+  PF.seq++; PF.state = 1; PF.n = 0;
+  snprintf(PF.id, sizeof PF.id, "%s", id);
+  snprintf(PF.type, sizeof PF.type, "%s", type ? type : "");
+  snprintf(PF.name, sizeof PF.name, "%s", name ? name : "");
+  cine_refresh_chooser();
+  sb_meta(type, id, on_prefetch_meta, (void *)(uintptr_t)PF.seq);
+}
+static void cine_prefetch_meta(const cJSON *m) {
+  if (!cine_wanted() || !m) return;
+  if (strcmp(D.it.type, "movie") && strcmp(D.it.type, "series")) return;
+  if (!strcmp(PF.id, D.it.id) && (PF.state == 1 || PF.state == 2)) return;
+  cine_list_start(m, D.it.type, D.it.id, D.it.name);
+}
+static void cine_prefetch_cancel(void) {
+  if (PF.tok) cine_cancel(PF.tok);
+  PF.tok = 0; PF.seq++; PF.state = 0; PF.n = 0; PF.pending = 0; PF.chooser = 0; PF.clipPick = 0; PF.id[0] = 0;
+}
+static void cine_prefetch_resume(void) {
+  if (!cine_wanted() || !D.gotMeta || !D.meta) return;
+  if (!strcmp(PF.id, D.it.id) && (PF.state == 1 || PF.state == 2)) return;
+  cine_prefetch_meta(D.meta);
+}
 static void on_src_pick(int i) {
   fprintf(stderr, "[trailer] chooser pick %s\n", i == 0 ? "cinemagia" : i == 1 ? "original" : "none");
-  if (i == 0) start_lookup(1);
+  PF.chooser = 0;
+  if (i == 0) act_cine_choice();
   else if (i == 1) start_classic();
 }
 void phone_trailer_cine_failed(void) {
@@ -521,14 +646,18 @@ void phone_trailer_cine_failed(void) {
   offer_original("Cinemagia trailer failed to load");
 }
 void detail_trailer(const char *type, const char *id, const char *name) {
-  trailer_cancel_busy(); TR.busy = 0;
+  trailer_cancel_busy(); TR.busy = 0; PF.pending = 0; PF.clipPick = 0;
   snprintf(TR.type, sizeof TR.type, "%s", type ? type : "");
   snprintf(TR.id, sizeof TR.id, "%s", id ? id : "");
   snprintf(TR.name, sizeof TR.name, "%s", name ? name : "");
   fprintf(stderr, "[trailer] tap lang=%s romanian=%d id=%s\n", i18n_lang(), cine_wanted(), TR.id);
   if (cine_wanted()) {
-    const char *lines[2] = { T("Cinemagia"), T("Original") };
+    cine_ensure_list(TR.type, TR.id, TR.name);
+    cine_label();
+    const char *lines[2] = { PF.line, T("Original") };
+    PF.chooser = 1;
     choices_open(T("Trailer"), lines, 2, -1, on_src_pick);
+    choices_set_enabled(0, !(PF.state == 2 && PF.n == 0));
     return;
   }
   start_classic();
