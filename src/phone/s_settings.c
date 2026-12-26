@@ -18,6 +18,7 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/store.h"
+#include "core/subpref.h"
 #include "core/update.h"
 #include "core/logseal.h"
 #include "core/tmdb.h"
@@ -57,7 +58,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_SUBPREF, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -101,7 +102,7 @@ static float row_base(float y, const char *icon, uint32_t tint, const char *labe
 static void nav_row(float y, const char *icon, uint32_t tint, const char *label, const char *sub, int page) { rres = 80; row_base(y, icon, tint, label, sub, RH); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, page_act, page, 0); }
 /* a switch: the key holds "true" / "false" */
 static const char *swKeys[16]; static int nsw;
-static void sw_act(int i, int b) { (void)b; const char *k = swKeys[i]; int def = strcmp(k, "nerdStats") != 0 && strcmp(k, "dlWifi") != 0 && strcmp(k, "seekPreviewsTorrent") != 0; /* (the ones off unless switched on) */ store_set(k, store_bool(k, def) ? "false" : "true"); if (!strcmp(k, "accent")) accent_apply(); if (!strcmp(k, "dlHdr")) store_set("dlQuality", "custom");
+static void sw_act(int i, int b) { (void)b; const char *k = swKeys[i]; int def = strcmp(k, "nerdStats") != 0 && strcmp(k, "dlWifi") != 0 && strcmp(k, "seekPreviewsTorrent") != 0 && strcmp(k, "subsOnlyPref") != 0; /* (the ones off unless switched on) */ store_set(k, store_bool(k, def) ? "false" : "true"); if (!strcmp(k, "accent")) accent_apply(); if (!strcmp(k, "dlHdr")) store_set("dlQuality", "custom");
   if (!strcmp(k, "traktRows") || !strcmp(k, "traktMarks") || !strcmp(k, "traktCw")) board_invalidate(); } /* (Trakt's rows, marks and pauses come and go on Home) */
 static void sw_row(float y, const char *label, const char *sub, const char *key, int def) { rres = 124; row_base(y, NULL, 0, label, sub, RH); switch_draw(gx + gw - 26 - 82, y + RH / 2 - 23, store_bool(key, def)); if (nsw < 16) { swKeys[nsw] = key; hit_act(gx, y, gw, RH, sw_act, nsw, 0); nsw++; } }
 /* a choice among options: a sheet */
@@ -133,6 +134,8 @@ static void aud_row(float y) { static Opt AUDO[N(LANGS)]; static int made; if (!
   float vw = value_room(lb, 600); rowSubOk = orig; row_base(y, "st_audio", TINT_ORANGE, T("Default audio language"), orig ? T("Each film in its own language") : NULL, RH);
   text_draw(lb, gx + gw - 26 - 32 - 8, y + RH / 2 - text_line_height(vpx) / 2.0f, vpx, 600, ACC2, 0, vw + 1, ALIGN_END); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100));
   if (nch < 16) { chKeys[nch] = "defaultAudioTrack"; chOpts[nch] = AUDO; chN[nch] = N(LANGS); hit_act(gx, y, gw, RH, ch_act, nch, 0); nch++; } }
+static void pref_lang_act(int i, int b) { (void)b; if (i <= 0 || i >= N(LANGS)) return;
+  if (!subpref_toggle(LANGS[i].v)) toast(subpref_has(LANGS[i].v) ? T("Keep at least one language") : T("Choose up to 3 languages"), 2200, NULL); }
 static float act_row(float y, const char *icon, uint32_t tint, const char *label, const char *sub, HitFn act, int a) { row_base(y, icon, tint, label, sub, RH); if (act) { icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, act, a, 0); } return RH; }
 static float head(float y, const char *t) { text_draw(t, PAD + 12, y + 10, F_SMALL, 800, TXT3, 0.6f, 0, ALIGN_START); return 54; }
 
@@ -560,7 +563,7 @@ static float main_list(float y) {
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
   return y; }
 /* the first page as a picture under a sub-page being swiped away (nothing in it takes the finger) */
-static int page_parent(int p) { return p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
+static int page_parent(int p) { return p == P_SUBPREF ? P_SUBS : p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
 static void s_list(void) { float y = INS_T + 150 - S.v[P_MAIN].pos; nsw = nch = 0; phone_col_push(1100); main_list(y); phone_col_pop(); s_head(T("Settings"), S.v[P_MAIN].pos); } /* (in its column, as when shown: no jump as it lands) */
 /* a page's own rows (the list, Playback, Subtitles...): drawn where it is, or under the one swiped back from */
 /* Trakt: connected once with its device code (the code shown big, Trakt's page opened with it copied), then a switch
@@ -627,8 +630,20 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       aud_row(y); y = grp_end(); /* (the audio language itself, no page of its own) */
       { static const Opt TC[] = { { "auto", "Automatic" }, { "tcp", "TCP only" } }; grp(y, 1); ch_row(y, T("Torrent connections"), NULL, "p2pTcpOnly", TC, N(TC), "auto"); y = grp_end(); } /* (TCP only: torrents on some mobile 4G / 5G routers) */
       break; }
-    case P_SUBS: title = T("Subtitles"); y = sub_preview(y); grp(y, 11);
+    case P_SUBPREF: title = T("Preferred subtitle languages"); {
+      int n = N(LANGS) - 1; grp(y, n);
+      for (int i = 1; i < N(LANGS); i++) { int on = subpref_has(LANGS[i].v); row_base(y, NULL, 0, T(LANGS[i].lb), NULL, RH);
+        if (on) icon_draw("ph_check", gx + gw - 26 - 36, y + RH / 2 - 16, 32, ACC2);
+        hit_act(gx, y, gw, RH, pref_lang_act, i, 0); y += RH; }
+      y = grp_end();
+    } break;
+    case P_SUBS: title = T("Subtitles"); y = sub_preview(y); grp(y, 13);
       ch_row(y, T("Default subtitles"), NULL, "subsLang", LANGS, N(LANGS), ""); y += RH;
+      { char names[160]; subpref_ensure(); subpref_names(names, sizeof names, !strcmp(i18n_lang(), "ro"));
+        float vw = value_room(names, 600); row_base(y, NULL, 0, T("Preferred subtitle languages"), NULL, RH);
+        text_draw(names, gx + gw - 26 - 32 - 8, y + RH / 2 - text_line_height(vpx) / 2.0f, vpx, 600, ACC2, 0, vw + 1, ALIGN_END);
+        icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, page_act, P_SUBPREF, 0); y += RH; }
+      sw_row(y, T("Only preferred subtitle languages"), NULL, "subsOnlyPref", 0); y += RH;
       { static const Opt SM[] = { { "all", "All subtitles" }, { "forced", "Forced only" } }; ch_row(y, T("Subtitle preference"), NULL, "subsMode", SM, N(SM), "all"); y += RH; } /* (PR #50, from LG: a forced track only, the lines in another language and the signs) */
       ch_row(y, T("Size"), NULL, "subtitleSize", SIZES, N(SIZES), "2"); y += RH;
       { static Opt FL[SUBF_N], FA[SUBF_N]; static const char *const NV[SUBF_N] = { "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" }; /* the subtitle fonts (Latin, Arabic): ten each and the default */

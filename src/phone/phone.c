@@ -660,6 +660,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   if (F.down && !F.drag && !F.pressed && !F.caught && app_now() - F.t0 >= HOLD_AFTER) { F.pressed = 1; if (sheet || app_overlay || F.y0 < barTop) app_pointer_button(1, F.x, F.y); } /* (on the bar, its row of choices or the mini player: the page under them never held) */ /* a finger that rests: OK held */
   if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b; pplat_insets(&t, &b); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
+  { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
 }
 
 /* ---- playing: the connected TV first ---- */
