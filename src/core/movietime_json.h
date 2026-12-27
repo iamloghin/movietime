@@ -45,4 +45,13 @@ cJSON *mt_history_merge(const cJSON *local, const cJSON *incoming);
 cJSON *mt_history_payload(const cJSON *lib);
 double mt_item_time(const cJSON *item);
 
+/* Playback telemetry helpers. source_host is the hostname only: scheme, userinfo, port, path, query and
+   fragment are dropped, so a debrid token in the address never leaves the device. */
+void mt_source_host(const char *url, char *out, size_t cap);
+void mt_source_quality(const char *text, char *out, size_t cap);
+void mt_clean_label(const char *in, char *out, size_t cap);
+void mt_public_url(const char *in, char *out, size_t cap);
+/* Device facts stamped onto history items that do not already carry them. */
+void mt_history_device(const char *platform, const char *name, const char *app_version);
+
 #endif

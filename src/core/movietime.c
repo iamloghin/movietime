@@ -6,10 +6,17 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "platform/plat.h"
+#include "core/update.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <SDL2/SDL.h>
+
+#if defined(SB_PHONE) && defined(__ANDROID__)
+extern const char *pplat_device_model(void) __attribute__((weak));
+#endif
+
+static void send_json(const char *method, const char *path, cJSON *body);
 
 static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy;
 static Uint32 settingsAt, historyAt, pluginsAt;
@@ -33,6 +40,13 @@ void mt_init(void) {
     saved = migrated;
   }
   mt_normalize_base(saved && saved[0] ? saved : MT_DEFAULT_URL, baseBuf, sizeof baseBuf);
+#ifdef SB_PHONE
+  const char *model = plat_device_name();
+#if defined(__ANDROID__)
+  if (pplat_device_model) model = pplat_device_model();
+#endif
+  mt_history_device("android-phone", model, update_current());
+#endif
 }
 int mt_active(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_get("mtProfileId", ""); }
@@ -152,8 +166,15 @@ static void boot_get(const char *id, int connect, MtCb cb, void *ud) {
 }
 
 void mt_connect(const char *id, MtCb cb, void *ud) { boot_get(id, 1, cb, ud); }
+static void push_history(void) {
+  if (!mt_active()) return;
+  historyDirty = 0;
+  send_json("POST", "/history/sync", mt_history_payload(store_node("lib")));
+}
+
 void mt_refresh(MtCb cb, void *ud) {
   if (!mt_active()) { if (cb) cb(0, mt_status_message(404), ud); return; }
+  push_history(); /* Sync Now, launch and resume: local history and its telemetry go up first */
   boot_get(mt_profile_id(), 0, cb, ud);
 }
 
@@ -197,10 +218,7 @@ void mt_tick(void) {
     send_json("PUT", "/settings", mt_settings_from_prefs(prefs));
     cJSON_Delete(prefs);
   }
-  if (historyDirty && now - historyAt > 800) {
-    historyDirty = 0;
-    send_json("POST", "/history/sync", mt_history_payload(store_node("lib")));
-  }
+  if (historyDirty && now - historyAt > 800) push_history();
   if (pluginsDirty && now - pluginsAt > 500 && mt_plugins_editable()) {
     pluginsDirty = 0;
     cJSON *wrap = cJSON_CreateObject();

@@ -55,6 +55,9 @@
 #include "core/subsync.h"
 #include "core/subsync_align.h"
 #include "core/subsync_cont.h"
+#include "core/movietime_json.h"
+#include "core/update.h"
+#include "core/applog.h"
 #include "core/prevsrc.h"
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
@@ -179,6 +182,7 @@ static struct {
   int epState; double played, playTick, pzSince; /* the series' place: 0 not decided, 1 this episode is it, 2 an earlier one (it becomes the place once watched a while), 3 a special (never); played: seconds really watched */
   int txtAgain, txtAgainAuto; unsigned picGaveUp; double txtAgainAt; /* (txtAgainAuto: parked by the automatic choice; picGaveUp: the picture tracks the TV never listed, a bit each: never chosen by itself again this film) */ /* an embedded track the TV draws, chosen again on the reloaded stream once it lists it (n + 1; 0 none); since when (a picture track never listed is let go) */
   int assPlain; /* styled subtitles were too slow here: plain for the rest of this film, or until the viewer chooses again (ass_sync) */ double lastSave; int marked; char aspect[8]; const char *res; char infoKey[256]; int pausedShown; double pausedAt;
+  int telStart; unsigned telSig; double telDue; /* history telemetry: sent once tracks are active, then when a track or the sync changes */
   /* torrents: resolved by the engine first; the file's own subtitles and chapters from the stream itself */
   int isP2p, resolving; double posTick; int mkvTracksOk, chapWant;
   Nudge nudge; double nameAt;
@@ -186,6 +190,8 @@ static struct {
 static MkvSession *mkv;            /* the subtitle reader of the stream playing (outside P: P starts over per source) */
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
+static void keep_telemetry(int sync);
+static void tel_tick(void);
 static int closeColl; static Item closeCollIt; /* closing for the next film of a collection: its page */
 static void show_osd(int keepFocus);
 static void paint_prompt(void);
@@ -488,17 +494,25 @@ static int wrong_file(void) {
   if (!(d > 0 && to > 5 && dn < d * 0.5 && (dn < 600 || to > dn - 30))) { P.wrong = -1; return 0; }
   P.wrong = 1; fprintf(stderr, "[player] not the file this place was kept in (%.0f s long, that one %.0f s, the place at %.0f s): nothing kept or marked\n", dn, d, to); return 1;
 }
-static void save_progress(int push) { double d = dur(); if (!P.id[0] || no_lib() || P.isTrailer || d <= 0 || live_title() || getenv("SB_PLAY_NOSAVE")) return; if (wrong_file()) return; /* (a live broadcast: no place in Continue Watching, nothing to resume) */ /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
-  ep_decide(); if (P.epState != 1) return; /* an earlier episode not watched long enough yet, or a special: the series keeps its place */
-  int ep = episodic() && P.next.has && P.next.vid[0];
-  if (P.marked && !ep) return; /* watched to the credits, nothing after it: out of Continue Watching (marking it set its place to the start) */
-  Item it = lib_item();
-  /* an episode watched to its credits with the next one out: the series waits at the start of the next one, as the
-     official apps keep it (video_id the next, offset 1), so it stays in Continue Watching on the next episode */
-  if (ep && (P.marked || P.ended || at_credits())) lib_set_progress(P.id, &it, P.next.vid, 1, 0, push);
-  else lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
-  if (push) fprintf(stderr, "[lib] place kept: %s at %.0f of %.0f s\n", P.vid, video_time(), d);
-  P.lastSave = now_(); }
+static void save_progress(int push) { double d = dur();
+  int kept = 0;
+  if (P.id[0] && !no_lib() && !P.isTrailer && d > 0 && !live_title() && !getenv("SB_PLAY_NOSAVE") && !wrong_file()) { /* (a live broadcast: no place in Continue Watching, nothing to resume) */ /* (SB_PLAY_NOSAVE: development plays leave the library alone) */
+    ep_decide();
+    if (P.epState == 1) { /* an earlier episode not watched long enough yet, or a special: the series keeps its place */
+      int ep = episodic() && P.next.has && P.next.vid[0];
+      if (!(P.marked && !ep)) { /* watched to the credits, nothing after it: out of Continue Watching (marking it set its place to the start) */
+        Item it = lib_item();
+        /* an episode watched to its credits with the next one out: the series waits at the start of the next one, as the
+           official apps keep it (video_id the next, offset 1), so it stays in Continue Watching on the next episode */
+        if (ep && (P.marked || P.ended || at_credits())) lib_set_progress(P.id, &it, P.next.vid, 1, 0, push);
+        else lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
+        if (push) fprintf(stderr, "[lib] place kept: %s at %.0f of %.0f s\n", P.vid, video_time(), d);
+        P.lastSave = now_(); kept = 1;
+      }
+    }
+  }
+  if (kept || push) keep_telemetry(push);
+}
 /* a file far too short for the title (a debrid service's few-second clip while the real one isn't ready): never marks it watched */
 static int too_short(void) { double dn = dur(); if (dn <= 0 || dn >= 180) return 0; const char *rt = js_str(P.meta, "runtime", ""); double m = atof(rt); /* ("122 min"; none said: a whole title is never under 3 minutes) */
   if (m > 0 && m * 60 <= dn * 3) return 0; fprintf(stderr, "[player] %.0f s long for a title of %s: not marked watched\n", dn, rt[0] ? rt : "unknown length"); return 1; }
@@ -1104,6 +1118,115 @@ static void play_av(char *hdr, size_t hc, char *codec, size_t cc, char *chs, siz
 static void aud_label(const VidTrack *t, char *out, size_t cap) { /* "AC3 5.1" */
   char c[16]; size_t i = 0; const char *s = t->codec; if (!strncmp(s, "A_", 2)) s += 2; for (; s[i] && i + 1 < sizeof c; i++) c[i] = (char)toupper((unsigned char)s[i]); c[i] = 0;
   int ch = t->channels; snprintf(out, cap, "%s%s", c, ch == 6 ? " 5.1" : ch == 8 ? " 7.1" : ch == 2 ? " 2.0" : ch == 1 ? " 1.0" : "");
+}
+/* ---- watch-history telemetry: what played, kept on the library item and synced with the place ---- */
+extern void mt_note_history(void) __attribute__((weak));
+static void tel_put(cJSON *o, const char *k, const char *v) { if (v && *v) cJSON_AddStringToObject(o, k, v); else cJSON_AddNullToObject(o, k); }
+static const SubEntry *tel_ext(void) {
+  if (strncmp(P.curSub, "ext:", 4)) return NULL;
+  for (int pass = 0; pass < 2; pass++) {
+    const SubEntry *L = pass ? P.adx : P.ext; int n = pass ? P.nAdx : P.nExt;
+    for (int i = 0; i < n; i++) if (sub_is(pass ? 2 : 1, &L[i])) return &L[i];
+  }
+  return NULL;
+}
+static unsigned tel_sig(void) {
+  unsigned h = 2166136261u;
+  for (const unsigned char *p = (const unsigned char *)P.curSub; *p; p++) h = (h ^ *p) * 16777619u;
+  h = (h ^ (unsigned)(P.subDelay * 100)) * 16777619u;
+  h = (h ^ (unsigned)SY.how) * 16777619u;
+  h = (h ^ (unsigned)(SY.base ? 1 : 0)) * 16777619u;
+  h = (h ^ (unsigned)(P.curAud + 3)) * 16777619u;
+  h = (h ^ (unsigned)video_audio_current()) * 16777619u;
+  return h;
+}
+static void keep_telemetry(int sync) {
+  if (!P.id[0] || P.isTrailer || no_lib() || live_title() || getenv("SB_PLAY_NOSAVE")) return;
+  cJSON *tel = cJSON_CreateObject();
+  char lang[24] = "", label[160] = "", source[16] = "off";
+  if (!strcmp(P.curSub, "off") || !P.curSub[0]) { snprintf(lang, sizeof lang, "off"); snprintf(label, sizeof label, "Off"); snprintf(source, sizeof source, "off"); }
+  else if (!strncmp(P.curSub, "emb:", 4)) {
+    int n = atoi(P.curSub + 4); const VidTrack *tr = NULL;
+    for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) tr = &P.emb[i];
+    snprintf(source, sizeof source, "embedded");
+    if (tr) {
+      if (tr->lang[0]) subs_lang_canon(tr->lang, lang, sizeof lang);
+      const char *nm = lang[0] ? lang_name(lang) : "";
+      if (tr->name[0]) snprintf(label, sizeof label, "%s", tr->name);
+      else if (nm && *nm) snprintf(label, sizeof label, "%s (Embedded)", nm);
+      else snprintf(label, sizeof label, "Embedded");
+    }
+  } else if (!strncmp(P.curSub, "ext:", 4)) {
+    const SubEntry *e = tel_ext();
+    snprintf(source, sizeof source, "external");
+    const char *raw = e && e->lang[0] ? e->lang : P.pick.lang;
+    if (raw[0]) subs_lang_canon(raw, lang, sizeof lang);
+    const char *nm = lang[0] ? lang_name(lang) : "";
+    const char *addon = e && e->addon[0] ? e->addon : P.pick.addon;
+    if (nm && *nm && addon[0]) snprintf(label, sizeof label, "%s - %s", nm, addon);
+    else if (e && e->label[0]) snprintf(label, sizeof label, "%s", e->label);
+    else if (nm && *nm) snprintf(label, sizeof label, "%s", nm);
+    else snprintf(label, sizeof label, "External");
+  }
+  tel_put(tel, "subtitle_lang", lang);
+  tel_put(tel, "subtitle_label", label);
+  tel_put(tel, "subtitle_source", source);
+  double delay = P.subDelay;
+  if (delay == 0 && SY.base && SY.f > 0) delay = video_time() * (SY.f - 1) + SY.d;
+  cJSON_AddNumberToObject(tel, "subtitle_delay", delay);
+  const char *mode = NULL;
+  if (P.subDelay != 0) mode = "Manual";
+  else if (SY.base && SY.how == 2) mode = "Audio";
+  else if (SY.base && (SY.how == 1 || SY.how == 3)) mode = "Ref sub";
+  tel_put(tel, "subtitle_sync_mode", mode);
+  char alang[24] = "", atrack[120] = "";
+  VidTrack ts[16]; int nt = aud_list(ts, 16); int sel = P.curAud >= 0 ? P.curAud : video_audio_current();
+  for (int i = 0; i < nt; i++) if (ts[i].idx == sel) {
+    if (ts[i].lang[0]) subs_lang_canon(ts[i].lang, alang, sizeof alang);
+    char codec[32]; aud_label(&ts[i], codec, sizeof codec);
+    const char *nm = alang[0] ? lang_name(alang) : "";
+    if (nm && *nm && codec[0]) snprintf(atrack, sizeof atrack, "%s (%s)", nm, codec);
+    else if (codec[0]) snprintf(atrack, sizeof atrack, "%s", codec);
+    else if (ts[i].name[0]) snprintf(atrack, sizeof atrack, "%s", ts[i].name);
+    else if (nm && *nm) snprintf(atrack, sizeof atrack, "%s", nm);
+  }
+  tel_put(tel, "audio_lang", alang);
+  tel_put(tel, "audio_track", atrack);
+  char sname[240], quality[48], host[128];
+  mt_clean_label(P.sname[0] ? P.sname : P.st.name, sname, sizeof sname);
+  mt_source_quality(sname[0] ? sname : P.st.title, quality, sizeof quality);
+  mt_source_host(P.st.url[0] ? P.st.url : P.url, host, sizeof host);
+  tel_put(tel, "source_name", sname);
+  tel_put(tel, "source_addon", P.saddon[0] ? P.saddon : P.st.addon);
+  tel_put(tel, "source_quality", quality);
+  tel_put(tel, "source_host", host);
+  tel_put(tel, "video_id", P.vid);
+#ifdef SB_PHONE
+  tel_put(tel, "device_platform", "android-phone");
+#else
+  tel_put(tel, "device_platform", "android-tv");
+#endif
+  tel_put(tel, "device_name", DEV_LABEL);
+  tel_put(tel, "app_version", update_current());
+  Item it = lib_item();
+  lib_put_telemetry(P.id, &it, tel);
+  cJSON_Delete(tel);
+  P.telSig = tel_sig();
+  if (sync && mt_note_history) mt_note_history();
+}
+static void tel_tick(void) {
+  if (!P.open || P.closing || !P.live || P.isTrailer || !P.id[0] || live_title()) return;
+  if (!P.telStart) {
+    VidTrack ts[16]; int nt = aud_list(ts, 16);
+    int ready = dur() > 0 && P.autoSubDone && (nt > 0 || now_() - P.openedAt > 6);
+    if (!ready && !(dur() > 0 && now_() - P.openedAt > 10)) return;
+    P.telStart = 1;
+    save_progress(1);
+    return;
+  }
+  unsigned sig = tel_sig();
+  if (sig != P.telSig) { P.telSig = sig; P.telDue = now_() + 1.2; }
+  if (P.telDue && now_() >= P.telDue) { P.telDue = 0; save_progress(1); }
 }
 /* Original (Settings > Audio): the track in the title's original language (TMDB's), when the file has one and it is
    not the one playing; the file's own choice otherwise. Asked while the tracks come, until it is known */
@@ -3042,7 +3165,7 @@ void player_tick(float dt) {
   hub_tick(dt);
   hand_tick(dt);
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
-  if (!P.open) return; video_pump(); sync_tick();
+  if (!P.open) return; video_pump(); sync_tick(); tel_tick();
   css();
   Mo *mo[] = { &P.pgA, &P.pgY, &P.in, &P.artA, &P.ttlA, &P.ttlX, &P.ttlY, &P.barA, &P.barY, &P.btnA, &P.btnY, &P.topR, &P.topY, &P.dim, &P.dimT, &P.vig, &P.pzA, &P.bufA, &P.lnA, &P.pwA, &P.pwF, &P.skA, &P.skS, &P.knA,
     &P.prA, &P.prY, &P.prB, &P.subB, &P.ccS, &P.dlyA, &P.dlyR, &P.posA, &P.p2pA, &P.srcA, &P.focX, &P.focY, &P.focW, &P.focH, &P.focA, &P.tipA, &P.hvA, &P.tray.open, &P.tray.openA, &P.tray.rowX, &P.tray.tabsX, &P.tray.ringX, &P.tray.ringY, &P.tray.ringA, &RL.t };

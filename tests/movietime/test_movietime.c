@@ -75,11 +75,91 @@ int main(void) {
   ok(items && cJSON_GetArraySize(items) == 2, "history sync payload");
   ok(js_str(cJSON_GetArrayItem(items, 0), "updatedAt", "")[0] != 0, "history items carry updatedAt");
 
+  char host[128];
+  mt_source_host("https://cdn.torbox.app/dl/file.mkv?token=SECRETTOKEN&expires=1", host, sizeof host);
+  ok(!strcmp(host, "cdn.torbox.app"), "source_host keeps the hostname only");
+  mt_source_host("https://user:pass@cdn.torbox.app/path?api_key=SECRETTOKEN", host, sizeof host);
+  ok(!strcmp(host, "cdn.torbox.app"), "source_host drops userinfo, path and query");
+  mt_source_host("https://CDN.Torbox.App:443/x", host, sizeof host);
+  ok(!strcmp(host, "cdn.torbox.app"), "source_host drops the port");
+  mt_source_host("p2p://abcdef/0", host, sizeof host);
+  ok(host[0] == 0, "a torrent address has no source host");
+  mt_source_host("cdn.torbox.app", host, sizeof host);
+  ok(!strcmp(host, "cdn.torbox.app"), "an already clean hostname is kept");
+  char quality[48];
+  mt_source_quality("SELection 2160p Remux HDR", quality, sizeof quality);
+  ok(!strcmp(quality, "2160p Remux HDR"), "source quality keeps resolution, remux and hdr");
+  char cleaned[160];
+  mt_clean_label("  Film   https://cdn.torbox.app/dl?token=SECRETTOKEN  1080p ", cleaned, sizeof cleaned);
+  ok(!strcmp(cleaned, "Film 1080p"), "source name drops embedded stream urls");
+  char poster[200];
+  mt_public_url("https://images.example/p.jpg?token=SECRETTOKEN", poster, sizeof poster);
+  ok(!strcmp(poster, "https://images.example/p.jpg"), "poster urls drop the query");
+
+  mt_history_device("android-phone", "Nothing Phone (4a)", "1.2.2");
+  cJSON *rich = cJSON_Parse("{\"tt9\":{\"_id\":\"tt9\",\"type\":\"series\",\"name\":\"Show\",\"poster\":\"https://img.example/p.jpg?sig=SECRETTOKEN\","
+                            "\"removed\":false,\"updatedAt\":\"2026-02-01T00:00:00.000Z\","
+                            "\"state\":{\"timeOffset\":125000,\"duration\":2400000,\"video_id\":\"tt9:1:3\",\"timesWatched\":0},"
+                            "\"mt\":{\"video_id\":\"tt9:1:3\",\"subtitle_lang\":\"ron\",\"subtitle_label\":\"Romanian - OpenSubtitles\","
+                            "\"subtitle_source\":\"external\",\"subtitle_delay\":1.4,\"subtitle_sync_mode\":\"Manual\","
+                            "\"audio_lang\":\"eng\",\"audio_track\":\"English (EAC3 5.1)\",\"source_name\":\"AIOStreams 1080p\","
+                            "\"source_addon\":\"AIOStreams\",\"source_quality\":\"1080p\","
+                            "\"source_host\":\"https://cdn.torbox.app/file/abc?token=SECRETTOKEN\","
+                            "\"device_platform\":\"android-phone\",\"device_name\":\"Nothing Phone (4a)\",\"app_version\":\"1.2.2\"}}}");
+  cJSON *richPayload = mt_history_payload(rich);
+  const cJSON *richItems = js_arr(richPayload, "items");
+  const cJSON *one = richItems ? cJSON_GetArrayItem(richItems, 0) : NULL;
+  ok(one && !strcmp(js_str(one, "item_id", ""), "tt9"), "history item_id");
+  ok(one && !strcmp(js_str(one, "item_type", ""), "series"), "history item_type");
+  ok(one && !strcmp(js_str(one, "name", ""), "Show"), "history name");
+  ok(one && js_num(one, "time_offset", 0) == 125000, "history time_offset stays in milliseconds");
+  ok(one && js_num(one, "duration", 0) == 2400000, "history duration stays in milliseconds");
+  ok(one && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(one, "watched")), "in-progress item is not watched");
+  ok(one && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(one, "in_library")), "library item stays in the library");
+  ok(one && !strcmp(js_str(one, "updated_at", ""), "2026-02-01T00:00:00.000Z"), "history updated_at");
+  ok(one && !strcmp(js_str(one, "poster", ""), "https://img.example/p.jpg"), "history poster drops the query");
+  ok(one && !strcmp(js_str(one, "video_id", ""), "tt9:1:3"), "history video_id");
+  ok(one && !strcmp(js_str(one, "subtitle_lang", ""), "ron"), "history subtitle_lang");
+  ok(one && !strcmp(js_str(one, "subtitle_label", ""), "Romanian - OpenSubtitles"), "history subtitle_label");
+  ok(one && !strcmp(js_str(one, "subtitle_source", ""), "external"), "history subtitle_source");
+  ok(one && js_num(one, "subtitle_delay", 0) == 1.4, "history subtitle_delay");
+  ok(one && !strcmp(js_str(one, "subtitle_sync_mode", ""), "Manual"), "history subtitle_sync_mode");
+  ok(one && !strcmp(js_str(one, "audio_lang", ""), "eng"), "history audio_lang");
+  ok(one && !strcmp(js_str(one, "audio_track", ""), "English (EAC3 5.1)"), "history audio_track");
+  ok(one && !strcmp(js_str(one, "source_name", ""), "AIOStreams 1080p"), "history source_name");
+  ok(one && !strcmp(js_str(one, "source_addon", ""), "AIOStreams"), "history source_addon");
+  ok(one && !strcmp(js_str(one, "source_quality", ""), "1080p"), "history source_quality");
+  ok(one && !strcmp(js_str(one, "source_host", ""), "cdn.torbox.app"), "history source_host is the hostname");
+  ok(one && !strcmp(js_str(one, "device_platform", ""), "android-phone"), "history device_platform");
+  ok(one && !strcmp(js_str(one, "device_name", ""), "Nothing Phone (4a)"), "history device_name");
+  ok(one && !strcmp(js_str(one, "app_version", ""), "1.2.2"), "history app_version");
+  char *printed = cJSON_PrintUnformatted(richPayload);
+  ok(printed && !strstr(printed, "SECRETTOKEN") && !strstr(printed, "token=") && !strstr(printed, "/file/abc"), "history payload never carries a stream token or path");
+  free(printed);
+
+  cJSON *incoming = cJSON_Parse("[{\"item_id\":\"tt8\",\"item_type\":\"movie\",\"name\":\"Film\",\"poster\":\"https://img.example/f.jpg\","
+                                "\"time_offset\":40000,\"duration\":100000,\"watched\":false,\"in_library\":true,"
+                                "\"updated_at\":\"2026-03-01T00:00:00.000Z\",\"video_id\":\"tt8\",\"subtitle_lang\":\"eng\","
+                                "\"subtitle_source\":\"embedded\",\"subtitle_delay\":0,\"subtitle_sync_mode\":\"Audio\","
+                                "\"audio_lang\":\"ron\",\"source_host\":\"cdn.torbox.app\",\"device_platform\":\"android-phone\"}]");
+  cJSON *decoded = mt_history_merge(NULL, incoming);
+  const cJSON *backItem = cJSON_GetObjectItemCaseSensitive(decoded, "tt8");
+  ok(backItem && !strcmp(js_str(backItem, "_id", ""), "tt8"), "snake_case history decodes the title id");
+  ok(backItem && js_num(js_obj(backItem, "state"), "timeOffset", 0) == 40000, "snake_case history restores the watch place");
+  ok(backItem && !strcmp(js_str(js_obj(backItem, "state"), "video_id", ""), "tt8"), "snake_case history restores the video id");
+  ok(backItem && !strcmp(js_str(js_obj(backItem, "mt"), "subtitle_lang", ""), "eng"), "snake_case history keeps subtitle telemetry");
+  ok(backItem && !strcmp(js_str(js_obj(backItem, "mt"), "subtitle_sync_mode", ""), "Audio"), "snake_case history keeps the auto-sync mode");
+  cJSON *again = mt_history_payload(decoded);
+  const cJSON *againItem = cJSON_GetArrayItem(js_arr(again, "items"), 0);
+  ok(againItem && !strcmp(js_str(againItem, "subtitle_sync_mode", ""), "Audio"), "decoded telemetry encodes again");
+  ok(againItem && !strcmp(js_str(againItem, "source_host", ""), "cdn.torbox.app"), "decoded source_host stays a hostname");
+
   p.allow_plugin_edits = 1;
   ok(!mt_plugins_locked(&p), "plugin edits allowed when the profile says so");
 
   cJSON_Delete(j); cJSON_Delete(prefs); cJSON_Delete(out); cJSON_Delete(addons); cJSON_Delete(back);
   cJSON_Delete(local); cJSON_Delete(merged); cJSON_Delete(olderLocal); cJSON_Delete(merged2); cJSON_Delete(payload);
+  cJSON_Delete(rich); cJSON_Delete(richPayload); cJSON_Delete(incoming); cJSON_Delete(decoded); cJSON_Delete(again);
   if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
   printf("all passed\n");
   return 0;

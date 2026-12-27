@@ -764,6 +764,15 @@ void lib_set_progress(const char *id, const Item *it, const char *vid, double to
   int push = force || strcmp(progId, id) || SDL_GetTicks() - progPushT >= 60000;
   if (push) { copy_str(progId, sizeof progId, id); progPushT = SDL_GetTicks(); }
   lib_store(l, push);
+  if (push && mt_note_history) mt_note_history(); /* MovieTime: pause, close, and the once-a-minute checkpoint */
+}
+void lib_put_telemetry(const char *id, const Item *it, const cJSON *tel) {
+  if (!id || !*id || !cJSON_IsObject(tel)) return;
+  cJSON *l = lib_get(id);
+  if (!l) { if (!it) return; l = lib_new_item(it); }
+  cJSON_DeleteItemFromObjectCaseSensitive(l, "mt");
+  cJSON_AddItemToObject(l, "mt", cJSON_Duplicate(tel, 1));
+  lib_store(l, 0);
 }
 
 /* the watched bitfield (stremio-core's format): "<anchor video id>:<anchor index+1>:<base64(zlib(bits))>" */

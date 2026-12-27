@@ -303,12 +303,300 @@ static void stamp_item(cJSON *it) {
   }
 }
 
+static char devPlat[24], devName[80], devVer[32];
+
+void mt_history_device(const char *platform, const char *name, const char *app_version) {
+  snprintf(devPlat, sizeof devPlat, "%s", platform ? platform : "");
+  snprintf(devName, sizeof devName, "%s", name ? name : "");
+  snprintf(devVer, sizeof devVer, "%s", app_version ? app_version : "");
+}
+
+static int host_char(unsigned char c) {
+  return isalnum(c) || c == '.' || c == '-' || c == ':';
+}
+
+void mt_source_host(const char *url, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!out || cap < 2 || !url || !*url) return;
+  const char *p = url;
+  while (*p == ' ' || *p == '\t') p++;
+  const char *scheme = strstr(p, "://");
+  if (scheme) {
+    if (strncasecmp(p, "https://", 8) && strncasecmp(p, "http://", 7)) return;
+    p = scheme + 3;
+  } else if (!strchr(p, '.') && p[0] != '[') return;
+  const char *cut = p;
+  while (*cut && *cut != '/' && *cut != '?' && *cut != '#') cut++;
+  const char *at = NULL;
+  for (const char *q = p; q < cut; q++) if (*q == '@') at = q;
+  if (at) p = at + 1;
+  if (p >= cut) return;
+  char host[128];
+  size_t n = 0;
+  if (*p == '[') {
+    p++;
+    while (p < cut && *p != ']' && n + 1 < sizeof host) host[n++] = (char)tolower((unsigned char)*p++);
+  } else {
+    while (p < cut && *p != ':' && n + 1 < sizeof host) {
+      unsigned char c = (unsigned char)*p++;
+      if (!host_char(c) || c == ':') { host[0] = 0; return; }
+      host[n++] = (char)tolower(c);
+    }
+  }
+  host[n] = 0;
+  if (!host[0] || strchr(host, ' ') || strstr(host, "token") || strstr(host, "apikey")) return;
+  snprintf(out, cap, "%s", host);
+}
+
+static int has_ci(const char *hay, const char *needle) {
+  size_t n = strlen(needle);
+  if (!n) return 0;
+  for (const char *p = hay; *p; p++) {
+    size_t i = 0;
+    while (i < n && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+    if (i == n) return 1;
+  }
+  return 0;
+}
+
+void mt_source_quality(const char *text, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!out || cap < 2 || !text || !*text) return;
+  const char *res = NULL;
+  if (has_ci(text, "2160p")) res = "2160p";
+  else if (has_ci(text, "4k") || has_ci(text, "uhd")) res = "4K";
+  else if (has_ci(text, "1440p")) res = "1440p";
+  else if (has_ci(text, "1080p")) res = "1080p";
+  else if (has_ci(text, "720p")) res = "720p";
+  else if (has_ci(text, "480p") || has_ci(text, "576p")) res = "SD";
+  int remux = has_ci(text, "remux");
+  int hdr = has_ci(text, "hdr") || has_ci(text, "dolby vision") || has_ci(text, "dovi");
+  if (res && remux && hdr) snprintf(out, cap, "%s Remux HDR", res);
+  else if (res && remux) snprintf(out, cap, "%s Remux", res);
+  else if (res && hdr) snprintf(out, cap, "%s HDR", res);
+  else if (res) snprintf(out, cap, "%s", res);
+  else if (remux) snprintf(out, cap, "Remux");
+  else if (hdr) snprintf(out, cap, "HDR");
+}
+
+void mt_clean_label(const char *in, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!out || cap < 2 || !in) return;
+  size_t n = 0;
+  int space = 1;
+  for (const unsigned char *p = (const unsigned char *)in; *p && n + 1 < cap; ) {
+    if (*p == 'h' || *p == 'H') {
+      if (!strncasecmp((const char *)p, "https://", 8) || !strncasecmp((const char *)p, "http://", 7)) {
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') p++;
+        continue;
+      }
+    }
+    if (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') {
+      if (!space && n + 1 < cap) out[n++] = ' ';
+      space = 1; p++; continue;
+    }
+    out[n++] = (char)*p++;
+    space = 0;
+  }
+  while (n && out[n - 1] == ' ') n--;
+  out[n] = 0;
+}
+
+void mt_public_url(const char *in, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!out || cap < 2 || !in || !*in) return;
+  const char *scheme = strstr(in, "://");
+  if (!scheme) { snprintf(out, cap, "%s", in); return; }
+  const char *host = scheme + 3;
+  const char *at = strchr(host, '@');
+  const char *slash = strchr(host, '/');
+  const char *q = strchr(host, '?');
+  const char *hash = strchr(host, '#');
+  const char *end = in + strlen(in);
+  if (q && q < end) end = q;
+  if (hash && hash < end) end = hash;
+  size_t prefix = (size_t)(host - in);
+  if (at && (!slash || at < slash) && at < end) {
+    size_t keep = prefix;
+    if (keep + 1 >= cap) return;
+    memcpy(out, in, keep);
+    size_t rest = (size_t)(end - (at + 1));
+    if (keep + rest >= cap) rest = cap - keep - 1;
+    memcpy(out + keep, at + 1, rest);
+    out[keep + rest] = 0;
+    return;
+  }
+  size_t n = (size_t)(end - in);
+  if (n >= cap) n = cap - 1;
+  memcpy(out, in, n);
+  out[n] = 0;
+}
+
+static const cJSON *tel_of(const cJSON *it) {
+  const cJSON *mt = js_obj(it, "mt");
+  return mt ? mt : it;
+}
+
+static const char *tel_str(const cJSON *it, const char *snake, const char *camel) {
+  const cJSON *tel = tel_of(it);
+  const char *s = js_str(tel, snake, NULL);
+  if (s && *s) return s;
+  if (tel != it) {
+    s = js_str(it, snake, NULL);
+    if (s && *s) return s;
+  }
+  if (camel) {
+    s = js_str(it, camel, NULL);
+    if (s && *s) return s;
+  }
+  return "";
+}
+
+static void put_text(cJSON *o, const char *key, const char *val) {
+  cJSON_DeleteItemFromObjectCaseSensitive(o, key);
+  if (val && *val) cJSON_AddStringToObject(o, key, val);
+  else cJSON_AddNullToObject(o, key);
+}
+
+static void put_num_or_null(cJSON *o, const char *key, const cJSON *src, const char *field, int have_fallback, double fallback) {
+  cJSON_DeleteItemFromObjectCaseSensitive(o, key);
+  const cJSON *v = src ? cJSON_GetObjectItemCaseSensitive(src, field) : NULL;
+  if (cJSON_IsNumber(v)) cJSON_AddNumberToObject(o, key, v->valuedouble);
+  else if (have_fallback) cJSON_AddNumberToObject(o, key, fallback);
+  else cJSON_AddNullToObject(o, key);
+}
+
+static int item_watched(const cJSON *it) {
+  const cJSON *flag = cJSON_GetObjectItemCaseSensitive(it, "watched");
+  if (cJSON_IsBool(flag)) return cJSON_IsTrue(flag);
+  const cJSON *s = js_obj(it, "state");
+  if (!s) return 0;
+  if (js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0) return 1;
+  return 0;
+}
+
+static void enrich_item(cJSON *copy, const char *id) {
+  if (!copy) return;
+  const cJSON *state = js_obj(copy, "state");
+  const cJSON *tel = js_obj(copy, "mt");
+  const char *item_id = js_str(copy, "_id", NULL);
+  if (!item_id || !*item_id) item_id = js_str(copy, "item_id", id ? id : "");
+  put_text(copy, "item_id", item_id);
+  put_text(copy, "item_type", js_str(copy, "type", js_str(copy, "item_type", "")));
+  if (!js_str(copy, "name", NULL)) put_text(copy, "name", js_str(copy, "name", ""));
+  double offset = state ? js_num(state, "timeOffset", js_num(copy, "time_offset", 0)) : js_num(copy, "time_offset", 0);
+  double duration = state ? js_num(state, "duration", js_num(copy, "duration", 0)) : js_num(copy, "duration", 0);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "time_offset");
+  cJSON_AddNumberToObject(copy, "time_offset", offset);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "duration");
+  cJSON_AddNumberToObject(copy, "duration", duration);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "watched");
+  cJSON_AddBoolToObject(copy, "watched", item_watched(copy));
+  int removed = js_bool(copy, "removed", 0);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "in_library");
+  cJSON_AddBoolToObject(copy, "in_library", !removed);
+  const char *updated = js_str(copy, "updatedAt", js_str(copy, "updated_at", js_str(copy, "_mtime", "")));
+  put_text(copy, "updated_at", updated);
+  char poster[512];
+  mt_public_url(js_str(copy, "poster", ""), poster, sizeof poster);
+  put_text(copy, "poster", poster);
+  if (poster[0]) {
+    cJSON_DeleteItemFromObjectCaseSensitive(copy, "poster");
+    cJSON_AddStringToObject(copy, "poster", poster);
+  }
+  const char *vid = tel_str(copy, "video_id", NULL);
+  if (!*vid && state) vid = js_str(state, "video_id", "");
+  put_text(copy, "video_id", vid);
+  put_text(copy, "subtitle_lang", tel_str(copy, "subtitle_lang", NULL));
+  put_text(copy, "subtitle_label", tel_str(copy, "subtitle_label", NULL));
+  put_text(copy, "subtitle_source", tel_str(copy, "subtitle_source", NULL));
+  put_num_or_null(copy, "subtitle_delay", tel ? tel : copy, "subtitle_delay", 0, 0);
+  const char *mode = tel_str(copy, "subtitle_sync_mode", NULL);
+  if (strcmp(mode, "Ref sub") && strcmp(mode, "Audio") && strcmp(mode, "Manual")) mode = "";
+  put_text(copy, "subtitle_sync_mode", mode);
+  put_text(copy, "audio_lang", tel_str(copy, "audio_lang", NULL));
+  put_text(copy, "audio_track", tel_str(copy, "audio_track", NULL));
+  char label[240];
+  mt_clean_label(tel_str(copy, "source_name", NULL), label, sizeof label);
+  put_text(copy, "source_name", label);
+  put_text(copy, "source_addon", tel_str(copy, "source_addon", NULL));
+  char quality[48];
+  const char *q = tel_str(copy, "source_quality", NULL);
+  if (*q) snprintf(quality, sizeof quality, "%s", q);
+  else mt_source_quality(label, quality, sizeof quality);
+  put_text(copy, "source_quality", quality);
+  char host[128];
+  mt_source_host(tel_str(copy, "source_host", NULL), host, sizeof host);
+  if (!host[0]) mt_source_host(tel_str(copy, "source_url", NULL), host, sizeof host);
+  put_text(copy, "source_host", host);
+  const char *plat = tel_str(copy, "device_platform", NULL);
+  put_text(copy, "device_platform", *plat ? plat : devPlat);
+  const char *dev = tel_str(copy, "device_name", NULL);
+  put_text(copy, "device_name", *dev ? dev : devName);
+  const char *ver = tel_str(copy, "app_version", NULL);
+  put_text(copy, "app_version", *ver ? ver : devVer);
+  /* The nested copy stays for the next local save, with the host already reduced. */
+  if (tel) {
+    cJSON *mt = cJSON_GetObjectItemCaseSensitive(copy, "mt");
+    if (mt) {
+      cJSON_DeleteItemFromObjectCaseSensitive(mt, "source_host");
+      if (host[0]) cJSON_AddStringToObject(mt, "source_host", host);
+      else cJSON_AddNullToObject(mt, "source_host");
+      cJSON_DeleteItemFromObjectCaseSensitive(mt, "source_url");
+      cJSON_DeleteItemFromObjectCaseSensitive(mt, "url");
+    }
+  }
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "source_url");
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "url");
+}
+
+static void hydrate_item(cJSON *it, const char *id) {
+  if (!it) return;
+  if (!js_str(it, "_id", NULL)) cJSON_AddStringToObject(it, "_id", id && *id ? id : js_str(it, "item_id", ""));
+  if (!js_str(it, "type", NULL) && js_str(it, "item_type", NULL))
+    cJSON_AddStringToObject(it, "type", js_str(it, "item_type", ""));
+  if (!js_str(it, "updatedAt", NULL) && js_str(it, "updated_at", NULL))
+    cJSON_AddStringToObject(it, "updatedAt", js_str(it, "updated_at", ""));
+  if (!js_obj(it, "state") && (cJSON_GetObjectItemCaseSensitive(it, "time_offset") || cJSON_GetObjectItemCaseSensitive(it, "video_id"))) {
+    cJSON *s = cJSON_CreateObject();
+    cJSON_AddNumberToObject(s, "timeOffset", js_num(it, "time_offset", 0));
+    cJSON_AddNumberToObject(s, "duration", js_num(it, "duration", 0));
+    cJSON_AddStringToObject(s, "video_id", js_str(it, "video_id", ""));
+    cJSON_AddNumberToObject(s, "timesWatched", js_bool(it, "watched", 0) ? 1 : 0);
+    cJSON_AddItemToObject(it, "state", s);
+  }
+  if (!js_obj(it, "mt")) {
+    static const char *keys[] = {
+      "video_id", "subtitle_lang", "subtitle_label", "subtitle_source", "subtitle_sync_mode",
+      "audio_lang", "audio_track", "source_name", "source_addon", "source_quality", "source_host",
+      "device_platform", "device_name", "app_version", NULL
+    };
+    int any = cJSON_GetObjectItemCaseSensitive(it, "subtitle_delay") != NULL;
+    for (int i = 0; keys[i] && !any; i++) if (js_str(it, keys[i], NULL)) any = 1;
+    if (any) {
+      cJSON *mt = cJSON_CreateObject();
+      for (int i = 0; keys[i]; i++) {
+        const char *v = js_str(it, keys[i], NULL);
+        if (v) cJSON_AddStringToObject(mt, keys[i], v);
+      }
+      const cJSON *delay = cJSON_GetObjectItemCaseSensitive(it, "subtitle_delay");
+      if (cJSON_IsNumber(delay)) cJSON_AddNumberToObject(mt, "subtitle_delay", delay->valuedouble);
+      char host[128];
+      mt_source_host(js_str(mt, "source_host", ""), host, sizeof host);
+      cJSON_DeleteItemFromObjectCaseSensitive(mt, "source_host");
+      if (host[0]) cJSON_AddStringToObject(mt, "source_host", host);
+      cJSON_AddItemToObject(it, "mt", mt);
+    }
+  }
+}
+
 static void take_item(cJSON *lib, const char *id, const cJSON *src) {
   if (!id || !*id || !cJSON_IsObject(src)) return;
   cJSON *cur = cJSON_GetObjectItemCaseSensitive(lib, id);
   if (cur && mt_item_time(cur) > mt_item_time(src)) return;
   cJSON *copy = cJSON_Duplicate(src, 1);
   if (!js_str(copy, "_id", NULL)) cJSON_AddStringToObject(copy, "_id", id);
+  hydrate_item(copy, id);
   stamp_item(copy);
   if (!js_str(copy, "_mtime", NULL) && js_str(copy, "updatedAt", NULL))
     cJSON_AddStringToObject(copy, "_mtime", js_str(copy, "updatedAt", ""));
@@ -355,6 +643,7 @@ cJSON *mt_history_payload(const cJSON *lib) {
       if (it->string && !js_str(copy, "_id", NULL)) cJSON_AddStringToObject(copy, "_id", it->string);
       stamp_item(copy);
       if (!js_str(copy, "updatedAt", NULL)) cJSON_AddStringToObject(copy, "updatedAt", "1970-01-01T00:00:00.000Z");
+      enrich_item(copy, it->string);
       cJSON_AddItemToArray(items, copy);
     }
   }
