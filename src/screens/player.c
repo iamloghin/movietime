@@ -53,6 +53,7 @@
 #include "core/coll.h"
 #include "core/addons.h"
 #include "core/subsync.h"
+#include "core/subsync_align.h"
 #include "core/subsync_cont.h"
 #include "core/prevsrc.h"
 #include "ui/subfonts.h"
@@ -886,22 +887,27 @@ static void load_emb_tracks(void) {
   if (!P.autoSubDone) auto_sub(); if (sig2 != sig) refresh_tray(4);
 }
 
-/* ---- Auto-sync: the subtitle on (a downloaded one) lined up with the file's own subtitle tracks, read near the
-   playhead by the Matroska reader (any language: only when lines are spoken matters). They are waited for while they
-   are being read (a torrent brings them in as its pieces arrive), up to 45 s; the matching then runs on a thread of
-   its own (core/subsync). The answer applies to the lines' original times (running it again never adds up), the delay
-   goes back to 0, Reset undoes it. This TV hands its sound to the screen's own decoder, so there is no audio to match
-   against: a file with no text tracks (most HTTP and debrid files) is matched against another subtitle made for this
-   file instead, found and read by the job itself; nothing of the kind: nothing to sync against. ---- */
-static struct { SubSync *job; int phase; /* 0 idle, 1 waiting for the reference, 2 matching */ int stage; double t0, nextAt, center; char st[160]; double *base; int nbase;
+/* ---- Auto-sync: a downloaded subtitle lined up with the film. First the file's own text track (English non-SDH
+   when there is one; pictures skipped), harvested near the playhead without changing the shown subtitle. A confident
+   cue match is applied at once. Else the phone decodes a short window of the soundtrack (center channel, voice band)
+   and matches speech. Else another subtitle made for this file. The answer applies to the lines' original times
+   (running it again never adds up), the delay goes back to 0, Reset undoes it. ---- */
+static struct { SubSync *job; int phase; /* 0 idle, 1 waiting for the reference, 2 matching, 3 audio window */ int stage; double t0, nextAt, center; char st[160], note[80]; double *base; int nbase;
   int quiet, autoWant; unsigned autoTok; double autoAt; /* quiet: the check of a subtitle the app chose by itself, unseen unless it fixes something */
   int cont; /* a continuous pass: quiet, and never a toast */
+  int lock; /* the last pass found a confident match (or was already in sync) */
+  int how; /* 1 ref sub, 2 audio, 3 another subtitle */
   double f, d; /* the sync applied: line times = original * f + d */ } SY;
+__attribute__((weak)) int video_audio_probe_start(double start, double dur) { (void)start; (void)dur; return 0; }
+__attribute__((weak)) int video_audio_probe_poll(void) { return -2; }
+__attribute__((weak)) int video_audio_probe_take(short **pcm, int *frames, int *ch, int *rate, double *t0) { if (pcm) *pcm = NULL; if (frames) *frames = 0; if (ch) *ch = 0; if (rate) *rate = 0; if (t0) *t0 = 0; return 0; }
+__attribute__((weak)) void video_audio_probe_cancel(void) {}
 static SubSyncCont SC; static double scAt; /* continuous auto-sync: the preference, and when a quiet pass is due */
 /* a film time on the downloaded subtitle's own timeline (styled drawing): the sync applied undone; rate: its seconds per film second */
 static double sync_map(double t, double *rate) { if (SY.base && SY.nbase == P.ncues && SY.f > 0) { *rate = 1 / SY.f; return (t - SY.d) / SY.f; } *rate = 1; return t; }
 static void sync_stop(int keepTimes) {
-  if (SY.job) { subsync_drop(SY.job); SY.job = NULL; } SY.phase = 0; SY.st[0] = 0; SY.quiet = 0; SY.cont = 0;
+  if (SY.job) { subsync_drop(SY.job); SY.job = NULL; } video_audio_probe_cancel(); if (mkv) mkv_sync_focus(mkv, -1);
+  SY.phase = 0; SY.st[0] = 0; SY.note[0] = 0; SY.quiet = 0; SY.cont = 0; SY.lock = 0;
   if (!keepTimes) { free(SY.base); SY.base = NULL; SY.nbase = 0; }
   subsync_cont_reset(&SC); /* subtitles changed or playback stopped: the continuous timers start again */
 }
@@ -910,7 +916,10 @@ static void cont_toggle(void) {
   int on = !cont_on(); store_set("subsContSync", on ? "true" : "false");
   subsync_cont_set(&SC, on); fprintf(stderr, "[sync] continuous auto-sync %s\n", on ? "on" : "off");
 }
-static void sync_end(const char *why) { int cont = SY.cont; if (SY.job) { subsync_drop(SY.job); SY.job = NULL; } SY.phase = 0; if (!SY.quiet) snprintf(SY.st, sizeof SY.st, "%s", why); fprintf(stderr, "[subsync] %s%s\n", SY.quiet ? "(by itself) " : "", why); if (cont) subsync_cont_did_pass(&SC); SY.quiet = 0; SY.cont = 0; if (!cont) refresh_tray(4); }
+static void sync_note(const char *s) { snprintf(SY.note, sizeof SY.note, "%s", s ? s : ""); snprintf(SY.st, sizeof SY.st, "%s", SY.note); refresh_tray(4); }
+static void sync_end(const char *why) { int cont = SY.cont, lock = SY.lock; if (SY.job) { subsync_drop(SY.job); SY.job = NULL; } video_audio_probe_cancel(); if (mkv) mkv_sync_focus(mkv, -1);
+  SY.phase = 0; if (why && why[0]) { snprintf(SY.st, sizeof SY.st, "%s", why); if (!SY.note[0] || !cont) snprintf(SY.note, sizeof SY.note, "%s", why); }
+  fprintf(stderr, "[subsync] %s%s\n", SY.quiet ? "(by itself) " : "", why ? why : ""); if (cont) subsync_cont_note(&SC, lock); SY.quiet = 0; SY.cont = 0; refresh_tray(4); }
 static void sync_undo(void) { /* Reset: the lines' own times again */
   if (SY.base && SY.nbase == P.ncues) { for (int i = 0; i < P.ncues; i++) { P.cues[i].s = SY.base[2 * i]; P.cues[i].e = SY.base[2 * i + 1]; } cueTimesGen++; }
   sync_stop(0);
@@ -919,7 +928,7 @@ static void sync_run(void) {
   if (SY.phase && SY.quiet) { SY.quiet = 0; snprintf(SY.st, sizeof SY.st, "%s", SY.phase == 2 ? (SY.stage ? T("Looking for a matching subtitle…") : T("Syncing…")) : T("Syncing…")); refresh_tray(4); return; } /* the check the app was making by itself: now shown */
   if (SY.phase) { sync_stop(1); refresh_tray(4); return; } /* pressed again while it runs: it stops */
   if (strncmp(P.curSub, "ext:", 4) || P.isTrailer) return;
-  SY.phase = 1; SY.t0 = now_(); SY.nextAt = 0; SY.center = video_time(); snprintf(SY.st, sizeof SY.st, "%s", T("Syncing…")); refresh_tray(4);
+  SY.phase = 1; SY.t0 = now_(); SY.nextAt = 0; SY.center = video_time(); SY.lock = 0; SY.how = 0; snprintf(SY.st, sizeof SY.st, "%s", T("Syncing…")); refresh_tray(4);
   fprintf(stderr, "[subsync] asked at %.0f s\n", SY.center);
 }
 /* the subtitle's lines with their original times (not the ones a sync before set), for the job to copy */
@@ -944,7 +953,7 @@ static void sync_by_ref(const char *why) {
   fprintf(stderr, "[sync] %s: another subtitle made for this file as the reference (%d listed, hash %s)\n", why, n, q.hash[0] ? q.hash : canHash ? "to work out" : "unknown");
   if (!n && !canHash) { free(rs); sync_end(T("Nothing to sync against")); return; }
   Cue *xs = sync_xs(); if (!xs) { free(rs); sync_end(T("Couldn’t sync")); return; }
-  SY.job = subsync_start_ref(xs, P.ncues, SY.center, &q, P.curSub + 4, P.pick.list ? P.pick.lang : "", rs, n); free(xs); free(rs); /* (it keeps its own copies) */
+  SY.how = 3; SY.job = subsync_start_ref(xs, P.ncues, SY.center, &q, P.curSub + 4, P.pick.list ? P.pick.lang : "", rs, n); free(xs); free(rs); /* (it keeps its own copies) */
   if (!SY.job) { sync_end(T("Couldn’t sync")); return; }
   SY.phase = 2; SY.stage = 1; if (!SY.quiet) snprintf(SY.st, sizeof SY.st, "%s", sync_wait_txt(1)); refresh_tray(4);
 }
@@ -956,7 +965,7 @@ static void sync_auto_tick(void) {
   if (!SY.autoWant || SY.phase) return;
   if (SL.tok != SY.autoTok || strncmp(P.curSub, "ext:", 4) || P.isTrailer || P.subDelay != 0) { SY.autoWant = 0; return; } /* another choice since, or a delay of the viewer's */
   if (!P.ncues || SL.wait || now_() - SY.autoAt < 3 || ((P.extLoading || P.adxLoading) && now_() - SY.autoAt < 15)) return;
-  SY.autoWant = 0; SY.quiet = 1; SY.phase = 1; SY.t0 = now_(); SY.nextAt = 0; SY.center = video_time();
+  SY.autoWant = 0; SY.quiet = 1; SY.phase = 1; SY.t0 = now_(); SY.nextAt = 0; SY.center = video_time(); SY.lock = 0; SY.how = 0;
   fprintf(stderr, "[sync] checking the subtitle chosen at the start, by itself (at %.0f s)\n", SY.center);
 }
 static void sync_cont_tick(void) {
@@ -967,50 +976,101 @@ static void sync_cont_tick(void) {
   subsync_cont_tick(&SC, dt, video_time(), playing, has, SY.phase || SY.autoWant);
   if (P.subDelay != 0 || SY.phase || SY.autoWant) return;
   if (!subsync_cont_take(&SC, playing, has, SY.phase)) return;
-  SY.quiet = 1; SY.cont = 1; SY.phase = 1; SY.t0 = now; SY.nextAt = 0; SY.center = video_time();
+  SY.quiet = 1; SY.cont = 1; SY.phase = 1; SY.t0 = now; SY.nextAt = 0; SY.center = video_time(); SY.lock = 0; SY.how = 0;
   fprintf(stderr, "[sync] continuous check at %.0f s\n", SY.center);
+}
+static const char *sync_how_name(void) { return SY.how == 2 ? "Audio" : SY.how == 3 ? "Ref sub" : "Ref sub"; }
+static void sync_after_ref(const char *why);
+static void sync_take(SyncResult r) {
+  if (r.st == SYNC_NOREF) { if (SY.how != 3) { sync_after_ref("no other subtitle"); return; } sync_end(SY.cont ? "" : T("Nothing to sync against")); return; }
+  if (r.st == SYNC_NOSUB) { sync_end(SY.cont ? "" : T("Couldn’t sync")); return; }
+  if (r.st != SYNC_OK) { if (SY.how == 1) { sync_after_ref("the film’s subtitles did not match"); return; } sync_end(SY.cont ? "" : T("Not sure: unchanged")); return; }
+  double at = video_time(), sh = at * (r.f - 1) + r.d; /* the shift where it is watched (a speed fix moves it along the film) */
+  double was = SY.base && SY.nbase == P.ncues ? at * (SY.f - 1) + SY.d : 0; /* the shift already applied, at this moment */
+  char note[80]; subsync_status_text(note, sizeof note, sync_how_name(), sh, 0);
+  if (SY.cont && (P.subDelay != 0 || (fabs(sh - was) < 0.25 && fabs(r.f - (SY.base ? SY.f : 1)) < 0.0005))) { fprintf(stderr, "[sync] (continuous) left as it is\n"); SY.lock = 1; sync_note(note); sync_end(""); return; }
+  if (SY.quiet && !SY.cont && (P.subDelay != 0 || (fabs(sh) < 0.5 && fabs(r.f - 1) < 0.0005))) { fprintf(stderr, "[sync] (by itself) %s: left as it is\n", P.subDelay != 0 ? "a delay was set meanwhile" : "already in sync"); SY.lock = 1; sync_note(note); sync_end(""); return; }
+  if (!SY.base || SY.nbase != P.ncues) { free(SY.base); SY.base = malloc((size_t)(P.ncues ? P.ncues : 1) * 2 * sizeof *SY.base); SY.nbase = SY.base ? P.ncues : 0;
+    for (int i = 0; i < SY.nbase; i++) { SY.base[2 * i] = P.cues[i].s; SY.base[2 * i + 1] = P.cues[i].e; } }
+  if (!SY.base) { sync_end(T("Couldn’t sync")); return; }
+  for (int i = 0; i < P.ncues; i++) { P.cues[i].s = SY.base[2 * i] * r.f + r.d; P.cues[i].e = SY.base[2 * i + 1] * r.f + r.d; } cueTimesGen++; SY.f = r.f; SY.d = r.d;
+  P.subDelay = 0; SY.lock = 1; sync_note(note);
+  char n[24]; snprintf(n, sizeof n, "%s%.1f", sh >= 0 ? "+" : "", sh); char st[160]; snprintf(st, sizeof st, "%s", note);
+  int q = SY.quiet, cont = SY.cont; SY.quiet = 0; sync_end(st); if (!cont) toast(q ? T1("Subtitles synced {n} s", "n", n) : SY.st, 3000, NULL);
+}
+static void sync_audio_begin(const char *why) {
+  double start = SY.center > 12 ? SY.center - 12 : 0;
+  fprintf(stderr, "[sync] %s: audio window from %.0f s\n", why, start);
+  if (!video_audio_probe_start(start, 36)) { sync_by_ref(why); return; }
+  SY.phase = 3; SY.how = 2; SY.t0 = now_();
+}
+static void sync_after_ref(const char *why) {
+  int path = subsync_fallback_path(0, 0, video_audio_probe_start != NULL);
+  (void)path;
+  /* probe_start is always linked; it returns 0 when this platform cannot decode a window */
+  sync_audio_begin(why);
+}
+static void sync_audio_tick(void) {
+  int p = video_audio_probe_poll();
+  if (p == 0 && now_() - SY.t0 < 10) return;
+  if (p != 1) { video_audio_probe_cancel(); sync_by_ref(p == 0 ? "the audio window timed out" : "no audio window"); return; }
+  short *pcm = NULL; int frames = 0, ch = 0, rate = 0; double t0 = 0;
+  if (!video_audio_probe_take(&pcm, &frames, &ch, &rate, &t0) || !pcm || frames < 1 || rate < 8000) { free(pcm); sync_by_ref("the audio window was empty"); return; }
+  float *voice = malloc((size_t)frames * sizeof *voice); Cue *xs = sync_xs();
+  SyncIv *iv = xs ? malloc((size_t)(P.ncues ? P.ncues : 1) * sizeof *iv) : NULL;
+  if (!voice || !xs || !iv) { free(voice); free(xs); free(iv); free(pcm); sync_end(T("Couldn’t sync")); return; }
+  subsync_extract_voice(pcm, frames, ch, voice); free(pcm);
+  subsync_bandpass(voice, frames, rate);
+  for (int i = 0; i < P.ncues; i++) { iv[i].s = xs[i].s; iv[i].e = xs[i].e; }
+  SyncAlign a; int ok = subsync_align_audio(voice, frames, rate, t0, iv, P.ncues, SUBSYNC_ALIGN_RANGE, &a);
+  free(voice); free(xs); free(iv);
+  if (!a.speech) {
+    fprintf(stderr, "[sync] audio: no dialogue near %.0f s\n", SY.center);
+    if (SY.cont) { char w[80]; subsync_status_text(w, sizeof w, NULL, 0, 1); SY.lock = 0; sync_note(w); sync_end(""); return; }
+    sync_by_ref("no dialogue in the audio window"); return;
+  }
+  if (!ok) { sync_by_ref("the audio window did not match"); return; }
+  SyncResult r = { SYNC_OK, a.d, a.f, a.score, 0 }; SY.how = 2; sync_take(r);
+}
+static int sync_embed_align(int best, int bestN, double lo, double hi) {
+  int cap = bestN < 3000 ? bestN : 3000, tcap = cap * 96; MkvLine *ml = malloc((size_t)cap * sizeof *ml); char *tb = malloc((size_t)tcap);
+  SyncLine *rl = malloc((size_t)cap * sizeof *rl); Cue *xs = sync_xs();
+  SyncIv *ref = malloc((size_t)cap * sizeof *ref), *ext = xs ? malloc((size_t)(P.ncues ? P.ncues : 1) * sizeof *ext) : NULL;
+  if (!ml || !tb || !rl || !xs || !ref || !ext) { free(ml); free(tb); free(rl); free(xs); free(ref); free(ext); sync_end(T("Couldn’t sync")); return 1; }
+  int k = mkv_lines_in(mkv, best, lo, hi, ml, cap, tb, tcap); if (k > cap) k = cap;
+  for (int i = 0; i < k; i++) { rl[i].s = ml[i].s; rl[i].e = ml[i].e; rl[i].t = ml[i].t; ref[i].s = ml[i].s; ref[i].e = ml[i].e; }
+  for (int i = 0; i < P.ncues; i++) { ext[i].s = xs[i].s; ext[i].e = xs[i].e; }
+  fprintf(stderr, "[subsync] reference: track #%d, %d lines near %.0f s after %.1f s\n", best, bestN, SY.center, now_() - SY.t0);
+  SyncAlign a; int ok = 0; SY.how = 1;
+  if (SY.cont) ok = subsync_align_intervals(ext, P.ncues, ref, k, SY.center, SUBSYNC_ALIGN_RANGE, 1, &a);
+  if (!ok) ok = subsync_align_intervals(ext, P.ncues, ref, k, SY.center, SUBSYNC_ALIGN_RANGE, 0, &a);
+  if (!ok && !SY.cont) ok = subsync_align_intervals(ext, P.ncues, ref, k, SY.center, SUBSYNC_ALIGN_RANGE, 1, &a);
+  if (ok) { SyncResult r = { SYNC_OK, a.d, a.f, a.score, 0 }; free(ml); free(tb); free(rl); free(xs); free(ref); free(ext); sync_take(r); return 1; }
+  SY.job = subsync_start(xs, P.ncues, rl, k, SY.center); free(ml); free(tb); free(rl); free(xs); free(ref); free(ext);
+  if (!SY.job) { sync_end(T("Couldn’t sync")); return 1; }
+  SY.phase = 2; return 1;
 }
 static void sync_tick(void) {
   sync_cont_tick();
   sync_auto_tick(); if (!SY.phase) return;
+  if (SY.phase == 3) { sync_audio_tick(); return; }
   if (SY.phase == 2) { SyncResult r; if (!subsync_poll(SY.job, &r)) { int sg = subsync_stage(SY.job); if (sg != SY.stage) { SY.stage = sg; if (!SY.quiet) { snprintf(SY.st, sizeof SY.st, "%s", sync_wait_txt(sg)); refresh_tray(4); } } return; }
-    subsync_drop(SY.job); SY.job = NULL;
-    if (r.st == SYNC_NOREF) { sync_end(SY.cont ? "" : T("Nothing to sync against")); return; }
-    if (r.st == SYNC_NOSUB) { sync_end(SY.cont ? "" : T("Couldn’t sync")); return; }
-    if (r.st != SYNC_OK) { sync_end(SY.cont ? "" : T("Not sure: unchanged")); return; }
-    double at = video_time(), sh = at * (r.f - 1) + r.d; /* the shift where it is watched (a speed fix moves it along the film) */
-    double was = SY.base && SY.nbase == P.ncues ? at * (SY.f - 1) + SY.d : 0; /* the shift already applied, at this moment */
-    if (SY.cont && (P.subDelay != 0 || (fabs(sh - was) < 0.25 && fabs(r.f - (SY.base ? SY.f : 1)) < 0.0005))) { fprintf(stderr, "[sync] (continuous) left as it is\n"); sync_end(""); return; }
-    if (SY.quiet && !SY.cont && (P.subDelay != 0 || (fabs(sh) < 0.5 && fabs(r.f - 1) < 0.0005))) { fprintf(stderr, "[sync] (by itself) %s: left as it is\n", P.subDelay != 0 ? "a delay was set meanwhile" : "already in sync"); sync_end(""); return; }
-    if (!SY.base || SY.nbase != P.ncues) { free(SY.base); SY.base = malloc((size_t)(P.ncues ? P.ncues : 1) * 2 * sizeof *SY.base); SY.nbase = SY.base ? P.ncues : 0;
-      for (int i = 0; i < SY.nbase; i++) { SY.base[2 * i] = P.cues[i].s; SY.base[2 * i + 1] = P.cues[i].e; } }
-    if (!SY.base) { sync_end(T("Couldn’t sync")); return; }
-    for (int i = 0; i < P.ncues; i++) { P.cues[i].s = SY.base[2 * i] * r.f + r.d; P.cues[i].e = SY.base[2 * i + 1] * r.f + r.d; } cueTimesGen++; SY.f = r.f; SY.d = r.d;
-    P.subDelay = 0;
-    char n[24]; snprintf(n, sizeof n, "%s%.1f", sh >= 0 ? "+" : "", sh); char st[160]; snprintf(st, sizeof st, "%s %s%s%s", T("Synced"), T1("{n} s", "n", n), fabs(r.f - 1) > 0.001 ? "  ·  " : "", fabs(r.f - 1) > 0.001 ? T("speed fixed") : "");
-    int q = SY.quiet, cont = SY.cont; SY.quiet = 0; sync_end(st); if (!cont) toast(q ? T1("Subtitles synced {n} s", "n", n) : SY.st, 3000, NULL); return; }
+    subsync_drop(SY.job); SY.job = NULL; sync_take(r); return; }
   if (now_() < SY.nextAt) return; SY.nextAt = now_() + 0.5;
   /* waiting for the file's own lines near the playhead */
   int st = mkv ? mkv_state(mkv) : MKV_FALLBACK, listed = mkv && st != MKV_FALLBACK && mkv_listed(mkv);
-  if (st == MKV_FALLBACK) { sync_by_ref("not a file whose tracks can be read"); return; }
+  if (st == MKV_FALLBACK) { sync_after_ref("not a file whose tracks can be read"); return; }
   MkvTrack tr[16]; int nt = listed ? mkv_tracks(mkv, tr, 16) : 0, ntext = 0;
-  double lo = SY.center - SYNC_BEHIND_S, hi = SY.center + SYNC_AHEAD_S; int best = -1, bestN = 0;
-  for (int i = 0; i < nt; i++) { if (!tr[i].text) continue; ntext++; int c = mkv_lines_in(mkv, tr[i].n, lo, hi, NULL, 0, NULL, 0); if (c > bestN) { bestN = c; best = tr[i].n; } }
-  if (listed && !ntext) { sync_by_ref("no text track in the file"); return; } /* the file has no text tracks at all */
-  if (bestN >= 12) {
-    int cap = bestN < 3000 ? bestN : 3000, tcap = cap * 96; MkvLine *ml = malloc((size_t)cap * sizeof *ml); char *tb = malloc((size_t)tcap); SyncLine *rl = malloc((size_t)cap * sizeof *rl);
-    Cue *xs = sync_xs();
-    if (!ml || !tb || !rl || !xs) { free(ml); free(tb); free(rl); free(xs); sync_end(T("Couldn’t sync")); return; }
-    int k = mkv_lines_in(mkv, best, lo, hi, ml, cap, tb, tcap); if (k > cap) k = cap;
-    for (int i = 0; i < k; i++) { rl[i].s = ml[i].s; rl[i].e = ml[i].e; rl[i].t = ml[i].t; }
-    fprintf(stderr, "[subsync] reference: track #%d, %d lines near %.0f s after %.1f s\n", best, bestN, SY.center, now_() - SY.t0);
-    SY.job = subsync_start(xs, P.ncues, rl, k, SY.center); free(ml); free(tb); free(rl); free(xs); /* (it keeps its own copies) */
-    if (!SY.job) { sync_end(T("Couldn’t sync")); return; }
-    SY.phase = 2; return; }
+  for (int i = 0; i < nt; i++) if (tr[i].text) ntext++;
+  int best = listed ? subsync_pick_ref_track(tr, nt) : -1;
+  double lo = SY.center - SYNC_BEHIND_S, hi = SY.center + SYNC_AHEAD_S; int bestN = 0;
+  if (best >= 0) { mkv_sync_focus(mkv, best); bestN = mkv_lines_in(mkv, best, lo, hi, NULL, 0, NULL, 0); }
+  if (listed && !ntext) { sync_after_ref("no text track in the file"); return; }
+  if (bestN >= 12) { sync_embed_align(best, bestN, lo, hi); return; }
   /* its own tracks are the best reference by far: while they are being read keep waiting, up to 45 s */
   double limit = listed && st == MKV_HARVESTING ? 45 : 12;
   if (now_() - SY.t0 > limit) { fprintf(stderr, "[subsync] reference: %d lines near %.0f s after %.0f s\n", bestN, SY.center, now_() - SY.t0);
-    if (ntext) sync_end(T("Still reading the film’s subtitles: try again in a minute")); else sync_by_ref("the file's tracks were not read in time"); }
+    if (ntext) sync_after_ref("the film’s subtitles were not read in time"); else sync_after_ref("the file's tracks were not read in time"); }
 }
 
 /* ---- audio ---- */
@@ -1946,7 +2006,7 @@ static void tray_data(void) {
     { int sc = P.isTrailer ? 0 : player_sub_scope(); /* what the subtitles shown can't take: greyed, one line why (styled lines keep their colours and boxes; pictures, or lines the TV draws, take nothing) */
       if (sc) { for (int i = 0; i < cs->n; i++) { TItem *y = &cs->items[i]; if (y->tool && strcmp(y->u, "studio") && (strcmp(y->u, "assstyle") || sc == 2) && (sc == 2 || !strcmp(y->u, "color") || !strcmp(y->u, "bg") || !strcmp(y->u, "font") || !strcmp(y->u, "fontar"))) y->grey = 1; }
         x = col_add(cs, 0); snprintf(x->lb, 200, "%s", sc == 2 ? (sub_pictures() ? T("These subtitles are pictures: their look can\xe2\x80\x99t be changed.") : T("The TV draws these subtitles: their look can\xe2\x80\x99t be changed.")) : T("Styled subtitles keep their own fonts, colours and background.")); } }
-    if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) { x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Auto-sync")); snprintf(x->sub, 120, "%s", SY.cont ? "" : SY.st); snprintf(x->u, 1024, "sync"); /* a downloaded subtitle: lined up with the file's own */
+    if (!P.isTrailer && !strncmp(P.curSub, "ext:", 4)) { x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Auto-sync")); snprintf(x->sub, 120, "%s", SY.note[0] ? SY.note : SY.st); snprintf(x->u, 1024, "sync"); /* a downloaded subtitle: lined up with the file's own */
       x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Continuous auto-sync")); snprintf(x->vl, 48, "%s", cont_on() ? T("On") : T("Off")); snprintf(x->u, 1024, "contsync"); }
     x = col_add(cd, 4); x->tool = 1; snprintf(x->lb, 200, "%s", T("Adjust")); snprintf(x->sub, 120, "%s", T("While you watch")); snprintf(x->u, 1024, "dlyopen"); /* the small card at the top: the film stays in view */
     x = col_add(cd, 4); x->tool = 1; x->d = 0; snprintf(x->lb, 200, "%s", T("Reset")); snprintf(x->u, 1024, "dly"); }

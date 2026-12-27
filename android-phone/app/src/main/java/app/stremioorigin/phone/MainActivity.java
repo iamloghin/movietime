@@ -446,6 +446,11 @@ public class MainActivity extends SDLActivity {
 
     /* the video plane, for the native player (found through this class: the native thread sees the app's classes from here) */
     public static void vLoad(String url, String headers, long startMs) { VideoPlane.load(url, headers, startMs); }
+    public static void vAudioProbe(double start, double dur) { AudioProbe.start(VideoPlane.url(), start, dur); }
+    public static int vAudioPoll() { return AudioProbe.poll(); }
+    public static short[] vAudioTake() { return AudioProbe.take(); }
+    public static int[] vAudioMeta() { return AudioProbe.meta(); }
+    public static void vAudioCancel() { AudioProbe.cancel(); }
     public static void vRate(float r) { VideoPlane.rate(r); }
     public static void vAspect(String a, float scale) { VideoPlane.aspect(a, scale); }
     public static void vPinch(float k) { VideoPlane.pinch(k); }

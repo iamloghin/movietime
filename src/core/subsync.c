@@ -175,6 +175,14 @@ out:
 static int match(SubSync *j, SyncResult *r) {
   if (by_text(j, &r->d, &r->f)) { r->st = SYNC_OK; r->byWords = 1; r->score = 1; fprintf(stderr, "[subsync] words d=%.2f f=%.4f\n", r->d, r->f); return 1; }
   if (!j->cancel && by_timing(j, &r->d, &r->f, &r->score, NULL)) { r->st = SYNC_OK; return 1; }
+  /* a cut (theatrical vs director's) fits only near the playhead: try that stretch when the wider window is unsure */
+  if (!j->cancel && (j->behind > 90 || j->ahead > 90)) {
+    double b = j->behind, a = j->ahead; j->behind = j->ahead = 90;
+    int ok = 0;
+    if (by_text(j, &r->d, &r->f)) { r->st = SYNC_OK; r->byWords = 1; r->score = 1; fprintf(stderr, "[subsync] words (near %.0f s) d=%.2f f=%.4f\n", j->center, r->d, r->f); ok = 1; }
+    else if (!j->cancel && by_timing(j, &r->d, &r->f, &r->score, NULL)) { r->st = SYNC_OK; ok = 1; }
+    j->behind = b; j->ahead = a; if (ok) return 1;
+  }
   return 0;
 }
 /* against a whole other subtitle: all of it first; one made for another cut fits only part of the film with one shift,
@@ -199,7 +207,7 @@ static void *sync_main(void *arg) {
 }
 static SubSync *job_new(double center, double behind, double ahead, int nx, int nr) {
   SubSync *j = calloc(1, sizeof *j); if (!j) return NULL;
-  pthread_mutex_init(&j->mu, NULL); j->refs = 2; j->center = center; j->behind = behind; j->ahead = ahead; j->range = 30;
+  pthread_mutex_init(&j->mu, NULL); j->refs = 2; j->center = center; j->behind = behind; j->ahead = ahead; j->range = 60;
   j->x = calloc(nx < X_MAX ? (nx ? nx : 1) : X_MAX, sizeof *j->x); j->r = calloc(nr < R_MAX ? (nr ? nr : 1) : R_MAX, sizeof *j->r);
   if (!j->x || !j->r) { free(j->x); free(j->r); pthread_mutex_destroy(&j->mu); free(j); return NULL; }
   return j;

@@ -159,7 +159,24 @@ void video_load_timed(const char *base, double durSec) { video_load(base); (void
 void video_set_live(int on) { JNIEnv *e = env(); jmethodID m = vm("vSetLive", "(Z)V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m, (jboolean)(on != 0)); } /* a live broadcast: a stall reopens it at the live edge */
 void video_live_rejoin(void) { vcall("vLiveRejoin"); } /* a live broadcast after a pause: where it is now */
 void plat_pointer_visible(int on) { (void)on; } /* (a TV's pointer: none on a phone) */
-void video_unload(void) { vcall("vUnload"); memset(&V, 0, sizeof V); vHasMedia = 0; }
+void video_unload(void) { vcall("vAudioCancel"); vcall("vUnload"); memset(&V, 0, sizeof V); vHasMedia = 0; }
+int video_audio_probe_start(double start, double dur) {
+  JNIEnv *e = env(); jmethodID m = vm("vAudioProbe", "(DD)V"); if (!m) return 0;
+  (*e)->CallStaticVoidMethod(e, cls(e), m, (jdouble)start, (jdouble)dur); return 1;
+}
+int video_audio_probe_poll(void) { JNIEnv *e = env(); jmethodID m = vm("vAudioPoll", "()I"); return m ? (*e)->CallStaticIntMethod(e, cls(e), m) : -2; }
+int video_audio_probe_take(short **pcm, int *frames, int *ch, int *rate, double *t0) {
+  if (pcm) *pcm = NULL; if (frames) *frames = 0; if (ch) *ch = 0; if (rate) *rate = 0; if (t0) *t0 = 0;
+  JNIEnv *e = env(); jmethodID mt = vm("vAudioTake", "()[S"), mm = vm("vAudioMeta", "()[I"); if (!mt || !mm) return 0;
+  jintArray meta = (jintArray)(*e)->CallStaticObjectMethod(e, cls(e), mm); if (!meta) return 0;
+  jint mv[4] = { 0 }; (*e)->GetIntArrayRegion(e, meta, 0, 4, mv); (*e)->DeleteLocalRef(e, meta);
+  jshortArray a = (jshortArray)(*e)->CallStaticObjectMethod(e, cls(e), mt); if (!a) return 0;
+  int n = mv[0] * (mv[1] > 0 ? mv[1] : 1); jsize an = (*e)->GetArrayLength(e, a); if (n <= 0 || an < n) { (*e)->DeleteLocalRef(e, a); return 0; }
+  short *p = malloc((size_t)n * sizeof *p); if (!p) { (*e)->DeleteLocalRef(e, a); return 0; }
+  (*e)->GetShortArrayRegion(e, a, 0, n, p); (*e)->DeleteLocalRef(e, a);
+  if (pcm) *pcm = p; else free(p); if (frames) *frames = mv[0]; if (ch) *ch = mv[1]; if (rate) *rate = mv[2]; if (t0) *t0 = mv[3] / 1000.0; return 1;
+}
+void video_audio_probe_cancel(void) { vcall("vAudioCancel"); }
 void video_play(void) { vcall("vPlay"); }
 void video_pause(void) { vcall("vPause"); }
 void video_seek(double sec) { JNIEnv *e = env(); jmethodID m = vm("vSeek", "(J)V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m, (jlong)(sec * 1000)); seekTo = sec; seekAt = SDL_GetTicks(); V.pos = (long long)(sec * 1000); }
