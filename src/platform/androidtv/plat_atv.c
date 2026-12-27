@@ -224,6 +224,7 @@ const char *plat_device_model(void) {
 int plat_audio_window(const char *url, double startSec, double durSec, short **pcm, int *nsamp, int *ch, int *rate) {
   if (pcm) *pcm = NULL; if (nsamp) *nsamp = 0; if (ch) *ch = 0; if (rate) *rate = 0;
   if (!url || !pcm) return 0;
+  /* Java AudioTap.window always returns: HTTP open is capped, decode is capped, exceptions and 0 samples yield null. */
   JNIEnv *e = atv_env(); if (!e) return 0;
   jmethodID m = atv_method(e, 0, "audioWindow", "(Ljava/lang/String;DD)[B"); if (!m) return 0;
   jclass c = atv_class(e, 0); if (!c) return 0;

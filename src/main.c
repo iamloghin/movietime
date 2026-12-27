@@ -115,6 +115,7 @@ static int vsyncOn __attribute__((unused));   /* SB_VSYNC=1: let the driver wait
 #include "core/store.h"
 #include "core/i18n.h"
 #include "core/stremio.h"
+#include "core/mtflow.h"
 #include "screens/board.h"
 #include "screens/login.h"
 #include "screens/detail.h"
@@ -400,8 +401,10 @@ int main(int argc, char **argv) {
   crashrep_stage("account"); app_init(); player_init(); crashrep_stage("frame");
   app_register(SCR_LOGIN, &loginScreen); app_register(SCR_HOME, &homeScreen); app_register(SCR_DISC, &discScreen); app_register(SCR_LIB, &libScreen);
   app_register(SCR_DETAIL, &detailScreen); app_register(SCR_SIM, &simScreen); app_register(SCR_SEARCH, &searchScreen); app_register(SCR_SET, &setScreen); app_card_menu_hook = cwmenu_show;
-  if (sb_signed_in() || getenv("SB_SKIP_LOGIN")) { app_go(SCR_HOME, NULL, 1); splash_start(1, 0); } /* SB_SKIP_LOGIN: the default rows without an account (development) */
-  else { app_splash_done = 1; app_go(SCR_LOGIN, NULL, 1); }
+  if (mtflow_cold_start(sb_signed_in() || getenv("SB_SKIP_LOGIN")) == MTFLOW_HOME) {
+    if (sb_signed_in()) mtflow_mark_ready();
+    app_go(SCR_HOME, NULL, 1); splash_start(1, 0); /* returning launch: Home, bootstrap in the background */
+  } else { app_splash_done = 1; app_go(SCR_LOGIN, NULL, 1); }
 
   const char *shot = getenv("SB_SHOT"); int shotAt = shot ? atoi(getenv("SB_SHOT_FRAME") ? getenv("SB_SHOT_FRAME") : "40") : -1;
   const char *script = getenv("SB_SCRIPT");

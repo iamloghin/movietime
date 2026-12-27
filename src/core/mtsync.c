@@ -66,8 +66,8 @@ const char *mtsync_boot_err(int http, int parsed) {
 }
 
 int mtsync_signed_in(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
-const char *mtsync_profile_id(void) { return store_get("mtProfileId", ""); }
-const char *mtsync_display_name(void) { const char *n = store_get("mtDisplayName", ""); return n[0] ? n : mtsync_profile_id(); }
+const char *mtsync_profile_id(void) { const char *id = store_get("mtProfileId", ""); return id ? id : ""; }
+const char *mtsync_display_name(void) { const char *n = store_get("mtDisplayName", ""); return n && n[0] ? n : mtsync_profile_id(); }
 const char *mtsync_sync_url(void) { const char *u = store_get("mtSyncUrl", ""); return u[0] ? u : MT_SYNC_DEFAULT; }
 void mtsync_set_sync_url(const char *url) {
   char b[MT_URL_MAX]; snprintf(b, sizeof b, "%s", url && url[0] ? url : MT_SYNC_DEFAULT);

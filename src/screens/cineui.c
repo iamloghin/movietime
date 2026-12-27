@@ -1,5 +1,6 @@
 /* Trailer chooser for Romanian: Cinemagia (x) / Original, then a duration list. */
 #include "screens/cineui.h"
+#include "screens/cineui_state.h"
 #include "screens/detail.h"
 #include "screens/player.h"
 #include "core/cinemagia.h"
@@ -36,19 +37,34 @@ static struct {
 } C;
 
 static Screen scr;
+static CineUiSt ST;
 
 static int year_of_meta(const cJSON *m) {
   const char *y = js_str(m, "year", js_str(m, "releaseInfo", ""));
   return cine_year_of(y);
 }
 
-static void close_it(void) {
-  if (!C.open) return;
-  C.open = 0; C.closing = 0;
-  if (C.tok) { cine_cancel(C.tok); C.tok = 0; }
-  if (C.playTok) { cine_cancel(C.playTok); C.playTok = 0; }
+static void sync_st(void) { ST.open = C.open; ST.mode = C.mode; ST.idx = C.idx; }
+
+static void drop_overlay(void) {
   if (app_overlay == &scr) app_overlay = C.under;
   C.under = NULL;
+}
+
+static void close_it(void) {
+  C.open = 0; C.closing = 0; C.mode = 0; C.idx = 0;
+  cineui_st_close(&ST);
+  tween_set(&C.in, 0);
+  if (C.tok) { cine_cancel(C.tok); C.tok = 0; }
+  if (C.playTok) { cine_cancel(C.playTok); C.playTok = 0; }
+  drop_overlay();
+}
+
+static int on_detail(void) { return SCR == SCR_DETAIL; }
+
+int cineui_visible(void) {
+  sync_st();
+  return cineui_st_visible(&ST, on_detail(), player_open());
 }
 
 static void on_list(const CineTrailer *list, int n, const char *err, void *ud) {
@@ -75,19 +91,30 @@ void cineui_prefetch(const char *type, const char *id, const char *title, int ye
 void cineui_cancel(void) {
   if (C.tok) { cine_cancel(C.tok); C.tok = 0; }
   C.loading = 0;
+  cineui_st_leave(&ST);
   close_it();
 }
 
 static void play_original(void) {
   char type[16], id[SB_ID], title[256];
   snprintf(type, sizeof type, "%s", C.type); snprintf(id, sizeof id, "%s", C.id); snprintf(title, sizeof title, "%s", C.title);
+  cineui_st_select(&ST);
   close_it();
   detail_trailer_original(type, id, title);
 }
 
+static void show_fail(void) {
+  if (!on_detail() || player_open()) { close_it(); return; }
+  C.mode = 2; C.idx = 0; C.open = 1; C.closing = 0;
+  cineui_st_open(&ST); ST.mode = 2;
+  tween_set(&C.in, 1);
+  if (app_overlay != &scr) C.under = app_overlay;
+  app_overlay = &scr;
+}
+
 static void on_play(const CinePlay *p, const char *err, void *ud) {
   (void)ud; C.playTok = 0;
-  if (!p || err || !p->url[0]) { C.mode = 2; C.idx = 0; C.open = 1; app_overlay = &scr; return; }
+  if (!p || err || !p->url[0]) { show_fail(); return; }
   Stream s; memset(&s, 0, sizeof s);
   snprintf(s.url, sizeof s.url, "%s", p->url);
   snprintf(s.name, sizeof s.name, "%s", T("Cinemagia"));
@@ -100,17 +127,22 @@ static void on_play(const CinePlay *p, const char *err, void *ud) {
 
 static void play_cine(int i) {
   if (i < 0 || i >= C.nlist) return;
-  C.playTok = cine_play(C.list[i].page, on_play, NULL);
-  if (!C.playTok) { C.mode = 2; C.idx = 0; }
+  char page[512]; snprintf(page, sizeof page, "%s", C.list[i].page);
+  cineui_st_select(&ST);
+  close_it(); /* dismiss before the player / resolve starts */
+  C.playTok = cine_play(page, on_play, NULL);
+  if (!C.playTok) show_fail();
 }
 
 void cineui_open(const char *type, const char *id, const char *title) {
   if (!cine_ro()) { detail_trailer_original(type, id, title); return; }
+  if (!on_detail() || player_open()) return;
   cJSON *m = sb_meta_cached(type, id);
   const char *nm = title && *title ? title : js_str(m, "name", "");
   char imdb[24]; trailer_imdb_id(m, id, imdb, sizeof imdb);
   cineui_prefetch(type, id, nm, year_of_meta(m), imdb);
   C.mode = 0; C.idx = 0; C.open = 1; C.closing = 0;
+  cineui_st_open(&ST);
   tween_set(&C.in, 0); tween_to(&C.in, 1, 0.22f, EASE_OUT);
   if (app_overlay != &scr) C.under = app_overlay;
   app_overlay = &scr;
@@ -125,9 +157,13 @@ static int rows(void) {
 }
 
 static int key(int k) {
-  if (!C.open) { if (app_overlay == &scr) app_overlay = C.under; return -1; }
+  if (!C.open) { drop_overlay(); return -1; }
   int n = rows();
-  if (k == K_BACK) { if (C.mode == 1) { C.mode = 0; C.idx = 0; return 1; } close_it(); return 1; }
+  if (k == K_BACK) {
+    cineui_st_back(&ST);
+    if (C.mode == 1) { C.mode = 0; C.idx = 0; return 1; }
+    close_it(); return 1;
+  }
   if (k == K_UP && C.idx > 0) { C.idx--; sound_focus(); }
   else if (k == K_DOWN && C.idx < n - 1) { C.idx++; sound_focus(); }
   else if (k == K_OK) {
@@ -138,7 +174,7 @@ static int key(int k) {
     if (C.loading) return 1;
     if (C.x <= 0) return 1;
     if (C.x == 1) { play_cine(0); return 1; }
-    C.mode = 1; C.idx = 0; return 1;
+    C.mode = 1; C.idx = 0; ST.mode = 1; ST.idx = 0; return 1;
   }
   return 1;
 }
@@ -146,8 +182,8 @@ static int key(int k) {
 static void tick(float dt) { cine_tick(); tween_tick(&C.in, dt); }
 
 static void draw(void) {
-  if (!C.open && C.in.v <= 0.001f) return;
-  float a = C.in.v; gfx_opacity_push(a);
+  if (!cineui_visible()) return;
+  float a = C.in.v > 0.001f ? C.in.v : 1.0f; gfx_opacity_push(a);
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(140 * a)));
   int n = rows(); float h = 88 + n * (IH + 8) + (C.mode == 2 ? 56 : 0);
   float x = (SB_W - CW) / 2, y = (SB_H - h) / 2;
@@ -190,4 +226,8 @@ static void draw(void) {
 
 static Screen scr = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL };
 
-void cineui_tick(void) { cine_tick(); }
+void cineui_tick(void) {
+  cine_tick();
+  if ((C.open || app_overlay == &scr) && (!on_detail() || player_open())) cineui_cancel();
+  else if (!C.open && app_overlay == &scr) drop_overlay();
+}

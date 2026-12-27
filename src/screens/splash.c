@@ -29,7 +29,7 @@ static void splash_end(void) {
   if (gone) return; gone = 1; timer_start(&out, 0.36f); app_splash_done = 1;
   fprintf(stderr, "[start] ready in %.0f ms\n", (app_now() - t0) * 1000);
   if (waitHome) app_reveal_start();
-  if (signedAt > 0) welcome_open_now(); /* right after signing in: the guide comes straight from the loading (Home revealed under it) */
+  (void)signedAt; /* MovieTime: Home only, never the first-start guide */
 }
 int splash_up(void) { return on; }
 int splash_signed_in(void) { return on && signedAt > 0; }
@@ -37,7 +37,7 @@ void splash_tick(float dt) {
   if (!on) return;
   if (gone) { if (timer_tick(&out, dt) >= 1 && !out.on) on = 0; return; }
   double el = app_now() - t0;
-  if (el < MIN_UP || (waitHome && el < cap && (!board_home_ready() || (signedAt > 0 && !welcome_ready())))) return; /* (signed in: the guide's pictures in too) */
+  if (el < MIN_UP || (waitHome && el < cap && !board_home_ready())) return;
   splash_end();
 }
 /* the mark, drawn (no tile): the circle in its violet, the rounded play in white, ORIGIN spaced out under it */

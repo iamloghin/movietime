@@ -371,7 +371,7 @@ void app_edit_kick(float dir, float amt) { if (amt > edKick) edKick = amt; edKic
 #define CLOCK_R (40.0f + CLOCK_PAD) /* the time's far end from the screen's edge: its pill ends 40 from it, as the Settings + Search pill does */
 static int clockFaceAsk; /* the next clock drawn takes the face too (the player's time pill) */
 void app_clock_face_next(void) { clockFaceAsk = 1; }
-static int clock_face_on(void) { return (clockLiquid || clockFaceAsk) && profiles_on() && SCR != SCR_LOGIN && !proflock_on(); }
+static int clock_face_on(void) { (void)clockLiquid; (void)clockFaceAsk; return 0; } /* MovieTime: one userProfileId, no profile face / Who's watching */
 static float clockW(void) { return text_width(app_clock_12() ? "00:00 PM" : "00:00", CLOCK_PX, 600, -0.6f); }
 static float clockNameW; /* the name's room as the glass opens (focused) */
 void app_clock_face_slot(float *cx, float *cy, float *d) { float W0 = text_width("00:00", CLOCK_PX, 600, -0.6f), right = app_rtl() ? CLOCK_R + W0 : SB_W - CLOCK_R, W = clockW(), ph = CLOCK_PH, py = 50 - ph / 2;
@@ -880,6 +880,7 @@ void app_go(Scr s, const void *params, int noStack) {
   { int tab = (old == SCR_HOME || old == SCR_DISC || old == SCR_LIB) && (s == SCR_HOME || s == SCR_DISC || s == SCR_LIB);
     if (old != s && app_splash_done && !tab) sx_begin(0); } /* page to page, the same logo, poster or words move across (never between the tabs) */
   if (screens[old] && screens[old]->leave && old != s) screens[old]->leave();
+  if (s != SCR_DETAIL) cineui_cancel(); /* trailer chooser never stays over Home / Settings / Player */
   SCR = s;
   if (s == SCR_HOME || s == SCR_LIB) sb_sync_soon(0);
   if (s != SCR_DETAIL) accent_scope(NULL, NULL, NULL); /* the title page sets its own cover colour */
@@ -1170,7 +1171,8 @@ void app_tick(float dt) {
   { static int wasP, wasQ; int po = player_open(); if (po != wasP) { wasP = po; if (po) sound_play(SND_PLAY); }
     int q = po && !player_page_morphing(); if (q != wasQ) { wasQ = q; sound_quiet(q); } { extern int hub_on(void); sound_keep(hub_on() && !po); } } /* into the player: one faint sound, then the film has the audio alone (let go once a preview has grown: closing the sound device mid-move cost the TV a frame) */
   castlink_tick(dt); search_link_tick(); /* (a phone drives the film too: before the app rests under it) */
-  player_tick(dt); if (player_open() && player_cover() >= 0.999f) return; /* the app rests while the film plays (not while the player fades over it or away from it) */
+  player_tick(dt); if (player_open()) cineui_cancel(); /* trailer chooser is gone before / while the film plays */
+  if (player_open() && player_cover() >= 0.999f) return; /* the app rests while the film plays (not while the player fades over it or away from it) */
   if (screens[SCR] && screens[SCR]->tick) screens[SCR]->tick(dt);
   /* every overlay that has shown keeps ticking after it lets go (its closing motion plays out, and its state settles:
      frozen half-closed, the next opening was taken for a reopening mid-close and skipped its entrance) */

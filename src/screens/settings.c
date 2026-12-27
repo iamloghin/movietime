@@ -104,7 +104,7 @@ int settings_player_choices(const char *k, const char **v, const char **lb, int 
   for (size_t i = 0; i < sizeof PL / sizeof PL[0]; i++) if (!strcmp(PL[i].k, k)) { int n = PL[i].n < max ? PL[i].n : max; for (int j = 0; j < n; j++) { if (v) v[j] = PL[i].o[j].v; if (lb) lb[j] = PL[i].o[j].lb; } if (def) *def = PL[i].d; return n; }
   if (def) *def = ""; return 0; }
 static int lookList, openLookList; /* Appearance as the plain list (else two rows: Home Studio, All options as a list) */
-#define NCAT 12
+#define NCAT 16 /* room for every category; the live list is built from Cat c[] below */
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
 static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[6], supS[10];
@@ -140,7 +140,7 @@ static struct {
   int dirty; float catY[NCAT], grpY[NCAT], catsH; int catK[NCAT], grpK[NCAT], gap[NCAT];
   float optY[MAXROWS], optH[MAXROWS], optTot, prevH; int optN, optN0; RowA ra[MAXROWS]; int raShown;
 } S;
-static void set_s(Setting *s, const char *k, const char *lb, const char *ds, const Opt *o, int n, const char *d) { memset(s, 0, sizeof *s); snprintf(s->k, sizeof s->k, "%s", k); snprintf(s->lb, sizeof s->lb, "%s", lb); snprintf(s->ds, sizeof s->ds, "%s", ds ? ds : ""); s->opts = o; s->nopts = n; s->d = d; }
+static void set_s(Setting *s, const char *k, const char *lb, const char *ds, const Opt *o, int n, const char *d) { memset(s, 0, sizeof *s); snprintf(s->k, sizeof s->k, "%s", k ? k : ""); snprintf(s->lb, sizeof s->lb, "%s", lb ? lb : ""); snprintf(s->ds, sizeof s->ds, "%s", ds ? ds : ""); s->opts = o; s->nopts = n; s->d = d ? d : ""; }
 static void set_act(Setting *s, const char *k, const char *lb, const char *ds) { set_s(s, k, lb, ds, NULL, 0, ""); s->action = 1; }
 /* a switch per addon: on or off for the profile in use (core/stremio.c sb_addon_on) */
 static int addon_opts(void) {
@@ -168,7 +168,7 @@ static int tmdbOn, traktOn;
    build has no TMDB key of its own */
 static int lang_opts(void) {
   tmdbOn = tmdb_has_key(); int n = 0;
-  for (int i = 0; i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v);
+  for (int i = 0; langOpt.opts && i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v ? langOpt.opts[i].v : "");
     if (!strcmp(langOpt.opts[i].v, "auto")) snprintf(lb, sizeof lb, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); else snprintf(lb, sizeof lb, "%s", langOpt.opts[i].lb);
     set_act(s, k, lb, ""); s->raw = 1; }
   if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
@@ -338,7 +338,7 @@ static void build(void) {
     (void)n; }
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
-  Cat c[NCAT] = {
+  Cat c[] = {
     { "General", "Playback", "set_play", "Best stream, next episode, torrents", NULL, playS, 6, 0 }, /* (the counts: play_layout) */
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
@@ -351,20 +351,36 @@ static void build(void) {
     { "Account and system", "Keys", "set_keys", "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 },
     { "Account and system", "About", "info", "Version, updates, logs and support", "about", supS, nab, 0 },
     };
+  int nc = (int)(sizeof c / sizeof c[0]);
   int fullHome = home_edit_available() && !home_rows_only(); /* (Home Studio holds every Appearance setting: no Appearance page) */
-  ncat = 0; for (int i = 0; i < NCAT; i++) if (c[i].lb[0] && (c[i].opts != keyS || nk) && (c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && c[i].opts != profS) cats[ncat++] = c[i];
+  ncat = 0; for (int i = 0; i < nc && ncat < NCAT; i++) if (c[i].lb && c[i].lb[0] && c[i].g && (c[i].opts != keyS || nk) && (c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && c[i].opts != profS) cats[ncat++] = c[i];
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
-static const char *cur_val(const Setting *o) { if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d); }
-static int is_switch(const Setting *o) { return !o->action && !o->info && o->nopts == 2 && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
+static const char *cur_val(const Setting *o) { if (!o) return ""; if (!strcmp(o->k, "__profAsk")) return profiles_ask_at_start() ? "true" : "false"; return store_get(o->k, o->d ? o->d : ""); }
+static int is_switch(const Setting *o) { return o && !o->action && !o->info && o->nopts == 2 && o->opts && o->opts[0].v && o->opts[1].v && !strcmp(o->opts[0].v, "true") && !strcmp(o->opts[1].v, "false"); }
+static void clamp_focus(void) {
+  if (ncat < 1) { S.cat = S.shown = S.idx = 0; S.zone = 0; S.pick = -1; return; }
+  if (S.cat < 0 || S.cat >= ncat) S.cat = 0;
+  if (S.shown < 0 || S.shown >= ncat) S.shown = S.cat;
+  if (cats[S.cat].n > 0 && !cats[S.cat].opts) cats[S.cat].n = 0;
+  if (S.idx < 0) S.idx = 0;
+  if (cats[S.cat].n <= 0) S.idx = 0;
+  else if (S.idx >= cats[S.cat].n) S.idx = cats[S.cat].n - 1;
+  if (S.zone == 2) {
+    Setting *o = cats[S.cat].opts && S.idx < cats[S.cat].n ? &cats[S.cat].opts[S.idx] : NULL;
+    if (!o || !o->opts || o->nopts <= 0) { S.zone = cats[S.cat].go ? 0 : 1; S.pick = -1; }
+    else if (S.pick < 0 || S.pick >= o->nopts) S.pick = 0;
+  }
+}
 static int font_wt(const Setting *o, const char *v, int w) { if (!strcmp(o->k, "subsFont")) return text_sub_weight(w, atoi(v), 0); if (!strcmp(o->k, "subsFontAr")) return text_sub_weight(w, 0, atoi(v)); return w; } /* a font's own name drawn in it */
 static const char *val_text(const Setting *o, char *buf, size_t cap) {
+  if (!o) return "";
   if (o->off) return T("No drive");
-  const char *cur = cur_val(o);
+  const char *cur = cur_val(o); if (!cur) cur = "";
   if (!strcmp(o->k, "uiLang")) { if (!strcmp(cur, "auto")) { snprintf(buf, cap, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); return buf; } return i18n_lang_name(cur); }
-  for (int i = 0; i < o->nopts; i++) if (!strcmp(o->opts[i].v, cur)) { if (!strcmp(o->k, "subsFontAr")) { snprintf(buf, cap, "%s  \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7", T(o->opts[i].lb)); return buf; } return T(o->opts[i].lb); } /* (an Arabic font: a sample beside its name) */
-  return o->nopts ? T(o->opts[0].lb) : "";
+  if (o->opts) for (int i = 0; i < o->nopts; i++) if (o->opts[i].v && !strcmp(o->opts[i].v, cur)) { if (!strcmp(o->k, "subsFontAr")) { snprintf(buf, cap, "%s  \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7", T(o->opts[i].lb ? o->opts[i].lb : "")); return buf; } return T(o->opts[i].lb ? o->opts[i].lb : ""); } /* (an Arabic font: a sample beside its name) */
+  return o->nopts && o->opts && o->opts[0].lb ? T(o->opts[0].lb) : "";
 }
 /* a new category's settings come in from the side the focus moved to */
 static void show_cat(int i, int dir) { S.shown = i; S.optsAt = app_now(); S.optsDir = dir; S.dirty = 1; S.raShown = -1; }
@@ -378,8 +394,9 @@ static void enter(const void *p) { (void)p;
   tween_set(&S.catsY, 0); tween_set(&S.optsY, 0); tween_set(&S.pickY, 0); tween_set(&S.pkA, 0); tween_set(&S.pkX, 0); tween_set(&S.loA, 1);
   memset(&S.hc, 0, sizeof S.hc); memset(&S.ho, 0, sizeof S.ho); memset(&S.hp, 0, sizeof S.hp);
   S.enterAt = app_now(); S.keysAt = -10; S.keysZone = 0;
-  if (resumeAt.on) { resumeAt.on = 0; S.cat = resumeAt.cat; show_cat(S.cat, 1); S.zone = cats[S.cat].go ? 0 : 1; S.idx = resumeAt.idx < cats[S.cat].n ? resumeAt.idx : 0; S.enterAt = app_now() - 10; }
+  if (resumeAt.on) { resumeAt.on = 0; if (resumeAt.cat >= 0 && resumeAt.cat < ncat) { S.cat = resumeAt.cat; show_cat(S.cat, 1); S.zone = cats[S.cat].go ? 0 : 1; S.idx = resumeAt.idx >= 0 && resumeAt.idx < cats[S.cat].n ? resumeAt.idx : 0; S.enterAt = app_now() - 10; } }
   if (openLookList) { openLookList = 0; for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) { S.cat = i; show_cat(i, 1); S.zone = 1; S.idx = 0; } } /* (yellow on a Home with nothing to show: the plain list) */ /* (back from Edit Home: where it was opened, no entrance) */
+  clamp_focus();
 }
 static void logout_now(void) { toast(T("Signing out…"), 1500, NULL); sb_logout(); board_invalidate(); app_go(SCR_LOGIN, NULL, 1); }
 static void on_mt_sync_now(int ok, const char *err, void *ud) { (void)ud; toast(ok ? T("Synced") : (err && *err ? err : T("Could not sync")), 2400, NULL); if (ok) board_invalidate(); }
@@ -495,20 +512,22 @@ static const RowC *row_c(const Setting *o, int i) {
    it, a little dimmer. The value (Large, Auto...) sits left of the screen and changes the scene at once */
 static double pvFocusAt, pvKindFocusAt[3]; static int pvFocusRow = -1; /* the focused preview row, since when; each scene's own start (kept while it fades back to its still) */
 static void layout(void) {
-  S.dirty = 0; layVer++;
+  S.dirty = 0; layVer++; clamp_focus();
   /* the categories: a group's name (22 px on 28, 30 above, 10 below), rows of 64 with 4 between; Log out under a line */
   float y = 0; const char *g = NULL; int k = 2; /* child 1 is the highlight: the entrance delays count from there */
   for (int i = 0; i < ncat; i++) { S.grpY[i] = -1; S.gap[i] = 0;
-    if (!g || strcmp(cats[i].g, g)) { if (g) y += cats[i].g[0] ? 30 - ROWGAP : 22 - ROWGAP; g = cats[i].g;
+    const char *cg = cats[i].g ? cats[i].g : "";
+    if (!g || strcmp(cg, g)) { if (g) y += cg[0] ? 30 - ROWGAP : 22 - ROWGAP; g = cg;
       if (g[0]) { S.grpY[i] = y; S.grpK[i] = k++; y += 28 + 10; } else { S.gap[i] = 1; S.grpY[i] = y; S.grpK[i] = k++; y += 1 + 18; } }
     S.catY[i] = y; S.catK[i] = k++; y += 64 + ROWGAP; }
   S.catsH = y - ROWGAP;
+  if (ncat < 1) { S.optN = 0; S.optTot = 0; return; }
   /* the shown category's settings: the heading, a preview, then the rows (68 at least, 16 above and below the words) */
   const Cat *c = &cats[S.shown]; S.prevH = !c->prev ? 0 : !strcmp(c->prev, "pdemo") || !strcmp(c->prev, "hdemo") ? CLW * 9 / 16 + 14 : !strcmp(c->prev, "about") ? about_h() + 14 : !strcmp(c->prev, "look") ? LOOK_H + 6 : !strcmp(c->prev, "keys") ? KEYS_H + 14 : !strcmp(c->prev, "acct") ? ACCT_H + 14 : !strcmp(c->prev, "trakt") ? (trakt_st() == TRAKT_LINKED ? TRAKT_HC : TRAKT_H) + 18 : 210 + 14; /* (the colour's picture sits right on its row) */
-  y = HEADH + 18 + S.prevH; S.optN = c->n < MAXROWS ? c->n : MAXROWS;
+  y = HEADH + 18 + S.prevH; S.optN = (c->opts && c->n > 0) ? (c->n < MAXROWS ? c->n : MAXROWS) : 0;
   int same = S.raShown == S.shown;
   static RowA old[MAXROWS]; static float oldY[MAXROWS]; int oldN = S.optN0; memcpy(old, S.ra, sizeof old); memcpy(oldY, S.optY, sizeof oldY);
-  for (int i = 0; i < S.optN; i++) { const Setting *o = &c->opts[i]; int nl = ds_lines(o); float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16; if (h < 68) h = 68;
+  for (int i = 0; i < S.optN; i++) { if (!c->opts) break; const Setting *o = &c->opts[i]; int nl = ds_lines(o); float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16; if (h < 68) h = 68;
     if (pv_kind(o) && h < PVR_H + 16) h = PVR_H + 16; /* (a preview row: room for its window, a little more than a row at most) */
     if (!strcmp(o->k, "__support")) h = SUP_H; /* the support row: brief, first in About */
     if (o->danger) y += 19; /* (under a line, as Log out) */
@@ -548,7 +567,10 @@ static void hl_draw(const Hl *p, float x, float w, float oy) {
 
 /* ---- the drill-in choice list ---- */
 static void open_pick(void) {
-  const Setting *o = &cats[S.cat].opts[S.idx]; const char *cur = cur_val(o); S.pick = 0; for (int j = 0; j < o->nopts; j++) if (!strcmp(o->opts[j].v, cur)) S.pick = j;
+  clamp_focus();
+  if (S.cat < 0 || S.cat >= ncat || !cats[S.cat].opts || S.idx < 0 || S.idx >= cats[S.cat].n) return;
+  const Setting *o = &cats[S.cat].opts[S.idx]; if (!o->opts || o->nopts <= 0) return;
+  const char *cur = cur_val(o); S.pick = 0; for (int j = 0; j < o->nopts; j++) if (o->opts[j].v && cur && !strcmp(o->opts[j].v, cur)) S.pick = j;
   S.zone = 2; tween_to(&S.pkA, 1, 0.22f, EASE_CSS_EASE); tween_to(&S.pkX, 1, 0.26f, EASE_SNAP); tween_set(&S.pickY, 0); S.pickAt = app_now(); memset(&S.hp, 0, sizeof S.hp);
 }
 static void close_pick(void) { S.zone = 1; S.pick = -1; tween_to(&S.pkA, 0, 0.22f, EASE_CSS_EASE); tween_to(&S.pkX, 0, 0.26f, EASE_SNAP); }
@@ -560,15 +582,18 @@ static void go_preview(const Cat *c, float x, float y, float w, float h) {
   if (!ok) { gfx_rrect(x, y, w, h, 18, RGBA(28, 26, 36, 255)); icon_draw(c->ic, x + w / 2 - 36, y + h / 2 - 36, 72, WHITE_A(120)); } /* (open, or no offscreen pictures: its sign) */
   gfx_ring(x, y, w, h, 18, 1.5f, WHITE_A(36)); if (S.zone != 2) hit_add(x, y, w, h, go_hit, NULL, 0, 0); }
 static int key(int k) {
+  clamp_focus();
   if (acctEdit && acctOsk.open) { int r = osk_key(&acctOsk, k, acctBuf, sizeof acctBuf);
     if (r == 2 || k == K_BACK) { osk_close(&acctOsk); acctEdit = 0; if (r == 2) { mtsync_set_sync_url(acctBuf); toast(T("Sync server saved"), 1800, NULL); build(); } }
     return 1; }
+  if (ncat < 1) return k == K_BACK ? 0 : 1;
   if (k == K_OK) hl_press(S.zone == 0 ? &S.hc : S.zone == 2 ? &S.hp : &S.ho);
-  if (S.zone == 2) { Setting *o = &cats[S.cat].opts[S.idx];
+  if (S.zone == 2) { Setting *o = cats[S.cat].opts && S.idx < cats[S.cat].n ? &cats[S.cat].opts[S.idx] : NULL;
+    if (!o || !o->opts) { close_pick(); return 1; }
     if (k == K_UP) { if (S.pick > 0) S.pick--; else nudge_start(&S.nudge, k); }
     else if (k == K_DOWN) { if (S.pick < o->nopts - 1) S.pick++; else nudge_start(&S.nudge, k); }
     else if (k == K_RIGHT) nudge_start(&S.nudge, k);
-    else if (k == K_OK) { const char *v = o->opts[S.pick].v; close_pick(); set_val(o, v, 0); return 1; }
+    else if (k == K_OK) { const char *v = (S.pick >= 0 && S.pick < o->nopts && o->opts[S.pick].v) ? o->opts[S.pick].v : ""; close_pick(); set_val(o, v, 0); return 1; }
     else if (k == K_LEFT || k == K_BACK) { close_pick(); return 1; }
     return 1; }
   if (S.zone == 0) { int c = S.cat;
@@ -585,7 +610,7 @@ static int key(int k) {
     if (S.cat != c) { S.idx = 0; show_cat(S.cat, S.cat > c ? 1 : -1); } /* (on Log out: who is signed in, its card) */
     return 1; }
   if (cats[S.cat].go) { if (k == K_OK) go_open(cats[S.cat].go); else if (k == K_BACK || k == (app_rtl() ? K_RIGHT : K_LEFT)) S.zone = 0; else nudge_start(&S.nudge, k); return 1; } /* (its page has no rows: OK opens it, from wherever the focus is) */
-  Cat *cat = &cats[S.cat]; Setting *op = S.idx < cat->n ? &cat->opts[S.idx] : NULL;
+  Cat *cat = &cats[S.cat]; Setting *op = cat->opts && S.idx >= 0 && S.idx < cat->n ? &cat->opts[S.idx] : NULL;
   if (best_speed_busy()) { if (k == K_BACK) { best_speed_cancel(); toast(T("Speed test stopped"), 1800, NULL); } else nudge_start(&S.nudge, k); return 1; } /* the test: held on its row, in view, till it lands; Back stops it */
   if (wnBtn) { if (cat->opts != supS) wnBtn = 0;
     else { if (k == K_OK) welcome_show_whatsnew(); else if (k == K_DOWN) wnBtn = 0; else if (k == K_LEFT || k == K_BACK) { wnBtn = 0; S.zone = 0; } else nudge_start(&S.nudge, k); return 1; } }
@@ -639,14 +664,15 @@ static Tween pnH; /* the panel's height */
 #define GO_PNH ((CLY - WY) + HEADH + 18 + CLW * 9 / 16 + 30) /* (the picture, and as much under it as beside it) */
 static void tick(float dt) {
   osk_tick(&acctOsk, dt);
-  { float want = ncat && cats[S.shown].go ? GO_PNH : fminf(COLH, (CLY - WY) + S.optTot); if (want < 200) want = 200;
-    if (S.zone == 2 && S.cat < ncat && S.idx < cats[S.cat].n && cats[S.cat].opts) want = fminf(COLH, (PKY - WY) + cats[S.cat].opts[S.idx].nopts * 72.0f - 4 + 30); /* (choices open over it: the panel as tall as they are) */ /* (every page: the panel as tall as what it holds, the column's height at most: a longer page scrolls in it) */ tween_set(&pnH, want); (void)dt; } /* (at once: the panel is the page's size the moment it shows, never growing or shrinking in view) */
-  { extern int welcome_covers(void); int g = ncat ? cats[S.shown].go : 0; if (!welcome_covers()) { if (g != 1) pstudio_demo_free(); if (g != 2) homeedit_demo_free(); } } /* (a big picture only while its page shows; the guide over Settings may be drawing them) */
+  clamp_focus();
+  { float want = ncat && S.shown >= 0 && S.shown < ncat && cats[S.shown].go ? GO_PNH : fminf(COLH, (CLY - WY) + S.optTot); if (want < 200) want = 200;
+    if (S.zone == 2 && S.cat >= 0 && S.cat < ncat && S.idx >= 0 && S.idx < cats[S.cat].n && cats[S.cat].opts) want = fminf(COLH, (PKY - WY) + cats[S.cat].opts[S.idx].nopts * 72.0f - 4 + 30); /* (choices open over it: the panel as tall as they are) */ /* (every page: the panel as tall as what it holds, the column's height at most: a longer page scrolls in it) */ tween_set(&pnH, want); (void)dt; } /* (at once: the panel is the page's size the moment it shows, never growing or shrinking in view) */
+  { extern int welcome_covers(void); int g = ncat && S.shown >= 0 && S.shown < ncat ? cats[S.shown].go : 0; if (!welcome_covers()) { if (g != 1) pstudio_demo_free(); if (g != 2) homeedit_demo_free(); } } /* (a big picture only while its page shows; the guide over Settings may be drawing them) */
   ab_tick();
   { static unsigned ph; static char pa[12]; if (profiles_list_hash() != ph || strcmp(pa, profiles_active())) { ph = profiles_list_hash(); snprintf(pa, sizeof pa, "%s", profiles_active()); set_count(profS, prof_opts()); S.dirty = 1; } } /* a profile made, renamed or gone */
   if (usb_serial() != usbSeen) { usb_row(); play_layout(); S.dirty = 1; } /* a drive came or went, or its switch moved */
   if (update_serial() != aboutSeen) { for (int i = 0; i < ncat; i++) if (cats[i].opts == supS) { cats[i].n = about_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } S.dirty = 1; } /* the update moved on: its rows follow */
-  { int fr = (S.zone == 1 || S.zone == 2) && S.cat == S.shown && S.idx < cats[S.shown].n && S.idx < MAXROWS && pv_kind(&cats[S.shown].opts[S.idx]) ? S.idx : -1; if (fr != pvFocusRow) { pvFocusRow = fr; pvFocusAt = app_now(); if (fr >= 0) pvKindFocusAt[pv_kind(&cats[S.shown].opts[fr])] = pvFocusAt; } } /* (a preview row focused: its scene plays from here) */
+  { int fr = (S.zone == 1 || S.zone == 2) && S.cat == S.shown && S.shown >= 0 && S.shown < ncat && cats[S.shown].opts && S.idx >= 0 && S.idx < cats[S.shown].n && S.idx < MAXROWS && pv_kind(&cats[S.shown].opts[S.idx]) ? S.idx : -1; if (fr != pvFocusRow) { pvFocusRow = fr; pvFocusAt = app_now(); if (fr >= 0) pvKindFocusAt[pv_kind(&cats[S.shown].opts[fr])] = pvFocusAt; } } /* (a preview row focused: its scene plays from here) */
   if (S.dirty) layout();
   nudge_tick(&S.nudge, dt); tween_tick(&S.catsY, dt); tween_tick(&S.optsY, dt); tween_tick(&S.pickY, dt); tween_tick(&S.pkA, dt); tween_tick(&S.pkX, dt); tween_tick(&S.loA, dt);
   hl_tick(&S.hc, dt); hl_tick(&S.ho, dt); hl_tick(&S.hp, dt);
@@ -654,15 +680,15 @@ static void tick(float dt) {
   for (int i = 0; i < ncat && i < 32; i++) { tween_to(&catFk[i], S.zone == 0 && i == S.cat ? 1 : 0, 0.18f, EASE_CSS_EASE); tween_to(&catCk[i], S.zone != 0 && i == S.cat ? 1 : 0, 0.18f, EASE_CSS_EASE); tween_tick(&catFk[i], dt); tween_tick(&catCk[i], dt); } /* (the categories' colours too) */
   { int kz = S.zone + (best_speed_busy() ? 10 : 0); if (kz != S.keysZone) { S.keysZone = kz; S.keysAt = app_now(); } } /* each new set of key hints fades in */
   /* the categories scroll only as far as the focus needs; the panel keeps the focused row clear of its bottom edge */
-  float cb = S.catY[S.cat] + 64, cy = cb > COLH - 60 ? cb - COLH + 60 : 0; tween_to(&S.catsY, -cy, 0.22f, EASE_CSS_EASE);
-  hl_to(&S.hc, S.catY[S.cat], 64, 1, S.zone == 0 ? (cats[S.cat].out ? RGB(0xc7, 0x5a, 0x5a) : ACC) : WHITE_A(24)); /* the section you are in: a light glass mark, not a dark one */
+  float cb = ncat && S.cat >= 0 && S.cat < ncat ? S.catY[S.cat] + 64 : 64, cy = cb > COLH - 60 ? cb - COLH + 60 : 0; tween_to(&S.catsY, -cy, 0.22f, EASE_CSS_EASE);
+  hl_to(&S.hc, ncat && S.cat >= 0 && S.cat < ncat ? S.catY[S.cat] : 0, 64, 1, S.zone == 0 ? (ncat && S.cat >= 0 && S.cat < ncat && cats[S.cat].out ? RGB(0xc7, 0x5a, 0x5a) : ACC) : WHITE_A(24)); /* the section you are in: a light glass mark, not a dark one */
   tween_to(&S.loA, 1, 0.22f, EASE_CSS_EASE); /* (Log out shows who is signed in, at full strength) */
   int oz = S.zone != 0 && S.cat == S.shown && S.idx < S.optN; float oy = 0;
   if (oz) { float b = S.optY[S.idx] + S.optH[S.idx]; if (b > CLH - 72) { oy = b - CLH + 72; float mx = S.optTot - CLH; if (mx < 0) mx = 0; if (oy > mx) oy = mx; } }
   tween_to(&S.optsY, -oy, 0.22f, EASE_CSS_EASE);
   if (S.zone != 1) wnBtn = 0;
-  hlIn = oz && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].sub ? SUBIN : 0; hl_to(&S.ho, oz ? S.optY[S.idx] : 0, oz ? S.optH[S.idx] : 68, oz && !wnBtn && !(S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])), oz && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].off ? WHITE_A(34) : oz && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].danger ? RGB(0xc7, 0x5a, 0x5a) : ACC); /* a greyed row: a quiet glass highlight, not the accent */
-  if (S.zone == 2) { const Setting *o = &cats[S.cat].opts[S.idx]; float pb = S.pick * 72.0f + 68, pt = o->nopts * 72.0f - ROWGAP + 28, py = 0;
+  hlIn = oz && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].sub ? SUBIN : 0; hl_to(&S.ho, oz ? S.optY[S.idx] : 0, oz ? S.optH[S.idx] : 68, oz && !wnBtn && !(S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])), oz && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].off ? WHITE_A(34) : oz && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && cats[S.cat].opts[S.idx].danger ? RGB(0xc7, 0x5a, 0x5a) : ACC); /* a greyed row: a quiet glass highlight, not the accent */
+  if (S.zone == 2 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx >= 0 && S.idx < cats[S.cat].n) { const Setting *o = &cats[S.cat].opts[S.idx]; float pb = S.pick * 72.0f + 68, pt = o->nopts * 72.0f - ROWGAP + 28, py = 0;
     if (pb > PKH - 72) { py = pb - PKH + 72; float mx = pt - PKH; if (mx < 0) mx = 0; if (py > mx) py = mx; }
     tween_to(&S.pickY, -py, 0.22f, EASE_SNAP); hl_to(&S.hp, S.pick * 72.0f, 68, 1, ACC); }
 }
@@ -787,7 +813,7 @@ static void month_year(const char *iso, char *out, size_t cap) { static const ch
 static void thousands(long v, char *out, size_t cap) { char b[32]; snprintf(b, sizeof b, "%ld", v); int n = (int)strlen(b), k = 0; size_t o = 0; for (int i = 0; i < n && o + 2 < cap; i++) { out[o++] = b[i]; k = n - 1 - i; if (k && k % 3 == 0) out[o++] = ','; } out[o] = 0; }
 static void preview_acct(float x, float y, float w) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ar = rtl ? ALIGN_LEFT : ALIGN_RIGHT; float pad = 8;
-  const char *em = sb_user_email(); cJSON *u = store_node("user");
+  const char *em = sb_user_email(); if (!em) em = ""; cJSON *u = store_node("user");
   /* the person */
   float R = 60, ax = rtl ? x + w - pad - 2 * R : x + pad, ay = y + 14, cx = ax + R, cy = ay + R;
   gfx_shadow(ax, ay + 10, 2 * R, 2 * R, R, 36, BLACK_A(110)); gfx_rrect_v(ax, ay, 2 * R, 2 * R, R, ACC2 | 0xff000000u, ACC | 0xff000000u); /* (one clean disc: the accent, lighter at the top; no rings round it) */
@@ -1121,6 +1147,7 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     }
 }
 static void draw(void) {
+  clamp_focus();
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; double now = app_now();
   /* the entrance: the pieces rise in once the screen is up (the panel itself stays) */
   float et = (float)(now - S.enterAt), fa = et < 0.42f ? ease_apply(EASE_CSS_EASE, et / 0.42f) : 1, fy = 22 * (1 - fa);
@@ -1150,7 +1177,7 @@ static void draw(void) {
   float pnh = pnH.v > 1 ? pnH.v : COLH; /* (a tab whose page is one big picture: the panel hugs it) */
   gfx_rrect(px, WY, PNW, pnh, 24, RGBA(21, 19, 28, 150)); gfx_rrect_v(px, WY, PNW, pnh, 24, WHITE_A(10), WHITE_A(0)); gfx_ring(px, WY, PNW, pnh, 24, 1, WHITE_A(22)); /* glassy: the glows show a little through it */
   float oa = fa * S.loA.v * (1 - S.pkA.v), ox = -56 * S.pkX.v * (rtl ? -1 : 1);
-  if (oa > 0.001f) { const Cat *c = &cats[S.shown]; int inZ = S.zone != 0 && S.cat == S.shown;
+  if (oa > 0.001f && S.shown >= 0 && S.shown < ncat) { const Cat *c = &cats[S.shown]; int inZ = S.zone != 0 && S.cat == S.shown;
     /* the subtitles' preview stays in view (its heading too) while the rows under it scroll: what is set is seen as it changes */
     gfx_offset_push(ox, fy); gfx_clip_push(clx, CLY, CLW, CLH); gfx_opacity_push(oa);
     float ot = since(S.optsAt), oe = ot < 0.24f ? ease_apply(EASE_SNAP, ot / 0.24f) : 1; /* the settings come in from the side the focus moved to */
@@ -1162,7 +1189,7 @@ static void draw(void) {
       if (c->prev && (!strcmp(c->prev, "pdemo") || !strcmp(c->prev, "hdemo"))) go_preview(c, clx, y, CLW, CLW * 9 / 16);
       else if (c->prev) { if (!strcmp(c->prev, "about")) preview_about(clx, y, CLW); else if (!strcmp(c->prev, "acct")) preview_acct(clx, y, CLW); else if (!strcmp(c->prev, "trakt")) preview_trakt(clx, y, CLW); else if (!strcmp(c->prev, "keys")) preview_keys(clx, y, CLW, KEYS_H); else preview_look(clx, y, CLW, LOOK_H); } }
     float vis0 = -S.optsY.v - 120, vis1 = -S.optsY.v + CLH + 20;
-    for (int i = 0; i < S.optN; i++) { if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1) continue; /* only what can be seen */
+    for (int i = 0; c->opts && i < S.optN; i++) { if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1) continue; /* only what can be seen */
       float ry = S.optY[i] + S.ra[i].dy.v; int f = inZ && i == S.idx && !wnBtn; /* (What's new holding the focus: no row drawn focused, its highlight hidden, so none drawn in its colours) */
       if (is_pcard(&c->opts[i])) { float cx0 = pc_x(clx, i); if (S.zone != 2 && S.cat == S.shown) hit_add(cx0, ry, pc_w(), S.optH[i], opt_focus, NULL, i, 0);
         draw_pcard(&c->opts[i], i, cx0, ry, pc_w(), S.optH[i], f, f && S.zone == 1 ? nudge_x(&S.nudge) : 0, f && S.zone == 1 ? nudge_y(&S.nudge) : 0); continue; }
@@ -1174,7 +1201,7 @@ static void draw(void) {
     edge_fades(clx, CLY, CLW, CLH, S.optsY.v < -0.5f, S.optTot + S.optsY.v > CLH + 2);
     gfx_opacity_pop(); gfx_clip_pop(); gfx_offset_pop(); }
   /* ---- the choices of one setting: drilled into, in the panel's place ---- */
-  if (S.pkA.v > 0.001f && S.idx < cats[S.cat].n) { const Setting *o = &cats[S.cat].opts[S.idx]; float a = S.pkA.v, dx = 56 * (1 - S.pkX.v) * (rtl ? -1 : 1);
+  if (S.pkA.v > 0.001f && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx >= 0 && S.idx < cats[S.cat].n) { const Setting *o = &cats[S.cat].opts[S.idx]; float a = S.pkA.v, dx = 56 * (1 - S.pkX.v) * (rtl ? -1 : 1);
     float pkh = fminf(COLH, (PKY - WY) + o->nopts * 72.0f - 4 + 30); /* (the choices: as tall as they are, a long list scrolls) */
     if (S.zone == 2) { hit_act(0, 0, SB_W, SB_H, pick_outside, 0, 0); hit_shield(px, WY, PNW, pkh); }
     gfx_opacity_push(a * fa); gfx_offset_push(dx, 0);
@@ -1197,10 +1224,10 @@ static void draw(void) {
     gfx_clip_pop(); gfx_offset_pop(); gfx_opacity_pop(); }
   /* ---- the key hints: each new set fades in ---- */
   { struct { int k, k2; const char *l; } ks[3]; int n = 0; /* the remote's keys, as everywhere */
-    if (S.zone == 0) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = cats[S.cat].out ? T("Log out") : cats[S.cat].opts == traktS && trakt_st() != TRAKT_LINKED ? T("Connect Trakt") : T("Open"); /* (on Log out, OK signs out; on Trakt not connected, it shows the code) */ ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Leave settings"); }
+    if (S.zone == 0) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = ncat && S.cat >= 0 && S.cat < ncat && cats[S.cat].out ? T("Log out") : ncat && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts == traktS && trakt_st() != TRAKT_LINKED ? T("Connect Trakt") : T("Open"); /* (on Log out, OK signs out; on Trakt not connected, it shows the code) */ ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Leave settings"); }
     else if (S.zone == 1 && best_speed_busy()) { ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Stop the test"); }
-    else if (S.zone == 1 && S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (a profile's card: OK opens its page) */
-    else if (S.zone == 1 && S.idx < cats[S.cat].n && (!strcmp(cats[S.cat].opts[S.idx].k, "__homeEdit") || !strcmp(cats[S.cat].opts[S.idx].k, "__lookList"))) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (Edit Home: OK opens it; the yellow key is told on the row itself) */
+    else if (S.zone == 1 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && is_pcard(&cats[S.cat].opts[S.idx])) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (a profile's card: OK opens its page) */
+    else if (S.zone == 1 && S.cat >= 0 && S.cat < ncat && cats[S.cat].opts && S.idx < cats[S.cat].n && (!strcmp(cats[S.cat].opts[S.idx].k, "__homeEdit") || !strcmp(cats[S.cat].opts[S.idx].k, "__lookList"))) { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Open"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); } /* (Edit Home: OK opens it; the yellow key is told on the row itself) */
     else if (S.zone == 1) { ks[n].k = K_LEFT; ks[n].k2 = K_RIGHT; ks[n++].l = T("Change"); ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("All choices"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Go to the categories"); }
     else { ks[n].k = K_OK; ks[n].k2 = 0; ks[n++].l = T("Confirm"); ks[n].k = K_BACK; ks[n].k2 = 0; ks[n++].l = T("Cancel"); }
     float kt = since(S.keysAt), ka = kt < 0.2f ? ease_apply(EASE_CSS_EASE, kt / 0.2f) : 1;

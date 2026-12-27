@@ -1164,21 +1164,9 @@ static int env_on(const char *k) { const char *v = getenv(k); return v && *v && 
 /* a guide or the version's page is due (the first start, or a new version): its pictures are got ready from the start */
 static int due = -1;
 static int is_due(void) { if (due < 0) { int has = load(); const char *seen = store_get("whatsNewSeen", ""); due = getenv("SB_GUIDE") || getenv("SB_WHATSNEW") || (!store_get("guideSeen", NULL) && !seen[0]) || (has && strcmp(seen, W.ver)) || tour_due_again(); } return due; }
-int welcome_ready(void) { return !is_due() || W.checked || preload(); }
-void welcome_tick(void) {
-  if (W.open || (!W.checked && is_due())) { int r = preload(); static double since; if (!since) since = app_now(); if (!W.open && !r && app_now() - since < 4) return; } /* (kept fresh while it shows; it opens once they are in, 4 s at most) */
-  if (W.checked || W.open || !app_splash_done || SCR != SCR_HOME || app_overlay || app_idle() < 1.2f || player_open()) return; /* (a film loading or playing, a phone's too: never the guide over it; it waits for Home) */
-  W.checked = 1; if (getenv("SB_STRESS")) return;
-  int has = load(), forceG = env_on("SB_GUIDE"), forceW = env_on("SB_WHATSNEW");
-  const char *seen = store_get("whatsNewSeen", ""); int first = !store_get("guideSeen", NULL) && !seen[0];
-  if (forceG || (!forceW && first)) open_guide(1); else if (has && (forceW || strcmp(seen, W.ver))) { chainTour = !forceW && tour_due_again(); open_guide(0); } else if (tour_due_again()) open_guide(1);
-}
-void welcome_open_now(void) {
-  if (W.checked || W.open || getenv("SB_STRESS") || player_open()) return; /* (a phone's film already starting: the guide waits for Home, welcome_tick) */
-  W.checked = 1; int has = load(); const char *seen = store_get("whatsNewSeen", ""); int first = !store_get("guideSeen", NULL) && !seen[0];
-  if (first) open_guide(1); else if (has && strcmp(seen, W.ver)) { chainTour = tour_due_again(); open_guide(0); } else if (tour_due_again()) open_guide(1); else return;
-  W.in.on = 0; W.fromSignIn = 1; /* already in: the loading fades off it, its glows carrying on */
-}
+int welcome_ready(void) { return 1; } /* MovieTime: no tour pictures to wait for */
+void welcome_tick(void) { W.checked = 1; } /* MovieTime: never auto-open the first-start tour or What's new */
+void welcome_open_now(void) { W.checked = 1; } /* MovieTime: Connect goes to Home, never the guide */
 void welcome_show_guide(void) { if (W.open && !W.closing) return; load(); W.checked = 1; open_guide(1); }
 const char *welcome_support_url(void) { if (!W.url[0]) load(); return W.url; }
 void welcome_show_whatsnew(void) { if ((W.open && !W.closing) || !load()) return; W.checked = 1; open_guide(0); } /* Settings > About: the version's page again */

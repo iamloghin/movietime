@@ -7,6 +7,7 @@
 #include "core/net.h"
 #include "core/store.h"
 #include "core/mtsync.h"
+#include "core/mtflow.h"
 #include "core/json.h"
 #include "ui/gfx.h"
 #include "ui/text.h"
@@ -89,11 +90,14 @@ static void tick(float dt) {
   timer_tick(&L.in, dt); nudge_tick(&L.nudge, dt); osk_tick(&L.osk, dt);
   if (!L.revealed && app_now() >= L.revealAt) reveal();
   mtsync_tick();
-  if (L.done) { timer_tick(&L.doneT, dt);
-    if (!L.restarting && app_now() - L.doneAt > 2.2) { L.restarting = 1; timer_start(&L.restart, 0.4f); }
-    if (L.restarting && timer_tick(&L.restart, dt) >= 1 && !L.restart.on) {
-      L.restart.on = 0; L.restarting = 2; store_set("mtLastId", mtsync_profile_id());
-      app_splash_done = 0; splash_start(1, L.doneAt); topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1); memset(&L, 0, sizeof L); } }
+  if (L.done) {
+    store_set("mtLastId", mtsync_profile_id());
+    mtflow_mark_ready();
+    if (mtflow_after_connect(1) == MTFLOW_HOME) {
+      app_splash_done = 0; splash_start(1, 0); topNav.idx = NAV_HOME; app_go(SCR_HOME, NULL, 1);
+    }
+    memset(&L, 0, sizeof L);
+  }
 }
 static void blob(float cx, float cy, uint32_t c, float peak) {
   float R = 550; gfx_alpha_tex(gfx_radial_tex(), cx - R, cy - R, 2 * R, 2 * R, col_alpha(c, peak * 0.55f));

@@ -51,6 +51,7 @@ int main(void) {
   ok(!strcmp(st, "Synced (Audio, -0.8s)"), "status Audio");
   subsvad_status(st, sizeof st, NULL, 0, 1);
   ok(!strcmp(st, "Waiting for dialogue..."), "waiting status");
+  ok(strcmp(st, "Syncing…") != 0, "waiting is not Syncing");
 
   free(pcm); free(mask);
   if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
