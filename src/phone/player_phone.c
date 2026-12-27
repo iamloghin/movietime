@@ -8,6 +8,7 @@
      choosing through them (the same choices as on the TV);
    - on the picture: a tap shows or hides all this, a double tap on a side jumps 10 s, a slide across scrubs, a
      slide up or down sets the brightness (left) or the volume (right); locked, only the lock answers.
+     Back at the top left closes the player. A swipe down does not: that pull belongs to the notification bar.
    The same layer is meant for Android TV later, the remote's keys going to the same calls. */
 #include <stdio.h>
 #include <string.h>
@@ -73,7 +74,7 @@ static double seekAt, heldT = -1, heldUntil; /* the last seek made here; the tim
 static struct { SDL_FingerID id, id2; int two; float x2, y2, d0; } Z; /* a second finger: the pinch that sizes the picture */
 static struct { int on, mode; float x0, y0, x, y, lx, ly, v0; double t0, lt; double scrub0; float vel; } G; /* mode: 0 undecided, 1 scrub, 2 brightness, 3 volume, 4 the bar, 5 the panel */
 
-static double openAt; /* when the player opened (its loading's hint waits a moment) */ static double dlHoldAt; /* the finger down on the download button since */
+static double dlHoldAt; /* the finger down on the download button since */
 static int sentVol = -1; static float cVol0 = 1, cF0; /* the film's sound as the player is swiped: the volume sent last; where the fade out starts */
 static float vBoost = 1; static int lvlDirty; static double lvlAt; static float lvlSet = -1; /* the level set last (brightness or sound), and when */
 static void lvl_apply(int force) { if (!lvlDirty) return; if (!force && (app_now() - lvlAt < 0.04 || fabsf(lvl - lvlSet) < 0.004f)) return; lvlAt = app_now(); lvlSet = lvl; lvlDirty = 0; if (lvlKind == 2) pplat_brightness(lvl); else if (lvl <= 1) pplat_volume(lvl); } /* the sound over the phone's top: libVLC's gain, 1 = none, up to 2 (200 %) */
@@ -117,6 +118,14 @@ static float pill(float x, float y, const char *icon, const char *label, int lit
 /* ---- the actions ---- */
 static void a_keep(int a, int b) { (void)a; (void)b; keep(); }
 static void a_back(int a, int b) { (void)a; (void)b; if (infoRow >= 0) { infoRow = -1; tween_to(&infoA, 0, 0.2f, EASE_CSS_EASE); return; } if (panel) { void ph_live_panel_state(int on); ph_live_panel_state(0); player_tray_close(); panel = 0; tween_to(&panA, 0, 0.3f, EASE_WEB); ui_show(1); return; } player_back(); } /* the panel shrinks back into its pill; the controls come back */
+/* the top-left Back: a panel or a stream's details first, then the same close as the phone's Back, and if that only
+   hid the controls, the player itself. close_player saves the watch progress. */
+static void a_leave(int a, int b) { (void)a; (void)b;
+  if (locked) { lockShownAt = app_now(); return; }
+  if (infoRow >= 0 || panel) { a_back(0, 0); return; }
+  player_back();
+  { extern int player_closing(void); if (player_open() && !player_closing()) player_close(); }
+  pplat_haptic(); }
 /* the cast button: what plays goes to the TV, from here (connected: at once, the phone's player shut; else the TVs, then
    there once one is connected); a finished download: served from the phone (phone/lanfile.c); one still coming, played
    through the phone's own server: its own link (the TV can't reach that address) */
@@ -134,9 +143,11 @@ static void a_dl(int a, int b) { (void)a; (void)b; if (dlMode == 2) { dlOpen = !
   if (ph_dl_add_quiet(&it, vid, ep, st)) pplat_haptic(); } /* (a torrent playing: it keeps what plays from now on, the film as it is) */
 static void a_zap(int sd, int b) { (void)b; keep(); live_zap(sd > 0 ? 1 : -1); pplat_haptic_k(HK_TICK, 0.6f); } /* a channel: the next one, or the one before */
 static void a_todl(int a, int b) { (void)a; (void)b; player_back(); app_go(SCR_DISC, NULL, 1); }
-#define TOPY 74.0f
+static float top_y(void) { float y = 74.0f, need = INS_T + 12.0f + 48.0f; return y > need ? y : need; } /* under the status bar */
+#define TOPY top_y()
 #define TOPR 48.0f
 #define DLX (SB_W - 320)
+static float back_cx(void) { float x = 36.0f + TOPR, need = INS_L + 16.0f + TOPR; return x > need ? x : need; } /* clear of the left cutout */
 /* the download button held: it opens into a card with everything about the download (how far, how much, how fast,
    how long left, its peers); a tap on the card folds it back; a tap on the button pauses or goes on */
 static void a_dlfold(int a, int b) { (void)a; (void)b; dlOpen = 0; keep(); pplat_haptic_k(HK_TICK, 0.5f); }
@@ -512,8 +523,6 @@ static void notice_draw(float osd) {
   gfx_opacity_pop(); gfx_scale_pop();
 }
 /* ---- the frame ---- */
-#define TOPY 74.0f
-#define TOPR 48.0f
 #define LOCKX (SB_W - 204)
 #define TVX (SB_W - 88)
 #define DLX (SB_W - 320)
@@ -526,7 +535,7 @@ static void title_draw(float x, float maxW) {
   const char *id = player_title_id(); if (strcmp(id, ageFor)) { snprintf(ageFor, sizeof ageFor, "%s", id); ageLbl[0] = 0; ageSess++; if (*id && !player_is_trailer()) rating_get(player_title_type(), id, on_age, (void *)(uintptr_t)ageSess); }
   float ta; { const LiveCard *c = live_card(); static Tween tA; static int init; if (!init) { init = 1; tween_set(&tA, 1); } tween_to(&tA, c->on && c->tuning && c->it && strcmp(c->it->id, id) ? 0 : 1, 0.22f, EASE_CSS_EASE); tween_tick(&tA, phDt); ta = tA.v; } /* switching channels: the one left fades away, the new one comes in when it plays */
   if (ta < 0.01f) return;
-  const char *lg = player_logo(); float lh = 96, lw = 560 < maxW ? 560 : maxW, asp = 0, ty = TOPY - 50; /* the logo, big enough to read at a glance */ GLuint t = lg && *lg ? img_get(lg, (int)lw, (int)lh, &asp) : 0;
+  const char *lg = player_logo(); float lh = 96, lw = 560 < maxW ? 560 : maxW, asp = 0, ty = top_y() - 50; /* the logo, big enough to read at a glance */ GLuint t = lg && *lg ? img_get(lg, (int)lw, (int)lh, &asp) : 0;
   if (t && asp > 0) { float w = lh * asp, h = lh; if (w > lw) { w = lw; h = w / asp; } gfx_image(t, x, ty + (lh - h) / 2, w, h, 0, WHITE_A((int)(255 * ta)), 0, 0, 1, 1); }
   else text_draw(player_name(), x, ty + lh / 2 - text_line_height(36) / 2.0f, 36, 800, WHITE_A((int)(250 * ta)), -0.4f, maxW, ALIGN_START);
   char f[300]; player_facts(f, sizeof f); float fy = ty + lh + 8, fx = x;
@@ -617,8 +626,8 @@ void phone_player_draw(void) {
     gfx_rrect_v(0, 0, SB_W, 300, 0, BLACK_A(185), BLACK_A(0)); { float rw = SB_W * 0.62f, rh = 300; gfx_alpha_tex(gfx_radial_tex(), -rw, -rh, 2 * rw, 2 * rh, BLACK_A(95)); } /* a deeper shade at the top left, fading every way from the corner (a band with a hard edge at the middle before): the logo stands out on bright pictures */ gfx_rrect_v(0, SB_H - 380, SB_W, 380, 0, BLACK_A(0), BLACK_A(185));
     /* the top: slides up as it goes */
     gfx_offset_push(0, -(1 - a) * 150); gfx_opacity_push(1 - seekK.v);
-    gfx_rrect(SB_W / 2 - 36, 14, 72, 8, 4, WHITE_A(130)); /* a handle at the top: a swipe down closes it */
-    title_draw(48, SB_W - 680); /* (no back button: a swipe down or the phone's Back closes it) */
+    circle(back_cx(), top_y(), TOPR, "ph_back", 0, a_leave, 0); /* top left: closes the player, progress kept */
+    { float tx = back_cx() + TOPR + 22; title_draw(tx, SB_W - tx - 640); }
     { int cs = cast_icon_state(); if (cs == 0) gfx_opacity_push(0.5f); circle(TVX, TOPY, TOPR, cs == 3 ? "ph_cast_on" : "ph_cast", 0, a_tv, 0); /* (connected: the TV-connected icon, nothing else) */ if (cs == 0) gfx_opacity_pop();
       if (cs == 2) { float ph = fmodf((float)app_now(), 1.2f) / 1.2f, rr = TOPR + 4 + 14 * ph; gfx_ring(TVX - rr, TOPY - rr, 2 * rr, 2 * rr, rr, 2.5f, col_alpha(ACC2 | 0xff000000u, 0.7f * (1 - ph))); } } circle(LOCKX, TOPY, TOPR, "lock", 0, a_lock, 0);
     { Item it_; char v_[SB_VID]; const Stream *s_; if (player_now(&it_, v_, sizeof v_, &s_) && !strncmp(s_->url, "file:", 5)) { /* playing a download: where the download button would be, a quiet glass capsule saying it plays from the phone (no connection needed); a tap opens Downloads */
@@ -758,12 +767,8 @@ void phone_player_draw(void) {
   if (jumpA.v > 0.01f) { float cx = jumpDir < 0 ? SB_W * 0.2f : SB_W * 0.8f, cy = SB_H / 2, r = 120 + 40 * (1 - jumpA.v); gfx_opacity_push(jumpA.v);
     gfx_circle(cx, cy, r, WHITE_A(36)); char t[16]; snprintf(t, sizeof t, "%s%d s", jumpDir < 0 ? "\xe2\x88\x92" : "+", seek_step() * jumps); text_draw(t, cx, cy - text_line_height(40) / 2.0f, 40, 800, WHITE_A(250), 0, 0, ALIGN_CENTER); gfx_opacity_pop();
     if (app_now() - jumpAt > 0.6) { tween_to(&jumpA, 0, 0.3f, EASE_CSS_EASE); if (jumpA.v < 0.02f) jumps = 0; } }
-  { extern int player_failed(void); static Tween hintA; int on = !player_live() && !player_failed() && !locked && app_now() - openAt > 1.2 && G.mode != 10 && !player_live_channel(); /* the loading: how to leave it, softly */
-    tween_to(&hintA, on ? 1 : 0, on ? 0.5f : 0.2f, EASE_CSS_EASE); tween_tick(&hintA, phDt);
-    if (hintA.v > 0.01f) { const char *ht = T("Swipe down to close"); float t = (float)app_now(), cx = SB_W / 2, y = 30 + 10 * (1 - hintA.v), ph = fmodf(t, 1.8f) / 1.8f; /* top middle, bare: a grabber that keeps pulling down, the words under it */
-      float pull = ph < 0.55f ? sinf(ph / 0.55f * (float)M_PI * 0.5f) : 1 - (ph - 0.55f) / 0.45f; pull = pull * pull * (3 - 2 * pull);
-      gfx_opacity_push(hintA.v); gfx_rrect(cx - 34, y + 2 + 12 * pull, 68, 7, 3.5f, BLACK_A(60)); gfx_rrect(cx - 34, y + 12 * pull, 68, 7, 3.5f, WHITE_A((int)(150 + 80 * (1 - pull))));
-      text_draw(ht, cx + 1, y + 34 + 1, 22, 600, BLACK_A(90), 0.8f, 0, ALIGN_CENTER); text_draw(ht, cx, y + 34, 22, 600, WHITE_A(200), 0.8f, 0, ALIGN_CENTER); gfx_opacity_pop(); } }
+  { extern int player_failed(void); /* the first loading hides the controls: Back stays, so leaving never needs a swipe down */
+    if (!locked && !panel && !player_live() && !player_failed()) circle(back_cx(), top_y(), TOPR, "ph_back", 0, a_leave, 0); }
   /* (swiped away: the page under comes up through it: app.c draws it over the film as closeShade grows) */
 }
 int phone_player_tap(float x, float y) { (void)x; (void)y; return 0; }
@@ -853,8 +858,7 @@ int phone_player_finger(const SDL_Event *e) {
       { extern int player_live_channel(void); if (fabsf(dx) > fabsf(dy) && player_live_channel() && player_live() && live_lineup_n() > 1) { G.mode = 30; G.lx = x; G.lt = now; return 1; } } /* a channel: sideways goes to the next or the one before */
       if (fabsf(dx) > fabsf(dy) && !can_seek()) G.mode = 8; /* (loading: a sideways slide does nothing) */
       else if (fabsf(dx) > fabsf(dy)) { G.mode = 1; hold_for_seek(); G.scrub0 = player_time(); scrubT = (float)G.scrub0; tween_to(&bubA, 1, 0.15f, EASE_CSS_EASE); } /* (the controls stay as they were: hidden, the bubble alone says where) */
-      else if (dy < 0 && G.x0 > SB_W * 0.25f && G.x0 < SB_W * 0.75f) G.mode = 8; /* up from the middle: nothing (only a swipe down closes the player) */
-      else if (dy > 0 && (!player_live() || (G.x0 > SB_W * 0.25f && G.x0 < SB_W * 0.75f))) { { /* down closes it (loading: from anywhere; playing: from the middle, the sides being brightness and sound) */ cDir = 1; G.mode = 10; cMode = 1; cV = 0; G.y0 = y; G.lt = now; pplat_haptic_k(HK_TICK, 0.3f); } } /* from the middle (loading: anywhere), downwards: the player as a card under the finger */
+      else if (!player_live() || (G.x0 > SB_W * 0.25f && G.x0 < SB_W * 0.75f)) G.mode = 8; /* up or down in the middle, or while loading: nothing. A swipe down never closes the player (that pull is the notification bar) */
       else { G.mode = G.x0 < SB_W / 2 ? 2 : 3; lvlKind = G.mode; G.v0 = G.mode == 2 ? pplat_brightness(-1) : vBoost > 1.001f ? vBoost : pplat_volume(-1); lvl = G.v0; tween_to(&lvlA, 1, 0.15f, EASE_CSS_EASE); } }
     if (G.mode == 1) { double d = player_dur(), span = d > 0 ? (d < 600 ? d : 600) : 0; scrubT = (float)(G.scrub0 + dx / SB_W * span); if (scrubT < 0) scrubT = 0; if (d > 0 && scrubT > d) scrubT = (float)d; }
     else if (G.mode == 2) { lvl = clampf(G.v0 - dy / (SB_H * 0.6f), 0, 1); lvlDirty = 1; } /* (the meter follows at once; the screen's brightness is set a few times a second: each set lays the window out again) */
@@ -882,8 +886,8 @@ int phone_player_finger(const SDL_Event *e) {
     if (G.mode == 1) { seek_here(sp_snap(scrubT)); tween_to(&bubA, 0, 0.25f, EASE_CSS_EASE); G.mode = 0; keep(); return 1; }
     if (G.mode >= 2) { lvl_apply(1); tween_to(&lvlA, 0, 0.4f, EASE_CSS_EASE); G.mode = 0; return 1; }
     if (moved) return 1;
-    { extern int player_failed(void); if (!player_live() && !player_failed() && !panel) return 1; } /* the first loading: nothing to show yet (Back still leaves) */
     if (locked) { lockHold = 0; return 1; }
+    { extern int player_failed(void); if (!player_live() && !player_failed() && !panel) { if (phit_at(x, y)) return 1; return 1; } } /* the first loading: only Back answers */
     for (int q = 0; q < markN; q++) if (x >= markR[q].x && x < markR[q].x + markR[q].w && y >= markR[q].y && y < markR[q].y + markR[q].h) { marks_credits_tap(q); return 1; } /* (the mark at the credits) */
     for (int q = 0; q < promptN; q++) if (x >= promptR[q].x && x < promptR[q].x + promptR[q].w && y >= promptR[q].y && y < promptR[q].y + promptR[q].h) { player_prompt_go(promptN == 2 ? 1 - q : 0); pplat_haptic(); return 1; } /* (only a hold on the lock opens it) */
     if ((ui_on() || panel) && phit_at(x, y)) return 1;
@@ -910,5 +914,5 @@ float phone_player_close_geo(float *tx, float *ty, float *sc, float *r) { *tx = 
 int phone_player_leaving(void) { return cMode >= 3; } /* (let go far enough: on its way out) */
 int phone_player_close_dir(void) { return cDir; }
 int phone_player_closing(void) { extern int player_from_preview(void); return cF > 0.0005f && player_from_preview(); } /* (the player fades to nothing: no page drawn under it) */ /* the page under it shows while it is swiped away */
-void phone_player_reset(void) { { void pplat_fullscreen(int on); pplat_fullscreen(1); } /* sideways from the first frame: the loading screen too, never upright first */ { extern int phPlayerLayout; void phone_relayout(void); phPlayerLayout = 1; phone_relayout(); } /* (opening sideways already: the player's rows at once) */ seekHeld = 0; tween_set(&seekDim, 0); closeShade = 0; cF = cV = cDX = cTX = cTY = cR = 0; cS = 1; cMode = 0; sentVol = -1; /* (a new film: its sound full again, whatever the last close left it at) */ video_drag(0, 0, 1); void pplat_fullscreen(int on); pplat_fullscreen(1); { void video_size_mode(const char *mode); video_size_mode(player_aspect()); } /* sideways as the player opens: its loading too (a trailer is found before it loads) */ locked = 0; panel = 0; tween_set(&panA, 0); ui_show(0); speed = 1; vBoost = 1; video_set_volume(100, 0); memset(&TD, 0, sizeof TD); openAt = app_now(); }
+void phone_player_reset(void) { { void pplat_fullscreen(int on); pplat_fullscreen(1); } /* sideways from the first frame: the loading screen too, never upright first */ { extern int phPlayerLayout; void phone_relayout(void); phPlayerLayout = 1; phone_relayout(); } /* (opening sideways already: the player's rows at once) */ seekHeld = 0; tween_set(&seekDim, 0); closeShade = 0; cF = cV = cDX = cTX = cTY = cR = 0; cS = 1; cMode = 0; sentVol = -1; /* (a new film: its sound full again, whatever the last close left it at) */ video_drag(0, 0, 1); void pplat_fullscreen(int on); pplat_fullscreen(1); { void video_size_mode(const char *mode); video_size_mode(player_aspect()); } /* sideways as the player opens: its loading too (a trailer is found before it loads) */ locked = 0; panel = 0; tween_set(&panA, 0); ui_show(0); speed = 1; vBoost = 1; video_set_volume(100, 0); memset(&TD, 0, sizeof TD); }
 int phone_player_ui(void) { return !locked && uiA.to > 0.5f; } /* the bar and pills are up: the subtitles step above them */

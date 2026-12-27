@@ -5,7 +5,10 @@
 #include "cJSON.h"
 #include <stddef.h>
 
-#define MT_DEFAULT_URL "https://movietime-sync.apps.grok.bot"
+#define MT_DEFAULT_URL "https://movietime-sync.vercel.app"
+#define MT_LEGACY_URL "https://movietime-sync.apps.grok.bot"
+/* 1 when in is the previous default host (with or without a trailing slash). out gets the current default. */
+int mt_migrate_base(const char *in, char *out, size_t cap);
 
 int mt_profile_id_ok(const char *id);
 int mt_base_url_ok(const char *url);

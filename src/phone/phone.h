@@ -12,7 +12,7 @@
 #include "core/stremio.h"
 #include "ui/gfx.h"
 
-extern float INS_T, INS_B, phDt;  /* the status bar and the gesture bar, in units; this frame's step */
+extern float INS_T, INS_B, INS_L, phDt;  /* the status bar, the gesture bar and the left cutout, in units; this frame's step */
 extern float phMiniH; /* the cast mini player's room over the bar (0 when none) */
 #define BAR_H (124.0f + phMiniH)   /* the floating bar and its margin, above INS_B (and the cast mini player's room when it is there) */
 #define PAD 28.0f
@@ -185,6 +185,7 @@ int  cast_from_player(const Stream *s, const char *type, const char *id, const c
 /* ---- the platform's phone part ---- */
 float pplat_density(void);
 void  pplat_insets(float *top, float *bottom);
+void  pplat_insets_lr(float *left, float *right);
 float pplat_keyboard(void);          /* the keyboard's height in pixels (0 = down) */
 extern float KB_H;                   /* the keyboard's height in units: what sits at the bottom rides above it */
 int   pplat_open_player(const char *url, const char *title, const char *headers, double startSec, const char *key);

@@ -492,7 +492,8 @@ static void field2_act(int a, int b) { (void)b; G.field = a; phone_keyboard(1); 
 static void g_text(const char *t) { if (G.err[0]) G.err[0] = 0; ted_insert(g_ed(), t); }
 static double gT0;
 static void g_enter(const void *p) { (void)p; bg_clear(); G.busy = 0; G.field = 0; G.err[0] = 0; gT0 = app_now();
-  if (!G.url[0]) snprintf(G.url, sizeof G.url, "%s", mt_base_url()); }
+  if (!G.url[0]) snprintf(G.url, sizeof G.url, "%s", mt_base_url());
+  else { char migrated[240]; if (mt_migrate_base(G.url, migrated, sizeof migrated)) snprintf(G.url, sizeof G.url, "%s", migrated); } }
 void ph_liquid_bubble(float x, float y, float w, float h, float r, float press); void ph_glass_grab_liquid(void);
 static float g_err_line(float x, float y, float w) { float k = ease_apply(EASE_OUT, (float)(app_now() - G.errAt) / 0.3f);
   gfx_opacity_push(k); gfx_offset_push(0, -8 * (1 - k)); uint32_t c = RGB(0xff, 0x8a, 0x80); float lh = text_line_height(F_SMALL);

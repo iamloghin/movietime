@@ -104,6 +104,7 @@ static jint ins[5];
 static void ins_read(void) { JNIEnv *e = env(); static jmethodID m; if (!m) m = sm(e, "insets", "()[I"); if (!m) return;
   jintArray a = (*e)->CallStaticObjectMethod(e, cls(e), m); if (!a) return; int n = (*e)->GetArrayLength(e, a); (*e)->GetIntArrayRegion(e, a, 0, n < 5 ? n : 5, ins); (*e)->DeleteLocalRef(e, a); }
 void pplat_insets(float *top, float *bottom) { ins_read(); *top = ins[0]; *bottom = ins[1]; }
+void pplat_insets_lr(float *left, float *right) { ins_read(); *left = ins[2]; *right = ins[3]; }
 float pplat_keyboard(void) { ins_read(); return ins[4]; }
 int pplat_open_player(const char *url, const char *title, const char *headers, double startSec, const char *key) {
   JNIEnv *e = env(); jmethodID m = sm(e, "openPlayer", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JLjava/lang/String;)V"); if (!m) return 0;

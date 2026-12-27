@@ -15,7 +15,7 @@
 #include "ui/widgets.h"
 #include "screens/player.h"
 
-float sb_layout_w = 720, sb_layout_h = 1600, INS_T, INS_B, KB_H, phDt = 1 / 60.0f;
+float sb_layout_w = 720, sb_layout_h = 1600, INS_T, INS_B, INS_L, KB_H, phDt = 1 / 60.0f;
 static float pxPerUnit = 1; static double insAt;
 #include "core/video.h"
 #include "core/p2p.h"
@@ -40,7 +40,7 @@ void phone_layout(int dw, int dh) { lastDw = dw; lastDh = dh;
   else { /* upright: 1.75 units per dp, so every phone shows things at the same physical size (720 on a 411 dp phone); a
             tablet or an unfolded phone gets more room, not bigger things */
     float d = pplat_density(); float dp = d > 0 ? dw / d : 411; sb_layout_w = floorf(clampf(dp * 1.75f, 640, 1800)); pxPerUnit = dw / sb_layout_w; sb_layout_h = floorf(dh / pxPerUnit); }
-  float t, b; pplat_insets(&t, &b); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; insAt = app_now();
+  float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; insAt = app_now();
   video_set_surface(dw, dh); extern void player_layout_changed(void); player_layout_changed(); /* the picture placed for the new shape (the plane reads it in the new pixels) */
   fprintf(stderr, "[phone] layout %.0fx%.0f for %dx%d, bars %.0f / %.0f\n", sb_layout_w, sb_layout_h, dw, dh, INS_T, INS_B);
 }
@@ -658,7 +658,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   { int pplat_fullscreen_on(void); void pplat_fullscreen(int on); extern int player_open(void); static double offAt; if (pplat_fullscreen_on() && !player_open()) { if (!offAt) offAt = app_now(); else if (app_now() - offAt > 0.4) { fprintf(stderr, "[phone] sideways with no player: upright again\n"); pplat_fullscreen(0); offAt = 0; } } else offAt = 0; } /* (sideways belongs to the player alone: whatever asked for it, no player, the phone turns freely again) */
   { static int told; if (sb_session_lost() && !told && app_splash_done && !player_open() && SCR != SCR_LOGIN) { told = 1; toast(T("Signed out on this phone: sign in again"), 3200, NULL); app_go(SCR_LOGIN, NULL, 0); } if (!sb_session_lost()) told = 0; } /* (the account dropped this sign-in: Continue Watching and the Library stop syncing until it is back) */ { int pplat_take_open_downloads(void); static int want; if (frameNo % 4 == 0 && pplat_take_open_downloads()) want = 1; if (want && app_splash_done && !player_open()) { want = 0; ph_sheet_close(); if (SCR != SCR_DISC) app_go(SCR_DISC, NULL, 1); } } /* (its notification tapped: straight to Downloads, as soon as the app is up) */ { void ph_leave_tick(void); ph_leave_tick(); } if (frameNo == 3) { void pplat_first_frame(void); pplat_first_frame(); } /* (two frames of its own drawn: Android's cover over them can go) */ ph_dl_tick(); back_tick(); tab_tick(); hold_tick(); { extern float app_hold_progress(void); float hp = app_hold_progress(); if (hp > 0) ph_hold_feel(hp); } /* a card held: its ticks */ cur ^= 1; nDrag[cur] = 0; dragFloor[cur] = 0; nScrub[cur] = 0;
   if (F.down && !F.drag && !F.pressed && !F.caught && app_now() - F.t0 >= HOLD_AFTER) { F.pressed = 1; if (sheet || app_overlay || F.y0 < barTop) app_pointer_button(1, F.x, F.y); } /* (on the bar, its row of choices or the mini player: the page under them never held) */ /* a finger that rests: OK held */
-  if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b; pplat_insets(&t, &b); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; } } /* after a turn the system bars come back a moment later */
+  if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
   { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
   { extern int mt_session_lost_take(void); if (mt_session_lost_take() && SCR != SCR_LOGIN) { toast(T("This profile is disabled"), 3200, NULL); app_go(SCR_LOGIN, NULL, 1); } }

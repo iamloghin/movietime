@@ -22,6 +22,15 @@ int mt_base_url_ok(const char *url) {
   return strlen(url) < 240;
 }
 
+int mt_migrate_base(const char *in, char *out, size_t cap) {
+  char b[260];
+  if (!in || !*in) return 0;
+  mt_normalize_base(in, b, sizeof b);
+  if (strcmp(b, MT_LEGACY_URL)) return 0;
+  snprintf(out, cap, "%s", MT_DEFAULT_URL);
+  return 1;
+}
+
 void mt_normalize_base(const char *in, char *out, size_t cap) {
   const char *s = in && *in ? in : MT_DEFAULT_URL;
   snprintf(out, cap, "%s", s);

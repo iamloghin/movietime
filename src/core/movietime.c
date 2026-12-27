@@ -25,7 +25,14 @@ static const char *const PREF_KEYS[] = {
 };
 
 void mt_init(void) {
-  mt_normalize_base(store_get("mtSyncUrl", MT_DEFAULT_URL), baseBuf, sizeof baseBuf);
+  const char *saved = store_get("mtSyncUrl", NULL);
+  char migrated[260];
+  if (saved && mt_migrate_base(saved, migrated, sizeof migrated)) {
+    store_set("mtSyncUrl", migrated);
+    store_flush();
+    saved = migrated;
+  }
+  mt_normalize_base(saved && saved[0] ? saved : MT_DEFAULT_URL, baseBuf, sizeof baseBuf);
 }
 int mt_active(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_get("mtProfileId", ""); }
@@ -34,7 +41,7 @@ const char *mt_base_url(void) { if (!baseBuf[0]) mt_init(); return baseBuf; }
 void mt_set_base_url(const char *url) {
   char b[260];
   if (!mt_base_url_ok(url)) return;
-  mt_normalize_base(url, b, sizeof b);
+  if (!mt_migrate_base(url, b, sizeof b)) mt_normalize_base(url, b, sizeof b);
   snprintf(baseBuf, sizeof baseBuf, "%s", b);
   store_set("mtSyncUrl", baseBuf);
   store_flush();

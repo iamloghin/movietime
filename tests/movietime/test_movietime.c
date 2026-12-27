@@ -16,7 +16,12 @@ int main(void) {
   ok(!mt_base_url_ok("ftp://example"), "non-http url rejected");
   char url[300];
   mt_api_url(MT_DEFAULT_URL "/", "Demo1", "/bootstrap", url, sizeof url);
-  ok(!strcmp(url, "https://movietime-sync.apps.grok.bot/api/v1/profiles/Demo1/bootstrap"), "bootstrap url");
+  ok(!strcmp(url, "https://movietime-sync.vercel.app/api/v1/profiles/Demo1/bootstrap"), "bootstrap url");
+  char migrated[260];
+  ok(mt_migrate_base("https://movietime-sync.apps.grok.bot/", migrated, sizeof migrated) && !strcmp(migrated, MT_DEFAULT_URL), "legacy sync url migrates");
+  ok(mt_migrate_base("https://movietime-sync.apps.grok.bot", migrated, sizeof migrated) && !strcmp(migrated, MT_DEFAULT_URL), "legacy sync url without a slash migrates");
+  ok(!mt_migrate_base("https://sync.example.test", migrated, sizeof migrated), "a custom sync url is kept");
+  ok(!mt_migrate_base(MT_DEFAULT_URL, migrated, sizeof migrated), "the current default is left as it is");
   ok(!strcmp(mt_status_message(404), "Invalid User Profile ID"), "404 message");
   ok(!strcmp(mt_status_message(403), "This profile is disabled"), "403 message");
 
