@@ -585,7 +585,7 @@ static void bar_draw_in(void) {
     { float ba = 1 - clampf(u / 0.5f, 0, 1); if (ba > 0.01f) icon_draw_rot("ph_back", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * ba)), -90 * u); } /* (the arrow turns away first) */
     if (u > 0.01f) { const Profile *pp = profiles_on() ? profiles_get(profiles_active()) : NULL; /* the one watching on the tabs (Settings with a tap, the faces held); no account: Settings' sign */
       if (pp) { float fd = 2 * r - 22, fu = clampf((u - 0.22f) / 0.78f, 0, 1), q = fu - 1, fs = 1 + 2.0f * q * q * q + 1.0f * q * q; if (fs > 0.02f) face_draw(pp->seed, pp->pal, c0, cy, fd * fs, NULL, 1); } /* (then the face grows in whole, settling softly: never see-through, its layers showing through each other) */ else icon_draw_rot("ph_sliders", c0 - 26, cy - 26, 52, WHITE_A((int)(240 * u)), 90 * (1 - u)); }
-    { float fx, fy, x0, y0; int held; if (is_root() && profiles_on() && !profiles_session_locked() && !qpOpen && ph_finger(&fx, &fy, &x0, &y0, &held) && hypotf(x0 - c0, y0 - cy) < r && hypotf(fx - x0, fy - y0) < 24) { if (!qpAt) qpAt = app_now(); else if (app_now() - qpAt > 0.45) { qpAt = 0; qpOpen = 1; qpUsed = 1; tween_to(&qpA, 1, 0.3f, EASE_OUT); pplat_haptic_k(HK_POP, 0.8f); ph_press_cancel(); } } else qpAt = 0; } }
+    { float fx, fy, x0, y0; int held; if (0 && is_root() && profiles_on() && !profiles_session_locked() && !qpOpen && ph_finger(&fx, &fy, &x0, &y0, &held) && hypotf(x0 - c0, y0 - cy) < r && hypotf(fx - x0, fy - y0) < 24) { /* MovieTime: no Stremio profile switcher */ if (!qpAt) qpAt = app_now(); else if (app_now() - qpAt > 0.45) { qpAt = 0; qpOpen = 1; qpUsed = 1; tween_to(&qpA, 1, 0.3f, EASE_OUT); pplat_haptic_k(HK_POP, 0.8f); ph_press_cancel(); } } else qpAt = 0; } }
   { extern const char *update_avail(void); if (update_avail() && is_root()) gfx_circle(SLOT(0) + 30, cy - 30, 9, RGB(0x34, 0xc7, 0x59)); }
   qpDrawAt[0] = SLOT(0); qpDrawAt[1] = cy; /* (the faces over it are drawn last, over the whole bar) */ /* a newer version out: a green dot on Settings (About installs it), as on the TV */
   /* right: Search and the TV */
@@ -661,6 +661,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b; pplat_insets(&t, &b); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
   { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
+  { extern int mt_session_lost_take(void); if (mt_session_lost_take() && SCR != SCR_LOGIN) { toast(T("This profile is disabled"), 3200, NULL); app_go(SCR_LOGIN, NULL, 1); } }
 }
 
 /* ---- playing: the connected TV first ---- */

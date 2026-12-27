@@ -69,7 +69,8 @@ unsigned store_serial(void) { return serial; }
 static void (*personSetHook)(const char *k);
 void store_on_person_set(void (*f)(const char *k)) { personSetHook = f; }
 static void ttouch(Tree *t) { t->dirty = 1; t->dirtyAt = SDL_GetTicks(); t->stale = 1; serial++; }
-static void touch_key(const char *k) { ttouch(tree_of(k)); if (personSetHook && store_is_person_key(k)) personSetHook(k); }
+extern void mt_note_pref(const char *key) __attribute__((weak));
+static void touch_key(const char *k) { ttouch(tree_of(k)); if (personSetHook && store_is_person_key(k)) personSetHook(k); if (mt_note_pref) mt_note_pref(k); }
 /* the Appearance studio's previews (screens/board.c): a value read in place of the kept one while it is shown, never saved nor synced */
 static struct { char k[32], v[64]; } prevKV[8]; static int nPrev;
 const char *store_kept(const char *k, const char *def) { cJSON *v = find(k); return cJSON_IsString(v) && v->valuestring ? v->valuestring : def; }

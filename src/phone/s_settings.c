@@ -35,6 +35,8 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "core/live.h"
 #include "ui/face.h"
 #include "screens/whos.h"
+#include "core/movietime.h"
+#include "core/movietime_json.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -58,7 +60,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_SUBPREF, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_SUBPREF, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_ACCOUNT, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -140,11 +142,11 @@ static float act_row(float y, const char *icon, uint32_t tint, const char *label
 static float head(float y, const char *t) { text_draw(t, PAD + 12, y + 10, F_SMALL, 800, TXT3, 0.6f, 0, ALIGN_START); return 54; }
 
 /* ---- the actions ---- */
-static void logout_now(void) { if (sb_signed_in()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
+static void logout_now(void) { mt_sign_out(); if (sb_auth_key()) sb_logout(); store_flush(); app_go(SCR_LOGIN, NULL, 1); }
 /* Log out signs the whole account out: with main locked and another profile in use, main's code first (as on the TV) */
 static void logout_act(int a, int b) { (void)a; (void)b; if (!profiles_session_locked() && profiles_count() > 1 && !profiles_is_main() && profiles_locked(PROF_MAIN)) { fprintf(stderr, "[profiles] Log out: main's code asked first\n"); extern void whos_lock_then(const char *, void (*)(void)); whos_lock_then(PROF_MAIN, logout_now); return; } logout_now(); } /* (locked to a profile: Log out is the way out, and it asks no code) */
-static void on_sync(int changed, void *ud) { (void)changed; (void)ud; S.syncing = 0; toast(T("Addons updated"), 1800, NULL); }
-static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.syncing = 1; sb_sync_addons(on_sync, NULL); }
+static void on_sync(int ok, const char *err, void *ud) { (void)ud; S.syncing = 0; toast(ok ? T("Synced") : T(err && *err ? err : "Couldn’t sync"), 1800, NULL); if (ok) app_refresh_boards(); }
+static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.syncing = 1; mt_refresh(on_sync, NULL); }
 /* an addon's own sheet: its name and what it does, on or off on this phone, set it up (its page), move it up or
    down, remove it from the account */
 static int adSel = -1;
@@ -154,7 +156,7 @@ static void ad_conf(int a, int b) { (void)a; (void)b; const cJSON *ad = cJSON_Ge
 static void ad_remove(int a, int b) { (void)a; (void)b; int i = adSel; ph_sheet_close(); sb_addon_remove(i, ad_done, NULL); }
 static void ad_draw(float a) {
   cJSON *list = sb_addons(); const cJSON *ad = cJSON_GetArrayItem(list, adSel); if (!ad) { ph_sheet_close(); return; } const cJSON *mf = js_obj(ad, "manifest"); int n = cJSON_GetArraySize(list);
-  const char *nm = js_str(mf, "name", "?"), *ds = js_str(mf, "description", ""), *ver = js_str(mf, "version", ""); char conf[1100]; sb_addon_configure_url(ad, conf, sizeof conf); int prot = sb_addon_protected(ad);
+  const char *nm = js_str(mf, "name", "?"), *ds = js_str(mf, "description", ""), *ver = js_str(mf, "version", ""); char conf[1100]; sb_addon_configure_url(ad, conf, sizeof conf); int prot = sb_addon_protected(ad) || !mt_plugins_editable();
   int dl = ds[0] ? text_wrap_count(ds, SB_W - 2 * PAD, 5, F_SMALL + 1, 400, 0) : 0; int rows = 1 + (conf[0] ? 1 : 0) + (prot ? 0 : 1);
   float h = 310 + dl * 31 + 30 + rows * RH + INS_B + 40; if (h > SB_H - INS_T - 20) h = SB_H - INS_T - 20; float y = sheet_panel(h, a); /* (every row in: Remove was below the card) */
   { const char *lg = js_str(mf, "logo", ""); float ls = 96; GLuint t = lg[0] ? img_get_shaped(lg, (int)ls, (int)ls, 24, 2) : 0; /* its own logo, else its first letter */
@@ -540,14 +542,15 @@ static float rows_page(float y) {
 
 static float main_list(float y) {
       const cJSON *u = store_node("user"); int in = sb_signed_in(); (void)u;
-      if (profiles_on() && !profiles_session_locked()) { const Profile *p = profiles_get(profiles_active()); char nm[64] = ""; if (p) profiles_short(p->name, nm, sizeof nm); grp(y, 1); face_row(y, p, T("Profiles"), nm, page_act, P_PROF); y = grp_end(); } /* (who is watching; hidden while the session is locked to one profile) */
+      /* MovieTime uses one User Profile ID: the Stremio profile switcher stays hidden */
       y += head(y, T("Watch")); grp(y, 2);
       nav_row(y, "st_play", TINT_GREEN, T("Playback"), T("Best stream, next episode, seek step"), P_PLAY); y += RH;
       nav_row(y, "ph_down", TINT_BLUE, T("Downloads"), NULL, P_DL); y = grp_end();
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
-      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 3);
+      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 4);
+      { const char *nm = mt_display_name(); nav_row(y, "st_user", TINT_GREEN, T("Account"), nm[0] ? nm : mt_profile_id(), P_ACCOUNT); y += RH; }
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
       { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
       { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
@@ -557,7 +560,7 @@ static float main_list(float y) {
         if (sup) { act_row(y, "ph_heart", TINT_PINK, T("Support on Ko-fi"), NULL, url_act, 0); y += RH; }
         if (gh) { act_row(y, "ph_star", TINT_GOLD, T("Star on GitHub"), NULL, url_act, 1); y += RH; } y = grp_end(); }
       /* the account at the foot: the address, and on its right the way out (or in) */
-      { grp(y, 1); const char *em = in ? sb_user_email() : T("Not signed in"); float x = gx + 26; icon_draw("st_user", x, y + RH / 2 - 22, 44, WHITE_A(215));
+      { grp(y, 1); const char *em = mt_active() ? (mt_display_name()[0] ? mt_display_name() : mt_profile_id()) : T("Not signed in"); float x = gx + 26; icon_draw("st_user", x, y + RH / 2 - 22, 44, WHITE_A(215));
         text_draw(em, x + 70, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, TXT, 0, gw - 26 - 80 - 110, ALIGN_START);
         float bx = gx + gw - 26 - 34, by = y + RH / 2, pk = press_k(bx - 40, by - 40, 80, 80); gfx_circle(bx, by, 34, in ? col_alpha(RGB(0xe5, 0x48, 0x48) | 0xff000000u, 0.2f + 0.2f * pk) : col_alpha(ACC, 0.35f + 0.2f * pk));
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
@@ -703,8 +706,16 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       if (keyRow) { int on = tmdb_has_key(); act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Add a free TMDB key in Settings on the TV"), NULL, 0); y += RH;
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
       if (keyRow) y = gTop + gH + 30; break; }
+    case P_ACCOUNT: { title = T("Account");
+      grp(y, 2); row_base(y, "st_user", TINT_GREEN, T("User Profile ID"), mt_profile_id(), RH); y += RH;
+      row_base(y, NULL, 0, T("Display name"), mt_display_name()[0] ? mt_display_name() : "—", RH); y = grp_end();
+      grp(y, 1); row_base(y, NULL, 0, T("Sync Server URL"), mt_base_url(), RH); y = grp_end();
+      grp(y, 2); act_row(y, "st_addon", TINT_GREEN, S.syncing ? T("Syncing…") : T("Sync Now"), T("Refresh plugins, settings and watch history"), sync_act, 0); y += RH;
+      act_row(y, "st_out", TINT_RED, T("Change Profile ID / Sign Out"), T("Disconnect this profile and enter a different ID"), logout_act, 0); y = grp_end();
+      break; }
     case P_ADDONS: { title = T("Addons"); cJSON *list = sb_addons(); int n = cJSON_GetArraySize(list), i = 0; const cJSON *ad;
-      grp(y, 2); act_row(y, "st_add", TINT_GREEN, T("Add an addon"), T("From its link"), add_act, 0); y += RH; act_row(y, "st_addon", TINT_PINK, S.syncing ? T("Syncing…") : T("Sync addons now"), T("Fetch your addon list from your account"), sync_act, 0); y = grp_end();
+      if (mt_plugins_editable()) { grp(y, 2); act_row(y, "st_add", TINT_GREEN, T("Add an addon"), T("From its link"), add_act, 0); y += RH; act_row(y, "st_addon", TINT_PINK, S.syncing ? T("Syncing…") : T("Sync addons now"), T("Fetch your addon list from your account"), sync_act, 0); y = grp_end(); }
+      else { grp(y, 1); act_row(y, "st_addon", TINT_PINK, S.syncing ? T("Syncing…") : T("Sync Now"), T("Addons are managed for this profile"), sync_act, 0); y = grp_end(); }
       if (n) { grp(y, n); cJSON_ArrayForEach(ad, list) { const cJSON *mf = js_obj(ad, "manifest"); const char *nm = js_str(mf, "name", js_str(ad, "transportUrl", "?")); char ds[300]; snprintf(ds, sizeof ds, "%s", js_str(mf, "description", ""));
           if (js_bool(js_obj(mf, "behaviorHints"), "adult", 0)) { size_t L = strlen(ds); snprintf(ds + L, sizeof ds - L, "%s%s", L ? "   " : "", T("Adult content")); } /* the manifest's own warning */
           rres = 150; row_base(y, NULL, 0, nm, ds, RH); if (!sb_addon_on(ad)) text_draw(T("Off"), gx + gw - 26 - 32 - 14, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT3, 0, 0, ALIGN_END); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, addon_open, i, 0); y += RH; i++; } /* a tap: its own sheet */ y = grp_end(); }
@@ -713,7 +724,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
     case P_ABOUT: { title = T("About"); const char *av = update_avail(); int st = update_state();
       /* the app: its mark and version */
       { float cx = SB_W / 2; gfx_rrect_v(cx - 56, y, 112, 112, 56, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); icon_draw("o_play", cx - 40, y + 14, 84, WHITE_A(255));
-        text_draw("Stremio Original", cx, y + 132, F_H2, 800, TXT, -0.3f, 0, ALIGN_CENTER); text_draw(T1("Version {v}", "v", update_current()), cx, y + 180, F_SMALL, 600, TXT3, 0, 0, ALIGN_CENTER); y += 240; }
+        text_draw("MovieTime", cx, y + 132, F_H2, 800, TXT, -0.3f, 0, ALIGN_CENTER); text_draw(T1("Version {v}", "v", update_current()), cx, y + 180, F_SMALL, 600, TXT3, 0, 0, ALIGN_CENTER); y += 240; }
       int cr = crashrep_available(), nr = 2 + (av ? 1 : 0) + (update_note_count() || 1 ? 1 : 0) + cr; grp(y, nr);
       if (av) { act_row(y, "st_update", TINT_GREEN, st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()[0] ? update_msg() : T("Downloads, checks and installs it; the app opens again by itself"), install_act, 0); y += RH; }
       act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;

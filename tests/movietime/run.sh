@@ -1,0 +1,9 @@
+#!/bin/bash
+# tests/movietime/run.sh : MovieTime sync payloads, status errors, settings, history, plugin lock
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build"
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g \
+  -I"$ROOT/src" -I"$ROOT/third_party/cjson" \
+  "$ROOT/tests/movietime/test_movietime.c" "$ROOT/src/core/movietime_json.c" "$ROOT/third_party/cjson/cJSON.c" \
+  -lm -o "$ROOT/build/movietime_test"
+"$ROOT/build/movietime_test"

@@ -254,7 +254,7 @@ static void cx_start(int i, const Rx *r) { cxLast = *r; cxLastI = i; pthread_mut
 static char newKey[128], newKeyIp[48], newMac[24], newMacIp[48]; static int newKeySam; /* newKeySam: the key is a Samsung's token */   /* learnt by a thread, kept by the main thread */
 static char ssapPin[12]; static volatile int ssapPinSet, ssapPinWait;
 static char atvCode[8]; static volatile int atvCodeSet, atvCodeWait, atvWrong; /* an Android TV pairing: its 6-character code typed here */ /* an LG TV pairing with a PIN: typed on the phone, sent by the thread */
-static const char *MANIFEST = "{\"manifestVersion\":1,\"appVersion\":\"0.1\",\"signed\":{\"appId\":\"app.stremioorigin.phone.original\",\"vendorId\":\"app.stremioorigin\",\"localizedAppNames\":{\"\":\"Stremio Origin\"},\"permissions\":[\"LAUNCH\",\"LAUNCH_WEBAPP\",\"APP_TO_APP\",\"READ_RUNNING_APPS\",\"READ_INSTALLED_APPS\",\"CONTROL_POWER\"],\"serial\":\"0\"},"
+static const char *MANIFEST = "{\"manifestVersion\":1,\"appVersion\":\"0.1\",\"signed\":{\"appId\":\"app.movietime.phone\",\"vendorId\":\"app.stremioorigin\",\"localizedAppNames\":{\"\":\"MovieTime\"},\"permissions\":[\"LAUNCH\",\"LAUNCH_WEBAPP\",\"APP_TO_APP\",\"READ_RUNNING_APPS\",\"READ_INSTALLED_APPS\",\"CONTROL_POWER\"],\"serial\":\"0\"},"
   "\"permissions\":[\"LAUNCH\",\"LAUNCH_WEBAPP\",\"APP_TO_APP\",\"READ_RUNNING_APPS\",\"READ_INSTALLED_APPS\",\"CONTROL_POWER\"]}";
 static CURL *lg_open(const char *ip, int ms) { const char *urls[2] = { "ws://%s:3000", "wss://%s:3001" }; for (int k = 0; k < 2; k++) { char u[96]; snprintf(u, sizeof u, urls[k], ip); CURL *c = ws_open(u, ms); if (c) return c; } return NULL; }
 /* 1 opened, 0 failed (err set) */

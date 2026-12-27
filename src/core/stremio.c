@@ -55,7 +55,7 @@ static void replace_in(char *s, size_t cap, const char *from, const char *to) {
 /* ---- account ------------------------------------------------------------------------------ */
 int sb_init(void) { return 1; }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }
-int sb_signed_in(void) { return sb_auth_key() != NULL; }
+int sb_signed_in(void) { const char *id = store_get("mtProfileId", NULL); return sb_auth_key() != NULL || (id && id[0]); }
 /* the account's session ended elsewhere (a sign-out on the phone that signed this TV in, or any logout of the same
    key): Stremio's API answers {"error":{"code":1,"message":"Session does not exist"}}. Taken as signed out: the dead
    key goes, everything kept on this device stays (library, profiles, Trakt), and the app opens the sign-in with a word
@@ -147,16 +147,24 @@ void sb_sync_addons(void (*cb)(int, void *), void *ud) {
 }
 /* the account's addon list changed here: sent back whole (addonCollectionSet), kept at once */
 static void on_set(int st, const unsigned char *b, size_t n, void *ud) { (void)b; (void)n; ChBox *x = ud; if (x->cb) x->cb(st == 200, x->ud); free(x); }
+extern int mt_active(void) __attribute__((weak));
+extern int mt_plugins_editable(void) __attribute__((weak));
+extern void mt_note_plugins(void) __attribute__((weak));
+extern void mt_note_history(void) __attribute__((weak));
+static int mt_addons_locked(void) { return mt_active && mt_active() && mt_plugins_editable && !mt_plugins_editable(); }
 static void addons_send(cJSON *list, void (*cb)(int, void *), void *ud) {
   store_set_node("addons", list); store_flush();
+  if (mt_note_plugins) mt_note_plugins();
   const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(1, ud); return; } /* signed out: kept on this device only */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddItemToObject(o, "addons", cJSON_Duplicate(sb_addons(), 1)); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
   ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionSet", body, on_set, x); free(body); }
 int sb_addon_protected(const cJSON *a) { return js_bool(js_obj(a, "flags"), "protected", 0) || !strcmp(js_str(js_obj(a, "manifest"), "id", ""), "com.linvo.cinemeta"); }
 void sb_addon_remove(int i, void (*cb)(int ok, void *ud), void *ud) {
+  if (mt_addons_locked()) { if (cb) cb(0, ud); return; }
   cJSON *cur = sb_addons(); if (!cur || i < 0 || i >= cJSON_GetArraySize(cur)) { if (cb) cb(0, ud); return; }
   cJSON *list = cJSON_Duplicate(cur, 1); cJSON_DeleteItemFromArray(list, i); addons_send(list, cb, ud); }
 void sb_addon_move(int i, int to, void (*cb)(int ok, void *ud), void *ud) {
+  if (mt_addons_locked()) { if (cb) cb(0, ud); return; }
   cJSON *cur = sb_addons(); int n = cur ? cJSON_GetArraySize(cur) : 0; if (i < 0 || i >= n || to < 0 || to >= n || i == to) { if (cb) cb(0, ud); return; }
   cJSON *list = cJSON_Duplicate(cur, 1); cJSON *it = cJSON_DetachItemFromArray(list, i); cJSON_InsertItemInArray(list, to, it); addons_send(list, cb, ud); }
 /* an addon added by its link (".../manifest.json", or "stremio://..."): its manifest fetched, the addon put last */
@@ -168,6 +176,7 @@ static void on_manifest(int st, const unsigned char *b, size_t n, void *ud) { (v
   cJSON *e = cJSON_CreateObject(); cJSON_AddStringToObject(e, "transportUrl", x->url); cJSON_AddStringToObject(e, "transportName", ""); cJSON_AddItemToObject(e, "manifest", cJSON_Duplicate(m, 1)); cJSON_AddItemToArray(list, e);
   net_json_free(m); addons_send(list, x->cb, x->ud); free(x); }
 void sb_addon_install(const char *link, void (*cb)(int ok, void *ud), void *ud) {
+  if (mt_addons_locked()) { if (cb) cb(0, ud); return; }
   AddBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; const char *u = link; while (*u == ' ' || *u == '\n' || *u == '\t') u++;
   if (!strncmp(u, "stremio://", 10)) snprintf(x->url, sizeof x->url, "https://%s", u + 10); else snprintf(x->url, sizeof x->url, "%s", u);
   size_t l = strlen(x->url); while (l && (x->url[l - 1] == ' ' || x->url[l - 1] == '\n' || x->url[l - 1] == '\r')) x->url[--l] = 0;
@@ -655,7 +664,7 @@ static void push_item(cJSON *it) { if (store_person_on()) { profcarry_lib_change
 static void root_save(cJSON *it) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; push_raw(it); }
 int sb_hidden_id(const char *id) { extern int profcarry_ours(const char *id); return id && profcarry_ours(id); } /* the app's own hidden entries in the account's library (profiles, part 6): never a title in any list */
 static void lib_store(cJSON *it, int push) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; store_set_node("lib", store_node("lib")); if (push) push_item(it); }
-void lib_save(cJSON *it) { lib_store(it, 1); }
+void lib_save(cJSON *it) { lib_store(it, 1); if (mt_note_history) mt_note_history(); }
 static void set_str(cJSON *o, const char *k, const char *v) { cJSON *n = cJSON_CreateString(v ? v : ""); if (!n) return; cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddItemToObject(o, k, n); } /* (the new copy first: v may be the old value's own text, freed by the delete. From taljeri's #121) */
 static void set_bool(cJSON *o, const char *k, int v) { cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddBoolToObject(o, k, v); }
 /* the year as the title's metadata gives it ("2019", "2019–2021"), when that metadata is at hand */

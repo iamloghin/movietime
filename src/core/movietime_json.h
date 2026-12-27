@@ -1,0 +1,45 @@
+/* MovieTime sync payloads: bootstrap, settings, plugins and watch history.
+   Pure JSON helpers so the phone client and the tests share one parser. */
+#ifndef SB_MOVIETIME_JSON_H
+#define SB_MOVIETIME_JSON_H
+#include "cJSON.h"
+#include <stddef.h>
+
+#define MT_DEFAULT_URL "https://movietime-sync.apps.grok.bot"
+
+int mt_profile_id_ok(const char *id);
+int mt_base_url_ok(const char *url);
+void mt_normalize_base(const char *in, char *out, size_t cap);
+/* path is "/bootstrap", "/settings", "/plugins" or "/history/sync" */
+void mt_api_url(const char *base, const char *id, const char *path, char *out, size_t cap);
+
+/* 404 / 403 / other. English source strings; the UI translates them. */
+const char *mt_status_message(int status);
+
+typedef struct {
+  char id[80];
+  char name[120];
+  int allow_plugin_edits; /* 0 unless the profile says otherwise */
+  int disabled;
+} MtProfile;
+
+/* 1 when the body is a bootstrap object. profile, settings, plugins and history may be absent. */
+int mt_parse_bootstrap(const cJSON *body, MtProfile *profile, const cJSON **settings, const cJSON **plugins, const cJSON **history);
+
+/* Local preference keys the phone keeps, written into the settings object the server stores. */
+cJSON *mt_settings_from_prefs(const cJSON *prefs);
+/* Apply a settings object onto prefs (a mutable object of local keys). Returns how many keys changed. */
+int mt_settings_apply(cJSON *prefs, const cJSON *settings);
+
+/* Plugins in sort_order. Accepts a bare array or { "plugins": [...] }. Result is a new addon array. */
+cJSON *mt_plugins_to_addons(const cJSON *plugins);
+cJSON *mt_addons_to_plugins(const cJSON *addons);
+int mt_plugins_locked(const MtProfile *profile);
+
+/* History last-write-wins. local and incoming are library objects keyed by title id, or arrays of items.
+   Returns a new library object. Items carry updatedAt (or _mtime). */
+cJSON *mt_history_merge(const cJSON *local, const cJSON *incoming);
+cJSON *mt_history_payload(const cJSON *lib);
+double mt_item_time(const cJSON *item);
+
+#endif

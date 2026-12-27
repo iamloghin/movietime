@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- the app icon's background: the disc's own green (a launcher that shows the background alone shows the app's colour, never black) -->
 <resources>
-    <color name="ic_launcher_bg">#33BE61</color>
+    <color name="ic_launcher_bg">#0C0B11</color>
 </resources>

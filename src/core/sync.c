@@ -46,7 +46,8 @@ void sync_tick(void) {
   notify_tick(on_notify);
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }
   if (!addonBoot && now - bootAt >= 0.9) { addonBoot = 1; sb_sync_addons(on_addons, NULL); }
-  if (resumed) { resumed = 0; tw_check_soon(); /* (Trakt: what changed while away, now) */ if (sb_signed_in()) { sb_sync_soon(1); if (addonBoot) sb_sync_addons(on_addons, NULL); } /* (the addons too: one set up again on another device meanwhile) */ extern void app_trailer_wait(void); app_trailer_wait(); } /* back from another app, or relaunched (a phone's relaunch: its play comes before any trailer) */
+  { extern void mt_refresh(void (*)(int, const char *, void *), void *); extern int mt_active(void); extern void mt_tick(void); static int mtBoot; if (!mtBoot && now - bootAt >= 0.5) { mtBoot = 1; if (mt_active()) mt_refresh(NULL, NULL); } mt_tick(); }
+  if (resumed) { resumed = 0; tw_check_soon(); /* (Trakt: what changed while away, now) */ if (sb_signed_in()) { sb_sync_soon(1); if (addonBoot) sb_sync_addons(on_addons, NULL); } /* (the addons too: one set up again on another device meanwhile) */ extern void app_trailer_wait(void); app_trailer_wait(); extern void mt_refresh(void (*)(int, const char *, void *), void *); extern int mt_active(void); if (mt_active()) mt_refresh(NULL, NULL); } /* back from another app, or relaunched (a phone's relaunch: its play comes before any trailer) */
   if (now - idleAt >= 240) { idleAt = now; if (!away && app_idle() > 20 && sb_signed_in()) sb_sync_soon(0); }
   if (rebuildWanted && (app_idle() >= 0.7 || now - rebuildSince >= 5)) {
     rebuildWanted = 0;
