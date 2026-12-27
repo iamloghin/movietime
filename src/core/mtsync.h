@@ -51,4 +51,18 @@ void mtsync_tick(void);
 void mtsync_sign_out(void);
 int  mtsync_disabled_take(void);                                     /* 1 once after a 403 while signed in */
 void mtsync_fill_device(MtHist *h);
+
+typedef struct {
+  char item_id[128], video_id[160], item_type[16], title[256];
+  char preferred[3][24]; int npref;
+  char available[24][24]; int navail;
+  int total_subtitles;
+  char addons[16][96]; int naddons;
+  char source_addon[96], source_name[256];
+  char reason[40], action[40];
+  char device_platform[24], device_name[80], app_version[32];
+} MtSubMiss;
+void mtsync_safe_source_name(const char *in, const char *fallback, char *out, size_t cap);
+cJSON *mtsync_subtitle_missing_json(const MtSubMiss *e); /* caller frees */
+void mtsync_subtitle_missing(const MtSubMiss *e);         /* fire-and-forget POST, 5 s timeout */
 #endif

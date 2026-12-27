@@ -10,4 +10,5 @@ const char *detail_id(void);
 void detail_trailer(const char *type, const char *id, const char *name);
 void detail_trailer_original(const char *type, const char *id, const char *name);
 int detail_page_btn_key(int k); /* the reviews risen into the page: Left / Right / OK on the buttons held at the top */
+void detail_focus_play(void);  /* the no-subtitle popup cancelled: Play takes the focus again */
 #endif

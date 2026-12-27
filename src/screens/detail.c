@@ -37,8 +37,9 @@
 #include "screens/cineui.h"
 #include "core/cinemagia.h"
 #include "core/cinema.h"
-#include "core/prefsubs.h"
 #include "core/subs.h"
+#include "core/nosubok.h"
+#include "screens/nosubui.h"
 
 #define EP_W 617.0f   /* episode card 589 + gap */
 #define MAXBTN 9 /* (Play, Trailer, Collection, Similar, Library, Reviews, the eye, the mark) */
@@ -161,7 +162,15 @@ void detail_trailer(const char *type, const char *id, const char *name) {
 }
 
 /* ---- the best stream for this TV (Play, and OK on an episode when the setting is on): chosen behind the player's art ---- */
-static void play_best_vid(const char *vid) { player_choose_best(D.p.it.type, ID(), vid); }
+static char pendVid[SB_VID];
+static int pref_play_missing(void);
+static void fill_nosub(NosubSnap *s, const char *vid);
+static void play_best_vid_now(void) { player_choose_best(D.p.it.type, ID(), pendVid); }
+static void play_best_vid(const char *vid) {
+  snprintf(pendVid, sizeof pendVid, "%s", vid ? vid : "");
+  if (pref_play_missing()) { NosubSnap s; fill_nosub(&s, pendVid); if (!nosubui_before_play(&s, play_best_vid_now, 0)) return; }
+  play_best_vid_now();
+}
 /* Play: a film, or the episode in view (else where you left off / the first unwatched); a title being resumed keeps
    the exact stream it was playing */
 /* what Play plays: the film, or the episode in view, the one being watched, the first not yet seen; 0 none */
@@ -181,17 +190,15 @@ static void ds_ask(void) {
   char vid[SB_VID]; if (!play_target(vid, sizeof vid)) snprintf(vid, sizeof vid, "%s", ID());
   sb_streams(D.p.it.type, vid, on_ds_part, on_ds_done, (void *)(uintptr_t)dsGen);
 }
-static int pref_play_blocked(void) {
-  if (!prefsubs_only() || !dsDone || nDS <= 0) return 0;
-  int anyUnknown = 0, anyOk = 0;
-  for (int i = 0; i < nDS; i++) {
-    SubEntry *subs = NULL; int n = sb_stream_subs(&DS[i], &subs);
-    if (n <= 0) anyUnknown = 1; else if (prefsubs_list_ok(subs, n)) anyOk = 1;
-    free(subs);
-  }
-  return !anyOk && !anyUnknown;
+static int pref_play_missing(void) { return nosub_title_missing(DS, nDS, dsDone); }
+static void fill_nosub(NosubSnap *s, const char *vid) {
+  nosub_snap_clear(s);
+  snprintf(s->item_id, sizeof s->item_id, "%s", ID());
+  snprintf(s->video_id, sizeof s->video_id, "%s", vid && vid[0] ? vid : ID());
+  snprintf(s->item_type, sizeof s->item_type, "%s", D.p.it.type);
+  snprintf(s->title, sizeof s->title, "%s", mname());
+  nosub_snap_from_streams(s, DS, nDS, dsDone);
 }
-static void pref_play_notice(void) { char m[240]; prefsubs_missing_text(m, sizeof m); toast(m, 3200, NULL); }
 static const char *imdb_of(char *buf, size_t cap);
 static void cine_prefetch_now(void) {
   if (!cine_ro()) return;
@@ -200,12 +207,16 @@ static void cine_prefetch_now(void) {
   const char *y = D.meta ? js_str(D.meta, "year", js_str(D.meta, "releaseInfo", "")) : "";
   cineui_prefetch(D.p.it.type, ID(), nm, cine_year_of(y), im);
 }
-static void play_best(void) {
-  if (pref_play_blocked()) { pref_play_notice(); return; }
+static void play_best_now(void) {
   char vid[SB_VID]; cJSON *lb = lib_get(ID()); const cJSON *st = js_obj(lb, "state");
   if (!play_target(vid, sizeof vid)) return;
   Stream r; if (st && js_num(st, "timeOffset", 0) > 60000 && (!is_series() || !strcmp(js_str(st, "video_id", ""), vid)) && sb_resume_stream(ID(), vid, &r)) { app_play(&r, D.p.it.type, ID(), vid, 0); return; }
-  play_best_vid(vid);
+  snprintf(pendVid, sizeof pendVid, "%s", vid); play_best_vid_now();
+}
+static void play_best(void) {
+  char vid[SB_VID]; if (!play_target(vid, sizeof vid)) return;
+  if (pref_play_missing()) { NosubSnap s; fill_nosub(&s, vid); if (!nosubui_before_play(&s, play_best_now, 0)) return; }
+  play_best_now();
 }
 
 /* ---- buttons: Play (best stream on), Trailer, Similar, Library, Reviews, the watched eye ---- */
@@ -271,7 +282,7 @@ static int eye_ep(const char **lbl, const char **icon, float *w) {
   *lbl = T(on ? "Mark episode as unwatched" : "Mark episode as watched"); *icon = on ? "eyeOff" : "eye"; *w = text_width(*lbl, 26, 600, 0); return 1; }
 static void eye_toggle(void) { Item ep; if (revpanel_page_episode(&ep)) { sound_play(SND_TOGGLE); lib_toggle_watched(&ep, js_arr(D.meta, "videos")); app_refresh_boards(); detail_refresh_watched(); } else toggle_watched_all(); } /* (in an episode's reviews: that episode) */
 static void btn_act(int kind) {
-  if (kind == B_PLAY) { if (pref_play_blocked()) { pref_play_notice(); return; } if (best_on()) play_best(); else { char vid[SB_VID]; if (play_target(vid, sizeof vid)) detail_open_streams(vid); } }
+  if (kind == B_PLAY) { if (best_on()) play_best(); else { char vid[SB_VID]; if (play_target(vid, sizeof vid)) detail_open_streams(vid); } }
   else if (kind == B_TRAILER) detail_trailer(D.p.it.type, ID(), mname());
   else if (kind == B_SIMILAR) { DetailParams p; memset(&p, 0, sizeof p); p.it = meta_item(); app_go(SCR_SIM, &p, 0); }
   else if (kind == B_COLL) { DetailParams p; memset(&p, 0, sizeof p); snprintf(p.it.type, sizeof p.it.type, "collection"); snprintf(p.it.id, sizeof p.it.id, "coll:%s", D.collKey); snprintf(p.it.name, sizeof p.it.name, "%s", D.collName); snprintf(p.it.videoId, sizeof p.it.videoId, "%s", ID()); app_go(SCR_SIM, &p, 0); } /* (videoId: the film it was opened from) */
@@ -438,6 +449,11 @@ static void paint(void) {
   int pr = D.zone == 3; tween_to(&D.pRingA, pr ? 1 : 0, 0.16f, EASE_IN_OUT); if (pr && D.pRingA.v < 0.01f) tween_set(&D.pRingA, 1);
   bg_follow();
 }
+void detail_focus_play(void) {
+  D.zone = 0;
+  for (int i = 0; i < D.nbtn; i++) if (D.btn[i].kind == B_PLAY) { D.btnIdx = i; break; }
+  paint();
+}
 static void show_more(void) { if (!D.moreWait) return; D.moreWait = 0; timer_start(&D.moreIn, 0.42f); }
 static void logo_pick(void) { const char *l = js_str(D.meta, "locLogo", NULL); if (!l || !*l) l = NULL;
   if (l && strcmp(D.logoUrl, l)) snprintf(D.logoUrl, sizeof D.logoUrl, "%s", l);
@@ -511,7 +527,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   cine_prefetch_now(); ds_ask();
 }
-static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); cineui_cancel(); dsGen++; nDS = 0; dsDone = 0; }
+static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); cineui_cancel(); nosubui_cancel(); dsGen++; nDS = 0; dsDone = 0; }
 static void ep_label(const char *vid, char *out, size_t cap) {
   if (!is_series()) { char rt[32] = ""; int mn = sb_runtime_min(js_str(D.meta, "runtime", "")); if (mn) sb_fmt_runtime(mn, rt, sizeof rt); const char *y = js_str(D.meta, "releaseInfo", js_str(D.meta, "year", "")); snprintf(out, cap, "%s%s%s", y, *y && *rt ? "  " : "", rt); return; }
   /* the episode's own numbers; from its id only when the page doesn't list it, and an anime id ("kitsu:12:612") has no
@@ -692,13 +708,11 @@ static void draw_btns(float lx, int rtl) {
     if (D.col < 2) { float hw = b->f ? BD + lw + 26 : BD; hit_add(rtl ? x + BD - hw : x, 0, hw, BD, btn_focus, NULL, i, 0); }
     int eyeOn = DC.wNow; { Item ep; if ((b->kind == B_EYE || b->kind == B_MARK) && revpanel_page_episode(&ep)) eyeOn = lib_is_marked_watched(&ep); }
     uint32_t base = b->kind == B_PLAY ? acc_a(0.55f) : ((b->kind == B_EYE && eyeOn) || (b->kind == B_MARK && (DC.mark >= TASTE_LIKE || eyeOn))) ? acc_a(0.4f) : WHITE_A(46); /* (a title loved or liked: its mark lit as the eye is) */
-    if (b->kind == B_PLAY && pref_play_blocked()) gfx_opacity_push(0.4f);
     if (b->fb.v < 0.999f) gfx_circle(x + BD / 2 + fo, BD / 2 + fy, BD / 2, col_alpha(base, 1 - b->fb.v)); /* its own glass; the pill shows through once focused */
     uint32_t fg = b->f ? ACC_FG : WHITE_A(255);
     icon_draw(icon, rtl ? x + BD - 21 - 34 + fo : x + 21 + fo, 21 + fy, 34, fg);
     if (b->la.v > 0.001f) { float hk = b->kind == B_PLAY ? D.lblA.v : 0; gfx_opacity_push(b->la.v * (1 - hk)); text_draw(lbl, rtl ? x + BD - 66 + fo : x + 66 + fo, (BD - text_line_height(26)) / 2 + fy, 26, 600, fg, 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop();
-      if (hk > 0.001f) { gfx_opacity_push(b->la.v * hk); text_draw(T("Hold for streams"), rtl ? x + BD - 66 + fo : x + 66 + fo, (BD - text_line_height(26)) / 2 + fy, 26, 600, fg, 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop(); } }
-    if (b->kind == B_PLAY && pref_play_blocked()) gfx_opacity_pop(); }
+      if (hk > 0.001f) { gfx_opacity_push(b->la.v * hk); text_draw(T("Hold for streams"), rtl ? x + BD - 66 + fo : x + 66 + fo, (BD - text_line_height(26)) / 2 + fy, 26, 600, fg, 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT); gfx_opacity_pop(); } } }
   /* resting on Play with the best stream on: how to reach every stream, after the row */
   { int on = D.zone == 0 && (revpanel_page_k() <= 0 || revpanel_page_btns()) && D.btnIdx < D.nbtn && D.btn[D.btnIdx].kind == B_PLAY && best_on() && !D.playHold && D.hk.v < 0.01f && app_now() - D.btn[D.btnIdx].fAt > 1.2;
     tween_to(&D.hintA, on ? 1 : 0, on ? 0.4f : 0.2f, EASE_IN_OUT); tween_tick(&D.hintA, app_dt()); /* in slowly, away quickly, never cut */

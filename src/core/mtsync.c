@@ -429,6 +429,63 @@ void mtsync_tick(void) {
   if (settingsAt > 0 && t >= settingsAt) { settingsAt = 0; mtsync_push_settings(); }
 }
 
+void mtsync_safe_source_name(const char *in, const char *fallback, char *out, size_t cap) {
+  if (!out || !cap) return; out[0] = 0;
+  const char *fb = fallback && fallback[0] ? fallback : "";
+  if (!in || !*in) { snprintf(out, cap, "%s", fb); return; }
+  if (strstr(in, "://") || strstr(in, "token=") || strchr(in, '?') || strchr(in, '#')) { snprintf(out, cap, "%s", fb); return; }
+  size_t n = 0;
+  for (; in[n] && n + 1 < cap; n++) { char c = in[n]; out[n] = (c == '\n' || c == '\r' || c == '\t') ? ' ' : c; }
+  out[n] = 0; if (!out[0]) snprintf(out, cap, "%s", fb);
+}
+
+cJSON *mtsync_subtitle_missing_json(const MtSubMiss *e) {
+  cJSON *o = cJSON_CreateObject(); if (!e) return o;
+  cJSON_AddStringToObject(o, "item_id", e->item_id);
+  cJSON_AddStringToObject(o, "video_id", e->video_id);
+  cJSON_AddStringToObject(o, "item_type", e->item_type);
+  cJSON_AddStringToObject(o, "title", e->title);
+  cJSON *pref = cJSON_CreateArray();
+  for (int i = 0; i < e->npref && i < 3; i++) if (e->preferred[i][0]) cJSON_AddItemToArray(pref, cJSON_CreateString(e->preferred[i]));
+  cJSON_AddItemToObject(o, "preferred_languages", pref);
+  cJSON *av = cJSON_CreateArray();
+  for (int i = 0; i < e->navail && i < 24; i++) if (e->available[i][0]) cJSON_AddItemToArray(av, cJSON_CreateString(e->available[i]));
+  cJSON_AddItemToObject(o, "available_languages", av);
+  cJSON_AddNumberToObject(o, "total_subtitles_returned", e->total_subtitles);
+  cJSON *ad = cJSON_CreateArray();
+  for (int i = 0; i < e->naddons && i < 16; i++) if (e->addons[i][0]) cJSON_AddItemToArray(ad, cJSON_CreateString(e->addons[i]));
+  cJSON_AddItemToObject(o, "subtitle_addons_queried", ad);
+  cJSON_AddStringToObject(o, "source_addon", e->source_addon);
+  char src[256]; mtsync_safe_source_name(e->source_name, e->source_addon, src, sizeof src);
+  cJSON_AddStringToObject(o, "source_name", src);
+  cJSON_AddStringToObject(o, "reason", e->reason);
+  cJSON_AddStringToObject(o, "action", e->action);
+  cJSON_AddStringToObject(o, "device_platform", e->device_platform[0] ? e->device_platform : "android-tv");
+  cJSON_AddStringToObject(o, "device_name", e->device_name);
+  cJSON_AddStringToObject(o, "app_version", e->app_version);
+  return o;
+}
+
+static void on_submiss(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)st; (void)b; (void)n; (void)ud; /* fire-and-forget: never touches playback */
+}
+
+void mtsync_subtitle_missing(const MtSubMiss *e) {
+  if (!e || !mtsync_signed_in()) return;
+  MtSubMiss x = *e;
+  if (!x.device_platform[0] || !x.device_name[0] || !x.app_version[0]) {
+    MtHist h; memset(&h, 0, sizeof h); mtsync_fill_device(&h);
+    if (!x.device_platform[0]) snprintf(x.device_platform, sizeof x.device_platform, "%s", h.device_platform);
+    if (!x.device_name[0]) snprintf(x.device_name, sizeof x.device_name, "%s", h.device_name);
+    if (!x.app_version[0]) snprintf(x.app_version, sizeof x.app_version, "%s", h.app_version);
+  }
+  cJSON *o = mtsync_subtitle_missing_json(&x); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  if (!body) return;
+  char url[512]; snprintf(url, sizeof url, "%s/api/v1/profiles/%s/subtitle-missing", mtsync_sync_url(), mtsync_profile_id());
+  net_send("POST", url, "Content-Type: application/json", body, strlen(body), 5000, on_submiss, NULL);
+  free(body);
+}
+
 void mtsync_sign_out(void) {
   havePlay = 0; histPend = 0;
   store_remove("mtProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits");

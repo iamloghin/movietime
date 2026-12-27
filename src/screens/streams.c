@@ -21,7 +21,8 @@
 #include "core/hit.h"
 #include "core/stremio.h"
 #include "core/json.h"
-#include "core/prefsubs.h"
+#include "core/nosubok.h"
+#include "screens/nosubui.h"
 
 #define MAXG 24
 #define MAXITEMS 151
@@ -131,11 +132,26 @@ void streams_close(int instant) {
   if (instant) { S.closing = 0; tween_set(&S.op, 0); return; }
   S.closing = 1; app_occluder_drop(); tween_set(&S.out, S.op.v); tween_to(&S.out, 0, 0.18f, EASE_IN_OUT); tween_to(&S.x, 32, 0.2f, EASE_CSS_EASEOUT);
 }
-static void play(int i) { const Stream *s = S.items[i];
-  if (prefsubs_only() && !prefsubs_stream_ok(s)) { char m[240]; prefsubs_missing_text(m, sizeof m); toast(m, 3200, NULL); return; }
+static Stream pendS; static int pendPlay;
+static void play_now(void) {
+  const Stream *s = &pendS; if (!pendPlay || (!s->url[0] && !s->ext[0])) return;
   fpill_press(&S.pill);
   if (overP && player_open()) { streams_close(0); hub_close(); player_zap_begin(); player_quiet_next(); } /* (over the picture: the switch fades through black as the channel keys do) */
-  app_play(s, S.type, S.id, S.vid, 0); }
+  app_play(s, S.type, S.id, S.vid, 0);
+}
+static void play(int i) { const Stream *s = S.items[i]; if (!s) return;
+  pendS = *s; pendPlay = 1;
+  if (nosub_stream_missing(s)) {
+    NosubSnap snap; nosub_snap_clear(&snap);
+    snprintf(snap.item_id, sizeof snap.item_id, "%s", S.id);
+    snprintf(snap.video_id, sizeof snap.video_id, "%s", S.vid);
+    snprintf(snap.item_type, sizeof snap.item_type, "%s", S.type);
+    snprintf(snap.title, sizeof snap.title, "%s", S.title);
+    nosub_snap_from_stream(&snap, s);
+    if (!nosubui_before_play(&snap, play_now, 1)) return;
+  }
+  play_now();
+}
 /* the best pick's details: the row grows into a panel that hugs the stream's own words (every line as the addon wrote
    it, wrapped, nothing cut), on the sheets' glass; a long one scrolls with Up/Down */
 #define INFO_PAD 36.0f
@@ -367,7 +383,6 @@ static void draw(void) {
     if (fa < 1) gfx_opacity_push(fa); if (rdy > 0.01f) gfx_offset_push(0, rdy);
     if (S.headY[i] >= 0) text_draw(S.groups[g].name, rtl ? lx - 22 : lx + 22, S.headY[i] + 26, 24, 600, WHITE_A(184), 0, LW - 44, al);
     int f = S.zone == 0 && i == S.idx; float nx = f ? nudge_x(&S.nudge) : 0, ny = f ? nudge_y(&S.nudge) : 0;
-    int dim = prefsubs_only() && S.items[i] && !prefsubs_stream_ok(S.items[i]); if (dim) gfx_opacity_push(0.4f);
     hit_add(x0, iy, LW, ih, item_focus, item_act, i, 0);
     const char *nm = S.nm[i]; const char *ds = row_desc(i); int ico = S.kind[i] != R_PLAIN;
     float tx = rtl ? lx - 24 + nx : x0 + 24 + nx, ty = iy + 18 + ny; uint32_t nc = f ? ACC_FG : ACC3;
@@ -378,7 +393,7 @@ static void draw(void) {
       if (S.holding || S.info) ha = 0;
       if (ha > 0) key_hint(rtl ? x0 + 24 + nx : x0 + LW - 24 + nx, iy + 18 + ny + NM_LH / 2, K_OK, T("Hold for details"), col_alpha(ACC_FG, 0.8f * ha), !rtl); /* the remote's OK, then what holding it does */
       float hk = S.holding ? app_hold_k(S.holdAt) : 0; if (hk > 0) hold_trace_draw(x0 + nx, iy + ny, LW, ih, 18, ease_apply(EASE_IN_OUT, hk)); }
-    if (rdy > 0.01f) gfx_offset_pop(); if (fa < 1) gfx_opacity_pop(); if (dim) gfx_opacity_pop(); }
+    if (rdy > 0.01f) gfx_offset_pop(); if (fa < 1) gfx_opacity_pop(); }
   gfx_offset_pop(); gfx_clip_pop();
   if (S.infoK.v > 0.001f && S.infoS) draw_info(x0, rtl);
   gfx_offset_pop(); gfx_opacity_pop();

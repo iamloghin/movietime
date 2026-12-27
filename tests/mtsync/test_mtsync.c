@@ -40,7 +40,14 @@ int contsync_enabled(void) { return 1; }
 void contsync_set(int on) { (void)on; }
 const char *update_current(void) { return "1.2.1"; }
 unsigned net_get(const char *u, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u; (void)cb; (void)ud; return 1; }
-unsigned net_send(const char *m, const char *u, const char *h, const void *b, size_t n, int t, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)m;(void)u;(void)h;(void)b;(void)n;(void)t;(void)cb;(void)ud; return 1; }
+static int lastTimeout; static char lastUrl[512], lastBody[4096], lastMethod[8];
+unsigned net_send(const char *m, const char *u, const char *h, const void *b, size_t n, int t, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  (void)h; (void)cb; (void)ud;
+  lastTimeout = t; snprintf(lastMethod, sizeof lastMethod, "%s", m ? m : "");
+  snprintf(lastUrl, sizeof lastUrl, "%s", u ? u : "");
+  size_t k = n < sizeof lastBody - 1 ? n : sizeof lastBody - 1; memcpy(lastBody, b ? b : "", k); lastBody[k] = 0;
+  return 1;
+}
 unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u;(void)j;(void)cb;(void)ud; return 1; }
 cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
 void net_json_free(cJSON *j) { cJSON_Delete(j); }
@@ -131,6 +138,51 @@ int main(void) {
     cJSON *ba = mtsync_plugins_to_addons(bp);
     ok(cJSON_GetArraySize(ba) == 5, "large bootstrap maps 5 addons");
     cJSON_Delete(bj); cJSON_Delete(bp); cJSON_Delete(bh); cJSON_Delete(ba); free(big);
+  }
+
+  {
+    char safe[80];
+    mtsync_safe_source_name("1080p BluRay", "AIOStreams", safe, sizeof safe);
+    ok(!strcmp(safe, "1080p BluRay"), "subtitle-missing keeps a plain source name");
+    mtsync_safe_source_name("https://cdn.example/file.mkv?token=SECRET", "AIOStreams", safe, sizeof safe);
+    ok(!strcmp(safe, "AIOStreams") && !strstr(safe, "SECRET"), "subtitle-missing source_name drops debrid URLs and tokens");
+
+    MtSubMiss e; memset(&e, 0, sizeof e);
+    snprintf(e.item_id, sizeof e.item_id, "tt1234567");
+    snprintf(e.video_id, sizeof e.video_id, "tt1234567:1:2");
+    snprintf(e.item_type, sizeof e.item_type, "series");
+    snprintf(e.title, sizeof e.title, "Show");
+    snprintf(e.preferred[0], sizeof e.preferred[0], "ron"); snprintf(e.preferred[1], sizeof e.preferred[1], "rum"); e.npref = 2;
+    snprintf(e.available[0], sizeof e.available[0], "eng"); snprintf(e.available[1], sizeof e.available[1], "spa"); e.navail = 2;
+    e.total_subtitles = 4;
+    snprintf(e.addons[0], sizeof e.addons[0], "OpenSubtitles v3"); e.naddons = 1;
+    snprintf(e.source_addon, sizeof e.source_addon, "AIOStreams");
+    snprintf(e.source_name, sizeof e.source_name, "https://real-debrid.com/d/XX/a.mkv?token=zz");
+    snprintf(e.reason, sizeof e.reason, "only_non_preferred_languages");
+    snprintf(e.action, sizeof e.action, "continued_without_subtitle");
+    snprintf(e.device_platform, sizeof e.device_platform, "android-tv");
+    snprintf(e.device_name, sizeof e.device_name, "SHIELD");
+    snprintf(e.app_version, sizeof e.app_version, "1.2.1");
+    cJSON *sj = mtsync_subtitle_missing_json(&e);
+    ok(!strcmp(js_str(sj, "item_id", ""), "tt1234567"), "subtitle-missing item_id");
+    ok(!strcmp(js_str(sj, "video_id", ""), "tt1234567:1:2"), "subtitle-missing video_id");
+    ok(!strcmp(js_str(sj, "reason", ""), "only_non_preferred_languages"), "subtitle-missing reason");
+    ok(!strcmp(js_str(sj, "action", ""), "continued_without_subtitle"), "subtitle-missing action");
+    ok(cJSON_GetArraySize(js_arr(sj, "preferred_languages")) == 2, "subtitle-missing preferred_languages");
+    ok(cJSON_GetArraySize(js_arr(sj, "available_languages")) == 2, "subtitle-missing available_languages");
+    ok((int)js_num(sj, "total_subtitles_returned", 0) == 4, "subtitle-missing total_subtitles_returned");
+    ok(!strcmp(js_str(sj, "source_name", ""), "AIOStreams"), "subtitle-missing JSON sanitises source_name");
+    { char *printed = cJSON_PrintUnformatted(sj); ok(printed && !strstr(printed, "token="), "subtitle-missing JSON has no token"); free(printed); }
+    cJSON_Delete(sj);
+
+    snprintf(ids, sizeof ids, "ALEX01");
+    lastTimeout = 0; lastUrl[0] = lastBody[0] = 0;
+    mtsync_subtitle_missing(&e);
+    ok(!strcmp(lastMethod, "POST"), "subtitle-missing is a POST");
+    ok(strstr(lastUrl, "https://movietime-sync.vercel.app/api/v1/profiles/ALEX01/subtitle-missing") != NULL, "subtitle-missing hits the profile endpoint");
+    ok(lastTimeout == 5000, "subtitle-missing uses a 5 s timeout");
+    ok(strstr(lastBody, "continued_without_subtitle") != NULL, "subtitle-missing body is sent without waiting");
+    ok(!strstr(lastBody, "token="), "subtitle-missing POST body has no debrid token");
   }
 
   cJSON_Delete(j); cJSON_Delete(plugins); cJSON_Delete(history); cJSON_Delete(addons); cJSON_Delete(lib); cJSON_Delete(hj); cJSON_Delete(put);
