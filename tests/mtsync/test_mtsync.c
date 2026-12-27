@@ -48,9 +48,17 @@ void net_json_free(cJSON *j) { cJSON_Delete(j); }
 int main(void) {
   char id[64], host[128], poster[256];
   ok(mtsync_norm_id("alex01", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id is case-insensitive");
+  ok(mtsync_norm_id("  ALEX01\r\n", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id trims spaces and IME CR/LF");
+  ok(mtsync_norm_id("\tALEX01\n", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id trims tabs and trailing newline");
+  ok(!mtsync_norm_id(" \r\n\t", id, sizeof id), "profile id empty after trim is rejected");
   ok(!mtsync_norm_id("bad id!", id, sizeof id), "profile id rejects punctuation");
   ok(!strcmp(mtsync_status_msg(404), "Invalid User Profile ID"), "404 message");
   ok(!strcmp(mtsync_status_msg(403), "This profile is disabled"), "403 message");
+  ok(!strcmp(mtsync_boot_err(404, 0), "Invalid User Profile ID"), "only HTTP 404 is an invalid profile");
+  ok(!strcmp(mtsync_boot_err(200, 0), "Invalid server response"), "HTTP 200 parse failure is not an invalid profile");
+  ok(!strcmp(mtsync_boot_err(0, 0), "Connection error (HTTP 0)"), "network failure reports HTTP 0");
+  ok(!strcmp(mtsync_boot_err(500, 0), "Connection error (HTTP 500)"), "other HTTP errors keep the status code");
+  ok(!strcmp(mtsync_boot_err(403, 0), "This profile is disabled"), "403 stays a disabled profile");
 
   mtsync_source_host("https://user:tok@cdn.example.com:443/path/file.mkv?token=SECRET&x=1", host, sizeof host);
   ok(!strcmp(host, "cdn.example.com"), "source_host is hostname only");
@@ -95,6 +103,35 @@ int main(void) {
   ok(!strcmp(js_str(hj, "subtitle_sync_mode", ""), "Ref sub"), "subtitle_sync_mode Ref sub");
   cJSON *put = mtsync_settings_put_body();
   ok(js_arr(put, "preferred_subtitle_languages") != NULL, "settings PUT body has preferred languages");
+
+  /* a bootstrap larger than 64 KB must still parse: five plugins, settings, profile */
+  {
+    size_t cap = 80 * 1024; char *big = malloc(cap); size_t n = 0;
+    n += (size_t)snprintf(big + n, cap - n,
+      "{\"profile\":{\"user_profile_id\":\"ALEX01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
+      "\"settings\":{\"interface_language\":\"ro\",\"preferred_subtitle_languages\":[\"ron\",\"eng\"]},"
+      "\"plugins\":[");
+    for (int i = 0; i < 5; i++) {
+      n += (size_t)snprintf(big + n, cap - n,
+        "%s{\"sort_order\":%d,\"name\":\"Plugin%d\",\"transportUrl\":\"https://cdn.example/p%d/manifest.json\","
+        "\"manifest\":{\"id\":\"p%d\",\"name\":\"Plugin%d\",\"description\":\"",
+        i ? "," : "", i, i, i, i, i);
+      while (n + 64 < cap && n < 72000) big[n++] = 'x';
+      n += (size_t)snprintf(big + n, cap - n, "\"}}");
+    }
+    n += (size_t)snprintf(big + n, cap - n, "],\"history\":[]}");
+    big[n] = 0;
+    ok(n > 65536, "large bootstrap fixture exceeds 64 KB");
+    cJSON *bj = cJSON_Parse(big), *bp = NULL, *bh = NULL;
+    ok(mtsync_parse_bootstrap(bj, &bp, &bh), "large bootstrap parses");
+    ok(bp && cJSON_GetArraySize(bp) == 5, "large bootstrap keeps all 5 plugins");
+    const cJSON *prof = js_obj(bj, "profile");
+    ok(prof && !strcmp(js_str(prof, "user_profile_id", ""), "ALEX01"), "large bootstrap keeps profile");
+    ok(js_obj(bj, "settings") != NULL, "large bootstrap keeps settings");
+    cJSON *ba = mtsync_plugins_to_addons(bp);
+    ok(cJSON_GetArraySize(ba) == 5, "large bootstrap maps 5 addons");
+    cJSON_Delete(bj); cJSON_Delete(bp); cJSON_Delete(bh); cJSON_Delete(ba); free(big);
+  }
 
   cJSON_Delete(j); cJSON_Delete(plugins); cJSON_Delete(history); cJSON_Delete(addons); cJSON_Delete(lib); cJSON_Delete(hj); cJSON_Delete(put);
   if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }

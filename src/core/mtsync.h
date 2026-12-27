@@ -21,10 +21,11 @@ typedef struct {
   char device_platform[24], device_name[80], app_version[32];
 } MtHist;
 
-int  mtsync_norm_id(const char *in, char *out, size_t cap);          /* 1 when alphanumeric and non-empty */
+int  mtsync_norm_id(const char *in, char *out, size_t cap);          /* 1 when alphanumeric and non-empty after trim */
 void mtsync_source_host(const char *url, char *out, size_t cap);     /* hostname only */
 void mtsync_strip_query(const char *url, char *out, size_t cap);
 const char *mtsync_status_msg(int http);                             /* 404 / 403 messages, else NULL */
+const char *mtsync_boot_err(int http, int parsed);                   /* 404 only for a real missing profile */
 int  mtsync_signed_in(void);
 const char *mtsync_profile_id(void);
 const char *mtsync_display_name(void);

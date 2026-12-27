@@ -48,7 +48,7 @@ static void do_connect(void) {
   if (L.busy || L.done) return;
   char nid[64];
   if (!mtsync_norm_id(L.id, nid, sizeof nid)) { snprintf(L.err, sizeof L.err, "%s", "Invalid User Profile ID"); return; }
-  snprintf(L.id, sizeof L.id, "%s", nid);
+  snprintf(L.id, sizeof L.id, "%s", nid); /* trimmed, uppercased id used for /bootstrap */
   L.err[0] = 0; L.busy = 1; toast(T("Connecting…"), 1500, NULL);
   mtsync_connect(nid, on_connect, NULL);
 }
@@ -60,10 +60,10 @@ static void leave(void) { SDL_StopTextInput(); L.editing = 0; osk_close(&L.osk);
 static int key(int k) {
   if (L.done) return 1;
   if (L.editing && L.osk.open) { int r = osk_key(&L.osk, k, L.id, sizeof L.id);
-    if (r == 2) { osk_close(&L.osk); L.editing = 0; L.zone = 1; } else if (!r && k == K_UP) { osk_close(&L.osk); L.editing = 0; } return 1; }
+    if (r == 2) { char nid[64]; if (mtsync_norm_id(L.id, nid, sizeof nid)) snprintf(L.id, sizeof L.id, "%s", nid); osk_close(&L.osk); L.editing = 0; L.zone = 1; } else if (!r && k == K_UP) { osk_close(&L.osk); L.editing = 0; } return 1; }
   if (L.editing) {
     if (k == K_BACK) { size_t n = strlen(L.id); if (n) L.id[n - 1] = 0; else { L.editing = 0; SDL_StopTextInput(); } return 1; }
-    if (k == K_OK || k == K_DOWN) { L.editing = 0; SDL_StopTextInput(); L.zone = 1; return 1; }
+    if (k == K_OK || k == K_DOWN) { char nid[64]; if (mtsync_norm_id(L.id, nid, sizeof nid)) snprintf(L.id, sizeof L.id, "%s", nid); L.editing = 0; SDL_StopTextInput(); L.zone = 1; return 1; }
     if (k == K_UP) { L.editing = 0; SDL_StopTextInput(); return 1; }
     return 1;
   }
@@ -75,10 +75,15 @@ static int key(int k) {
   return 1;
 }
 static void text(const char *s) {
-  if (!L.editing || L.done) return;
+  if (!L.editing || L.done || !s) return;
   if (!strcmp(s, "\b")) { size_t n = strlen(L.id); if (n) L.id[n - 1] = 0; return; }
-  if ((unsigned char)s[0] < 0x20) return;
-  if (strlen(L.id) + strlen(s) < sizeof L.id - 1) strcat(L.id, s);
+  /* Android TV IME Done often arrives as CR/LF; keep letters/digits and drop controls */
+  for (; *s; s++) {
+    unsigned char c = (unsigned char)*s;
+    if (c == '\r' || c == '\n') { char nid[64]; if (mtsync_norm_id(L.id, nid, sizeof nid)) snprintf(L.id, sizeof L.id, "%s", nid); L.editing = 0; SDL_StopTextInput(); L.zone = 1; return; }
+    if (c < 0x20 || c == 0x7f) continue;
+    size_t n = strlen(L.id); if (n + 1 < sizeof L.id) { L.id[n] = (char)c; L.id[n + 1] = 0; }
+  }
 }
 static void tick(float dt) {
   timer_tick(&L.in, dt); nudge_tick(&L.nudge, dt); osk_tick(&L.osk, dt);
@@ -136,7 +141,7 @@ static void draw(void) {
     { int foc = L.zone == 0; float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, 0, 0); lpill(fx + nx, y + ny, fW, lin, lin / 2, foc, 4);
       if (L.id[0]) text_draw(L.id, fx + 26 + nx, y + 18 + ny, 28, 700, WHITE_A(255), 1.2f, fW - 52, ALIGN_LEFT);
-      else text_draw("ALEX01", fx + 26 + nx, y + 18 + ny, 28, 400, WHITE_A(120), 1.2f, fW - 52, ALIGN_LEFT);
+      else text_draw("Profile ID", fx + 26 + nx, y + 18 + ny, 28, 400, WHITE_A(120), 1.2f, fW - 52, ALIGN_LEFT);
       y += lin + 22; }
     { int foc = L.zone == 1; const char *lbl = L.busy ? T("Connecting…") : T("Connect"); float bw = text_width(lbl, 29, 700, 0.2f) + 92, bh = 16 * 2 + text_line_height(29), bxx = fx + fW / 2 - bw / 2;
       float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;

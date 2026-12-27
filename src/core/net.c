@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <curl/curl.h>
 #include <SDL2/SDL.h>
+#include <zlib.h>
 #ifndef SB_MAC
 #include <dlfcn.h>
 #endif
@@ -83,11 +84,40 @@ static unsigned nextId = 1; static int npending;
                        every stream addon at once, and three made the fourth addon onward wait behind the slow ones */
 #define SLOW0 5
 
+#define NET_BODY_MAX (8u * 1024u * 1024u) /* bootstrap and catalogs: grow well past 64 KB */
 static size_t on_data(char *p, size_t s, size_t n, void *ud) {
   Req *r = ud; size_t add = s * n;
   if (r->cancelled) return 0;
-  if (r->len + add + 1 > r->cap) { r->cap = (r->len + add + 1) * 2; r->body = realloc(r->body, r->cap); }
+  if (add > NET_BODY_MAX || r->len + add + 1 > NET_BODY_MAX) return 0;
+  if (r->len + add + 1 > r->cap) {
+    size_t cap = (r->len + add + 1) * 2; if (cap > NET_BODY_MAX) cap = NET_BODY_MAX;
+    unsigned char *nb = realloc(r->body, cap); if (!nb) return 0;
+    r->body = nb; r->cap = cap;
+  }
   memcpy(r->body + r->len, p, add); r->len += add; r->body[r->len] = 0; return add;
+}
+/* If a hop left a gzip body compressed (no decoder on that curl), inflate it so JSON can parse. */
+static void gunzip_body(Req *r) {
+  if (!r->body || r->len < 18 || r->body[0] != 0x1f || r->body[1] != 0x8b) return;
+  z_stream zs; memset(&zs, 0, sizeof zs);
+  if (inflateInit2(&zs, 15 + 16) != Z_OK) return;
+  size_t cap = r->len * 4 + 64; if (cap < 4096) cap = 4096; if (cap > NET_BODY_MAX) cap = NET_BODY_MAX;
+  unsigned char *out = malloc(cap); if (!out) { inflateEnd(&zs); return; }
+  zs.next_in = r->body; zs.avail_in = (uInt)r->len;
+  int rc = Z_OK;
+  while (rc == Z_OK) {
+    if (zs.total_out + 1 >= cap) {
+      size_t ncap = cap * 2; if (ncap > NET_BODY_MAX) { inflateEnd(&zs); free(out); return; }
+      unsigned char *nb = realloc(out, ncap); if (!nb) { inflateEnd(&zs); free(out); return; }
+      out = nb; cap = ncap;
+    }
+    zs.next_out = out + zs.total_out; zs.avail_out = (uInt)(cap - zs.total_out - 1);
+    rc = inflate(&zs, Z_NO_FLUSH);
+    if (rc == Z_BUF_ERROR && zs.avail_out == 0) rc = Z_OK;
+  }
+  inflateEnd(&zs);
+  if (rc != Z_STREAM_END) { free(out); return; }
+  out[zs.total_out] = 0; free(r->body); r->body = out; r->len = zs.total_out; r->cap = cap;
 }
 /* net_size: "Content-Range: bytes 0-0/<total>" (a 200 instead: its Content-Length); each redirect starts over */
 static size_t on_header(char *p, size_t s, size_t n, void *ud) {
@@ -210,11 +240,12 @@ static void perform(Req *r) {
   CURLcode rc = f_easy_perform(c);
   long code = 0; f_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
   r->status = rc == CURLE_OK ? (int)code : 0; log_fail(rc, r->url);
+  if (!r->size && r->status >= 200 && r->status < 300) gunzip_body(r);
   if (r->size) { char t[32]; int k = snprintf(t, sizeof t, "%.0f", r->total > 0 ? r->total : 0); free(r->body); r->body = (unsigned char *)strdup(t); r->len = (size_t)k; r->status = (int)code; } /* the server's answer even without a size (a 404 says why a film will not play); 0 = no answer */
   thread_handle_done(c, keep); if (hs) f_slist_free_all(hs); if (pin) f_slist_free_all(pin);
 }
 static void parse_body(Req *r) {
-  if (r->body && r->len > 1 && r->len < 16u * 1024 * 1024 && r->status >= 200 && r->status < 300) { const unsigned char *b = r->body; if (b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) b += 3; /* (a UTF-8 byte-order mark, as some scrapers send: the browser drops it) */ while (*b == ' ' || *b == '\n' || *b == '\r' || *b == '\t') b++; if (*b == '{' || *b == '[') r->json = cJSON_ParseWithLength((const char *)r->body, r->len); }
+  if (r->body && r->len > 1 && r->len < 16u * 1024 * 1024 && r->status >= 200 && r->status < 300) { const unsigned char *b = r->body; size_t n = r->len; if (n >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) { b += 3; n -= 3; } /* (a UTF-8 byte-order mark, as some scrapers send: the browser drops it) */ while (n && (*b == ' ' || *b == '\n' || *b == '\r' || *b == '\t')) { b++; n--; } if (n && (*b == '{' || *b == '[')) r->json = cJSON_ParseWithLength((const char *)b, n); }
 }
 /* disk copies get a thread of their own: behind six stream addons (45 s each) a cached title page would wait as long */
 static void *file_worker(void *arg) { plat_thread_background(5);
@@ -364,7 +395,10 @@ void net_json_free(cJSON *j) {
 static const unsigned char *curBody; static cJSON *curJson;
 cJSON *net_json(const unsigned char *body) {
   if (body && body == curBody && curJson) { cJSON *j = curJson; curJson = NULL; return j; } /* the tree the worker made: the caller owns it */
-  return body ? cJSON_Parse((const char *)body) : NULL;
+  if (!body) return NULL;
+  if (body[0] == 0xef && body[1] == 0xbb && body[2] == 0xbf) body += 3;
+  while (*body == ' ' || *body == '\n' || *body == '\r' || *body == '\t') body++;
+  return cJSON_Parse((const char *)body);
 }
 void net_pump(void) {
   pthread_mutex_lock(&mu); Req *list = finished; finished = NULL; pthread_mutex_unlock(&mu);
@@ -415,6 +449,7 @@ unsigned char *net_fetch_sync_hdr(const char *url, const char *hdr, size_t *len,
   thread_handle_done(c, keep);
   if (hs) f_slist_free_all(hs); if (pin) f_slist_free_all(pin); log_fail(rc, url);
   *status = rc == CURLE_OK ? (int)code : 0; *len = r.len;
+  if (*status >= 200 && *status < 300) { gunzip_body(&r); *len = r.len; }
   if (*status != 200 && *status != 206) { free(r.body); return NULL; }
   return r.body;
 }

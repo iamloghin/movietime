@@ -27,7 +27,8 @@ int mtsync_norm_id(const char *in, char *out, size_t cap) {
   size_t n = 0;
   for (; *in && n + 1 < cap; in++) {
     unsigned char c = (unsigned char)*in;
-    if (c == ' ' || c == '\t') continue;
+    /* TV IMEs and the on-screen keyboard can leave spaces, CR/LF and other controls around the id */
+    if (c <= 0x20 || c == 0x7f) continue;
     if (!isalnum(c)) return 0;
     out[n++] = (char)toupper(c);
   }
@@ -53,6 +54,15 @@ const char *mtsync_status_msg(int http) {
   if (http == 404) return "Invalid User Profile ID";
   if (http == 403) return "This profile is disabled";
   return NULL;
+}
+
+const char *mtsync_boot_err(int http, int parsed) {
+  static char msg[48];
+  if (http == 404) return "Invalid User Profile ID";
+  if (http == 403) return "This profile is disabled";
+  if (http == 200 && !parsed) return "Invalid server response";
+  snprintf(msg, sizeof msg, "Connection error (HTTP %d)", http);
+  return msg;
 }
 
 int mtsync_signed_in(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
@@ -249,12 +259,12 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   MtCb cb = syncCb; void *u = syncUd; syncCb = NULL;
   if (st == 403) {
     if (mtsync_signed_in()) { mtsync_sign_out(); disabled = 1; }
-    if (cb) cb(0, mtsync_status_msg(403), u); return;
+    if (cb) cb(0, mtsync_boot_err(403, 0), u); return;
   }
-  if (st == 404) { if (cb) cb(0, mtsync_status_msg(404), u); return; }
-  if (st != 200) { if (cb) cb(0, st ? "Could not reach the sync server" : "No connection", u); return; }
+  if (st == 404) { if (cb) cb(0, mtsync_boot_err(404, 0), u); return; }
+  if (st != 200) { if (cb) cb(0, mtsync_boot_err(st, 0), u); return; }
   cJSON *j = net_json(b);
-  if (!mtsync_parse_bootstrap(j, NULL, NULL)) { net_json_free(j); if (cb) cb(0, "Invalid User Profile ID", u); return; }
+  if (!mtsync_parse_bootstrap(j, NULL, NULL)) { net_json_free(j); if (cb) cb(0, mtsync_boot_err(200, 0), u); return; }
   apply_boot(j, syncReplace); net_json_free(j);
   if (cb) cb(1, NULL, u);
 }
@@ -275,13 +285,16 @@ static void on_connect(int st, const unsigned char *b, size_t n, void *ud) {
       store_set("mtProfileId", pendingId); apply_boot(j, 1); net_json_free(j);
       inflight = 0; MtCb cb = syncCb; void *u = syncUd; syncCb = NULL; if (cb) cb(1, NULL, u); return;
     }
-    net_json_free(j); st = 404;
+    net_json_free(j);
+    inflight = 0; MtCb cb = syncCb; void *u = syncUd; syncCb = NULL;
+    store_remove("mtProfileId");
+    if (cb) cb(0, mtsync_boot_err(200, 0), u); return;
   }
   inflight = 0; MtCb cb = syncCb; void *u = syncUd; syncCb = NULL;
   store_remove("mtProfileId");
-  if (st == 403) { if (cb) cb(0, mtsync_status_msg(403), u); return; }
-  if (st == 404) { if (cb) cb(0, mtsync_status_msg(404), u); return; }
-  if (cb) cb(0, st ? "Could not reach the sync server" : "No connection", u);
+  if (st == 403) { if (cb) cb(0, mtsync_boot_err(403, 0), u); return; }
+  if (st == 404) { if (cb) cb(0, mtsync_boot_err(404, 0), u); return; }
+  if (cb) cb(0, mtsync_boot_err(st, st == 200 ? 0 : 1), u);
 }
 void mtsync_connect(const char *profileId, MtCb cb, void *ud) {
   char id[MT_ID_MAX];
