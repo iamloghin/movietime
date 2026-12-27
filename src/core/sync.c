@@ -1,6 +1,7 @@
 #include "core/notify.h"
 #include "core/away.h"
 #include "core/sync.h"
+#include "core/mtsync.h"
 #include "core/traktwatch.h"
 #include "core/traktrows.h"
 #include "core/app.h"
@@ -43,6 +44,7 @@ void sync_init(void) {
 static void on_notify(void) { board_invalidate(); if (!rebuildWanted) { rebuildWanted = 1; rebuildSince = app_now(); } } /* new episodes or what is coming changed: the rows again, in a pause */
 void sync_tick(void) {
   double now = app_now();
+  mtsync_tick();
   notify_tick(on_notify);
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }
   if (!addonBoot && now - bootAt >= 0.9) { addonBoot = 1; sb_sync_addons(on_addons, NULL); }

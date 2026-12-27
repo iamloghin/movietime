@@ -1,0 +1,103 @@
+#include "core/mtsync.h"
+#include "core/json.h"
+#include "cJSON.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int fails;
+static void ok(int c, const char *m) { if (!c) { fprintf(stderr, "FAIL %s\n", m); fails++; } else printf("ok %s\n", m); }
+
+/* store / platform stubs so mtsync.c links */
+static char ids[64], url[128] = "https://movietime-sync.vercel.app", allow[8] = "true", name[64] = "Alex";
+const char *store_get(const char *k, const char *d) {
+  if (!strcmp(k, "mtProfileId")) return ids;
+  if (!strcmp(k, "mtSyncUrl")) return url;
+  if (!strcmp(k, "mtAllowPluginEdits")) return allow;
+  if (!strcmp(k, "mtDisplayName")) return name;
+  if (!strcmp(k, "uiLang")) return "ro";
+  if (!strcmp(k, "bingeWatch")) return "true";
+  if (!strcmp(k, "defaultAudioTrack")) return "eng";
+  return d;
+}
+void store_set(const char *k, const char *v) { if (!strcmp(k, "mtProfileId")) snprintf(ids, sizeof ids, "%s", v); if (!strcmp(k, "mtSyncUrl")) snprintf(url, sizeof url, "%s", v); }
+void store_set_node(const char *k, cJSON *n) { (void)k; cJSON_Delete(n); }
+cJSON *store_node(const char *k) { (void)k; return NULL; }
+void store_flush(void) {}
+void store_remove(const char *k) { if (!strcmp(k, "mtProfileId")) ids[0] = 0; }
+const char *plat_asset_dir(void) { return "."; }
+const char *plat_device_name(void) { return "Android TV test"; }
+const char *plat_device_model(void) { return "SHIELD"; }
+int i18n_init(const char *a, const char *l) { (void)a; (void)l; return 1; }
+void profiles_account_enter(const char *a) { (void)a; }
+void profiles_set_ask_at_start(int on) { (void)on; }
+void lib_invalidate(void) {}
+void sb_addons_replaced(void) {}
+void sb_forget_local(void) { ids[0] = 0; }
+const char *prefsubs_at(int i) { return i == 0 ? "ron" : i == 1 ? "eng" : ""; }
+int prefsubs_only(void) { return 1; }
+int contsync_enabled(void) { return 1; }
+void contsync_set(int on) { (void)on; }
+const char *update_current(void) { return "1.2.1"; }
+unsigned net_get(const char *u, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u; (void)cb; (void)ud; return 1; }
+unsigned net_send(const char *m, const char *u, const char *h, const void *b, size_t n, int t, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)m;(void)u;(void)h;(void)b;(void)n;(void)t;(void)cb;(void)ud; return 1; }
+unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u;(void)j;(void)cb;(void)ud; return 1; }
+cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
+void net_json_free(cJSON *j) { cJSON_Delete(j); }
+
+int main(void) {
+  char id[64], host[128], poster[256];
+  ok(mtsync_norm_id("alex01", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id is case-insensitive");
+  ok(!mtsync_norm_id("bad id!", id, sizeof id), "profile id rejects punctuation");
+  ok(!strcmp(mtsync_status_msg(404), "Invalid User Profile ID"), "404 message");
+  ok(!strcmp(mtsync_status_msg(403), "This profile is disabled"), "403 message");
+
+  mtsync_source_host("https://user:tok@cdn.example.com:443/path/file.mkv?token=SECRET&x=1", host, sizeof host);
+  ok(!strcmp(host, "cdn.example.com"), "source_host is hostname only");
+  mtsync_source_host("https://real-debrid.com/d/ABCDEF/movie.mkv?token=abc", host, sizeof host);
+  ok(!strcmp(host, "real-debrid.com") && !strstr(host, "ABCDEF") && !strstr(host, "token"), "debrid path and token stripped");
+  mtsync_strip_query("https://images.metahub.space/poster/small/tt1/img?x=1", poster, sizeof poster);
+  ok(!strchr(poster, '?'), "poster query stripped");
+
+  const char *boot =
+    "{\"profile\":{\"user_profile_id\":\"ALEX01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
+    "\"settings\":{\"interface_language\":\"ro\",\"preferred_subtitle_languages\":[\"ron\",\"eng\"],\"only_preferred_subtitles\":true,\"continuous_subtitle_autosync\":true},"
+    "\"plugins\":["
+    "{\"sort_order\":1,\"transportUrl\":\"https://aio.example/manifest.json\",\"manifest\":{\"id\":\"aio\",\"name\":\"AIOStreams\",\"resources\":[{\"name\":\"stream\",\"types\":[\"movie\"]}],\"types\":[\"movie\"]}},"
+    "{\"sort_order\":0,\"manifest_url\":\"https://v3-cinemeta.strem.io/manifest.json\",\"manifest\":{\"id\":\"cinemeta\",\"name\":\"Cinemeta\",\"resources\":[\"catalog\",\"meta\"],\"types\":[\"movie\"]}}"
+    "],\"history\":[{\"item_id\":\"tt1\",\"item_type\":\"movie\",\"name\":\"Film\",\"poster\":\"https://img/p.jpg?tok=1\",\"time_offset\":1000,\"duration\":2000,\"watched\":false,\"in_library\":true,\"updated_at\":\"2026-01-02T00:00:00Z\",\"video_id\":\"tt1\"}]}";
+  cJSON *j = cJSON_Parse(boot), *plugins = NULL, *history = NULL;
+  ok(mtsync_parse_bootstrap(j, &plugins, &history), "bootstrap parses");
+  cJSON *addons = mtsync_plugins_to_addons(plugins);
+  ok(cJSON_GetArraySize(addons) == 2, "two plugins kept");
+  ok(!strcmp(js_str(cJSON_GetArrayItem(addons, 0), "transportUrl", ""), "https://v3-cinemeta.strem.io/manifest.json"), "plugins sorted by sort_order");
+  const cJSON *man = js_obj(cJSON_GetArrayItem(addons, 1), "manifest");
+  const cJSON *res = js_arr(man, "resources");
+  ok(res && cJSON_IsObject(cJSON_GetArrayItem(res, 0)), "AIOStreams object resources kept");
+  cJSON *lib = mtsync_history_to_lib_item(cJSON_GetArrayItem(history, 0));
+  ok(lib && !strcmp(js_str(lib, "_id", ""), "tt1") && !strchr(js_str(lib, "poster", ""), '?'), "history maps to library item");
+  ok(mtsync_lww_remote_wins("2026-02-01T00:00:00Z", "2026-01-01T00:00:00Z"), "LWW remote newer wins");
+  ok(!mtsync_lww_remote_wins("2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"), "LWW local newer kept");
+
+  MtHist h; memset(&h, 0, sizeof h);
+  snprintf(h.item_id, sizeof h.item_id, "tt1"); snprintf(h.item_type, sizeof h.item_type, "movie");
+  snprintf(h.name, sizeof h.name, "Film"); snprintf(h.poster, sizeof h.poster, "https://img/p.jpg?x=1");
+  snprintf(h.video_id, sizeof h.video_id, "tt1"); h.time_offset = 12; h.duration = 100;
+  snprintf(h.subtitle_source, sizeof h.subtitle_source, "external"); h.subtitle_delay = 1.4;
+  snprintf(h.subtitle_sync_mode, sizeof h.subtitle_sync_mode, "Ref sub");
+  snprintf(h.source_host, sizeof h.source_host, "https://u:p@cdn.host/file.mkv?token=zz");
+  snprintf(h.device_platform, sizeof h.device_platform, "android-tv");
+  snprintf(h.device_name, sizeof h.device_name, "SHIELD"); snprintf(h.app_version, sizeof h.app_version, "1.2.1");
+  cJSON *hj = mtsync_history_item_json(&h);
+  ok(!strcmp(js_str(hj, "source_host", ""), "cdn.host"), "telemetry source_host sanitised");
+  ok(!strchr(js_str(hj, "poster", ""), '?'), "telemetry poster query stripped");
+  ok(!strcmp(js_str(hj, "device_platform", ""), "android-tv"), "device_platform android-tv");
+  ok(!strcmp(js_str(hj, "subtitle_sync_mode", ""), "Ref sub"), "subtitle_sync_mode Ref sub");
+  cJSON *put = mtsync_settings_put_body();
+  ok(js_arr(put, "preferred_subtitle_languages") != NULL, "settings PUT body has preferred languages");
+
+  cJSON_Delete(j); cJSON_Delete(plugins); cJSON_Delete(history); cJSON_Delete(addons); cJSON_Delete(lib); cJSON_Delete(hj); cJSON_Delete(put);
+  if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
+  printf("all mtsync tests passed\n");
+  return 0;
+}

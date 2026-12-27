@@ -215,6 +215,32 @@ const char *plat_data_dir(void) { return dataDir; }
 void plat_window_size(int *w, int *h, Uint32 *flags) { *w = 1920; *h = 1080; *flags = SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN; }
 int plat_text_input(void) { return 0; }   /* a remote, no keyboard: the app draws its own */
 const char *plat_device_name(void) { return devName; }
+const char *plat_device_model(void) {
+  static char model[160];
+  if (!model[0]) { JNIEnv *e = atv_env(); jmethodID m = atv_method(e, 0, "model", "()Ljava/lang/String;");
+    if (m) { jstring s = (jstring)(*e)->CallStaticObjectMethod(e, atv_class(e, 0), m); if (atv_check(e)) atv_jstr(e, s, model, sizeof model); } }
+  return model[0] ? model : devName;
+}
+int plat_audio_window(const char *url, double startSec, double durSec, short **pcm, int *nsamp, int *ch, int *rate) {
+  if (pcm) *pcm = NULL; if (nsamp) *nsamp = 0; if (ch) *ch = 0; if (rate) *rate = 0;
+  if (!url || !pcm) return 0;
+  JNIEnv *e = atv_env(); if (!e) return 0;
+  jmethodID m = atv_method(e, 0, "audioWindow", "(Ljava/lang/String;DD)[B"); if (!m) return 0;
+  jclass c = atv_class(e, 0); if (!c) return 0;
+  jstring ju = (*e)->NewStringUTF(e, url);
+  jbyteArray arr = (jbyteArray)(*e)->CallStaticObjectMethod(e, c, m, ju, (jdouble)startSec, (jdouble)durSec);
+  (*e)->DeleteLocalRef(e, ju);
+  if (atv_check(e) || !arr) return 0;
+  jsize n = (*e)->GetArrayLength(e, arr); if (n < 16) { (*e)->DeleteLocalRef(e, arr); return 0; }
+  unsigned char *raw = malloc((size_t)n); if (!raw) { (*e)->DeleteLocalRef(e, arr); return 0; }
+  (*e)->GetByteArrayRegion(e, arr, 0, n, (jbyte *)raw); (*e)->DeleteLocalRef(e, arr);
+  int channels = raw[0] | raw[1] << 8, hz = raw[2] | raw[3] << 8 | raw[4] << 16 | raw[5] << 24;
+  int samples = (n - 8) / 2; short *out = malloc((size_t)samples * sizeof *out);
+  if (!out) { free(raw); return 0; }
+  memcpy(out, raw + 8, (size_t)samples * 2); free(raw);
+  *pcm = out; if (nsamp) *nsamp = samples; if (ch) *ch = channels > 0 ? channels : 1; if (rate) *rate = hz > 0 ? hz : 48000;
+  return samples > 0;
+}
 static int meminfo(const char *key) { FILE *f = fopen("/proc/meminfo", "r"); if (!f) return -1; char l[160]; int v = -1; size_t kl = strlen(key);
   while (fgets(l, sizeof l, f)) if (!strncmp(l, key, kl)) { long kb = atol(l + kl); v = (int)(kb / 1024); break; } fclose(f); return v; }
 int plat_mem_total_mb(void) { if (getenv("SB_MEMMB")) return atoi(getenv("SB_MEMMB")); int v = meminfo("MemTotal:"); return v > 0 ? v : 0; }

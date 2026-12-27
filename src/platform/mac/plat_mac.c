@@ -36,6 +36,9 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   }
 }
 const char *plat_device_name(void) { return "Mac preview"; }
+const char *plat_device_model(void) { return "Mac preview"; }
+int plat_audio_window(const char *url, double startSec, double durSec, short **pcm, int *nsamp, int *ch, int *rate) {
+  (void)url; (void)startSec; (void)durSec; if (pcm) *pcm = NULL; if (nsamp) *nsamp = 0; if (ch) *ch = 0; if (rate) *rate = 0; return 0; }
 
 int plat_text_input(void) { return getenv("SB_NO_TEXTINPUT") ? 0 : 1; } /* SB_NO_TEXTINPUT=1: preview the TV's own keyboard */
 

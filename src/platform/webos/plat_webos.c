@@ -113,6 +113,9 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
   return K_NONE;
 }
 const char *plat_device_name(void) { return devName; }
+const char *plat_device_model(void) { return devName; }
+int plat_audio_window(const char *url, double startSec, double durSec, short **pcm, int *nsamp, int *ch, int *rate) {
+  (void)url; (void)startSec; (void)durSec; if (pcm) *pcm = NULL; if (nsamp) *nsamp = 0; if (ch) *ch = 0; if (rate) *rate = 0; return 0; }
 
 int plat_text_input(void) { return 0; } /* the remote has no keyboard: the app draws one */
 

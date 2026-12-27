@@ -1,7 +1,7 @@
 /* Auto-sync: lines a downloaded subtitle up with a reference that is right for THIS video, the file's own subtitle
    tracks, else another subtitle made for this file (any language: only WHEN lines are spoken matters). The same words
-   on both sides vote for one shift; else every offset within +-30 s (50 ms steps) is tried at the usual frame-rate
-   ratios and the best overlap wins only when it clearly beats the rest. The answer is new time = old * f + d. The
+   on both sides vote for one shift; else every offset within +-60 s (50 ms steps) is tried at the usual frame-rate
+   ratios and the best overlap wins only when it clearly beats the rest (±60 s). The answer is new time = old * f + d. The
    matching runs on a thread of its own over bounded copies of both lists; it can be cancelled at any time (the job
    frees itself). */
 #ifndef SB_SUBSYNC_H

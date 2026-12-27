@@ -15,6 +15,7 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
+#include "core/mtsync.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,7 +57,7 @@ static void replace_in(char *s, size_t cap, const char *from, const char *to) {
 /* ---- account ------------------------------------------------------------------------------ */
 int sb_init(void) { return 1; }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }
-int sb_signed_in(void) { return sb_auth_key() != NULL; }
+int sb_signed_in(void) { return mtsync_signed_in(); }
 /* the account's session ended elsewhere (a sign-out on the phone that signed this TV in, or any logout of the same
    key): Stremio's API answers {"error":{"code":1,"message":"Session does not exist"}}. Taken as signed out: the dead
    key goes, everything kept on this device stays (library, profiles, Trakt), and the app opens the sign-in with a word
@@ -68,8 +69,8 @@ int sb_session_check(const cJSON *j) { const cJSON *e = js_obj(j, "error"); if (
   if (sb_signed_in()) { fprintf(stderr, "[account] the session no longer exists (ended elsewhere): signed out here, this TV's data kept\n"); store_remove("authKey"); store_flush(); sessGone = 1; }
   return 1; }
 int sb_session_gone_take(void) { int g = sessGone; sessGone = 0; return g; }
-const char *sb_user_email(void) { return js_str(store_node("user"), "email", ""); }
-const char *sb_user_id(void) { return js_str(store_node("user"), "_id", ""); }
+const char *sb_user_email(void) { return mtsync_signed_in() ? mtsync_display_name() : js_str(store_node("user"), "email", ""); }
+const char *sb_user_id(void) { return mtsync_signed_in() ? mtsync_profile_id() : js_str(store_node("user"), "_id", ""); }
 typedef struct { SbCb cb; void *ud; } CbBox;
 static void on_login(int st, const unsigned char *b, size_t n, void *ud) {
   CbBox *x = ud; cJSON *j = st == 200 ? net_json(b) : NULL; const cJSON *r = js_obj(j, "result");
@@ -96,13 +97,10 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
   CbBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud;
   net_post_json(STREMIO_API "/api/getUser", body, on_user, x); free(body);
 }
-void sb_logout(void) {
-  const char *ak = sb_auth_key();
-  if (ak) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/logout", body, NULL, NULL); free(body); }
-  sb_forget_local();
-}
+void sb_logout(void) { mtsync_sign_out(); }
 static unsigned adGen; static int adGenOk; /* (see addon_gen) */
-void sb_forget_local(void) { proflock_clear(); profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); store_flush(); lib_invalidate(); adGenOk = 0; }
+void sb_addons_replaced(void) { adGenOk = 0; }
+void sb_forget_local(void) { proflock_clear(); profiles_account_leave(); /* (this account's profiles parked under its id, main in use: what follows is main's and the account's) */ if (scrobble_state() != TRAKT_OFF) scrobble_unlink(); tw_forget(); traktrows_forget(); store_remove("notifs"); /* (another account's new episodes and Trakt rows never show to the next one) */ /* (Trakt goes with the account: connected under it, never left for the next one) */ store_remove("authKey"); store_remove("user"); store_remove("addons"); store_remove("lib"); store_remove("streams"); store_remove("mtProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits"); store_flush(); lib_invalidate(); adGenOk = 0; }
 /* addons */
 cJSON *sb_addons(void) { cJSON *a = store_node("addons"); return cJSON_IsArray(a) ? a : NULL; }
 /* a number for the addons as they are set up now (their addresses, which carry their configuration): the title
@@ -140,10 +138,15 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   }
   net_json_free(j); if (x->cb) x->cb(changed, x->ud); free(x);
 }
+static void on_mt_sync(int ok, const char *err, void *ud) {
+  ChBox *x = ud; (void)err;
+  static unsigned lastSig; unsigned sig = sb_addons_sig();
+  int changed = !ok ? -1 : (sig != lastSig); lastSig = sig;
+  if (x && x->cb) x->cb(changed, x->ud); free(x);
+}
 void sb_sync_addons(void (*cb)(int, void *), void *ud) {
-  const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(-2, ud); return; }
-  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddBoolToObject(o, "update", 1); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionGet", body, on_addons, x); free(body);
+  if (!mtsync_signed_in()) { if (cb) cb(-2, ud); return; }
+  ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; mtsync_sync(0, on_mt_sync, x);
 }
 /* ---- catalogs ------------------------------------------------------------------------------ */
 static const char *type_label(const char *t) { return !strcmp(t, "movie") ? T("Movies") : !strcmp(t, "series") ? T("Series") : t; }
@@ -614,7 +617,23 @@ static void push_raw(cJSON *it) { /* to the account's library (callers say it is
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); cJSON *ch = cJSON_CreateArray(); cJSON_AddItemToArray(ch, cJSON_Duplicate(it, 1)); cJSON_AddItemToObject(o, "changes", ch);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/datastorePut", body, NULL, NULL); free(body);
 }
-static void push_item(cJSON *it) { if (store_person_on()) { profcarry_lib_changed(it); return; } /* an extra profile's library is its own: nothing of it reaches the account's (profiles rule 2) */ push_raw(it); }
+static void push_item(cJSON *it) {
+  if (store_person_on()) { profcarry_lib_changed(it); return; }
+  if (!mtsync_signed_in() || !it) return;
+  MtHist h; memset(&h, 0, sizeof h);
+  snprintf(h.item_id, sizeof h.item_id, "%s", js_str(it, "_id", ""));
+  snprintf(h.item_type, sizeof h.item_type, "%s", js_str(it, "type", "movie"));
+  snprintf(h.name, sizeof h.name, "%s", js_str(it, "name", ""));
+  mtsync_strip_query(js_str(it, "poster", ""), h.poster, sizeof h.poster);
+  const cJSON *s = js_obj(it, "state");
+  snprintf(h.video_id, sizeof h.video_id, "%s", js_str(s, "video_id", h.item_id));
+  h.time_offset = js_num(s, "timeOffset", 0); h.duration = js_num(s, "duration", 0);
+  h.watched = js_num(s, "flaggedWatched", 0) > 0 || js_num(s, "timesWatched", 0) > 0;
+  h.in_library = !js_bool(it, "removed", 0);
+  snprintf(h.updated_at, sizeof h.updated_at, "%s", js_str(it, "_mtime", ""));
+  snprintf(h.subtitle_source, sizeof h.subtitle_source, "off");
+  mtsync_fill_device(&h); mtsync_note_play(&h); mtsync_history_soon(0);
+}
 /* an item of the real library (the root's lib, whoever is in use): kept and sent */
 static void root_save(cJSON *it) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; push_raw(it); }
 int sb_hidden_id(const char *id) { extern int profcarry_ours(const char *id); return id && profcarry_ours(id); } /* the app's own hidden entries in the account's library (profiles, part 6): never a title in any list */
@@ -1025,11 +1044,14 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   fprintf(stderr, "[lib] sync: %d titles on the account, %d newer there, %d sent\n", nrows, nw, npAll);
   net_json_free(j); pull_next(r);
 }
+static void on_mt_lib(int ok, const char *err, void *ud) {
+  PullReq *r = ud; (void)err; libSyncing = 0;
+  if (r && r->cb) r->cb(ok, r->ud); free(r);
+}
 void sb_pull_library(void (*cb)(int, void *), void *ud) {
-  const char *ak = sb_auth_key(); if (!ak || libSyncing) { if (cb) cb(0, ud); return; }
+  if (!mtsync_signed_in() || libSyncing) { if (cb) cb(0, ud); return; }
   libSyncing = 1; libSyncT = SDL_GetTicks();
-  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; net_post_json(STREMIO_API "/api/datastoreMeta", body, on_pull_meta, r); free(body);
+  PullReq *r = calloc(1, sizeof *r); r->cb = cb; r->ud = ud; mtsync_sync(0, on_mt_lib, r);
 }
 
 /* ---- streams ------------------------------------------------------------------------------- */

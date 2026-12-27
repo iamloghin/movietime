@@ -37,6 +37,7 @@ typedef void (*SbCb)(int ok, const char *err, void *ud);
 void sb_login(const char *email, const char *password, SbCb cb, void *ud);
 void sb_finish_login(const char *authKey, SbCb cb, void *ud);   /* QR sign-in: fetches the user */
 void sb_logout(void);
+void sb_addons_replaced(void);
 int  sb_session_check(const cJSON *answer); /* an API answer saying the session no longer exists: signed out here (data kept); 1 when it said so */
 int  sb_session_gone_take(void);           /* 1 once after the session was found gone: the app opens the sign-in */
 void sb_forget_local(void);   /* this TV signs out (its kept account, addons, library), the session itself left alone */

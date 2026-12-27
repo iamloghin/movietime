@@ -199,7 +199,8 @@ static void *sync_main(void *arg) {
 }
 static SubSync *job_new(double center, double behind, double ahead, int nx, int nr) {
   SubSync *j = calloc(1, sizeof *j); if (!j) return NULL;
-  pthread_mutex_init(&j->mu, NULL); j->refs = 2; j->center = center; j->behind = behind; j->ahead = ahead; j->range = 30;
+  pthread_mutex_init(&j->mu, NULL); j->refs = 2; j->center = center; j->behind = behind; j->ahead = ahead; j->range = 60;
+  j->range = 60;
   j->x = calloc(nx < X_MAX ? (nx ? nx : 1) : X_MAX, sizeof *j->x); j->r = calloc(nr < R_MAX ? (nr ? nr : 1) : R_MAX, sizeof *j->r);
   if (!j->x || !j->r) { free(j->x); free(j->r); pthread_mutex_destroy(&j->mu); free(j); return NULL; }
   return j;

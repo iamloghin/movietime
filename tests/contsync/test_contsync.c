@@ -20,8 +20,11 @@ int main(void) {
   contsync_mark_ran(&s); s.inFlight = 0;
   ok(!contsync_due(&s), "not due right after a run");
 
-  s.playAcc = 149; ok(!contsync_due(&s), "not yet 150s");
+  s.locked = 1; s.playAcc = 149; ok(!contsync_due(&s), "not yet 150s");
   s.playAcc = 150; ok(contsync_due(&s), "due every 150s of playback");
+  contsync_mark_ran(&s); s.inFlight = 0; s.locked = 0; s.waitS = 28;
+  s.playAcc = 27; ok(!contsync_due(&s), "no-dialogue retry waits ~28s");
+  s.playAcc = 28; ok(contsync_due(&s), "fast retry when unlocked");
   contsync_mark_ran(&s); s.inFlight = 0;
 
   s.now = 20; contsync_note_seek(&s, 20);

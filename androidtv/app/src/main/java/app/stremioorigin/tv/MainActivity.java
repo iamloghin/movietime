@@ -139,6 +139,8 @@ public class MainActivity extends SDLActivity {
     /* the TV's home-screen rows (src/platform/androidtv/homerows_atv.c sends the list when it changes): HomeRows */
     /* the rate the display composes at now (its mode: the video's own while one plays with its rate matched), 0 unknown */
     public static float displayHz() { MainActivity a = self; if (a == null) return 0; try { return a.getWindowManager().getDefaultDisplay().getRefreshRate(); } catch (Throwable t) { return 0; } }
+    public static String model() { return Build.MODEL != null ? Build.MODEL : ""; }
+    public static byte[] audioWindow(String url, double startSec, double durSec) { return AudioTap.window(url, startSec, durSec); }
     public static void homeRows(String json) { MainActivity a = self; if (a != null && json != null) HomeRows.update(a, json); }
     /* a card from the TV's home screen (CardActivity): played by the app (homerows_atv.c) */
     static void cardLink(String u) { if (u != null && u.startsWith("stremioorigin://play/")) link = "stremio:" + u.substring(14); }

@@ -19,6 +19,9 @@ int plat_map_key(const SDL_KeyboardEvent *e);
 int plat_text_input(void);
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
+const char *plat_device_model(void); /* Android Build.MODEL; elsewhere the device name */
+/* Decode a short audio window for subtitle Auto-Sync. 1 and malloc'd interleaved s16 in *pcm. */
+int plat_audio_window(const char *url, double startSec, double durSec, short **pcm, int *nsamp, int *ch, int *rate);
 const char *plat_log_header(void);   /* a line for shared logs about this device (no names): "" where there is nothing (core/applog.c has the default) */
 /* the device's RAM in MB (0 when unknown): picks the picture budget and the drawing size */
 int plat_mem_total_mb(void);
