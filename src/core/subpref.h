@@ -34,6 +34,20 @@ void subpref_tick(void);
 void subpref_note_stream(const char *vid, const Stream *s);
 void subpref_streams_done(const char *vid);
 int  subpref_stream_ok(const char *vid, const Stream *s);
-int  subpref_blocked(const char *vid);   /* lookup finished and nothing playable */
+int  subpref_blocked(const char *vid);   /* lookup finished and nothing playable, unless this title was allowed */
 void subpref_refuse(void);               /* the missing-language message */
+/* Titles the viewer agreed to watch without a preferred-language subtitle. Keyed by the title id
+   (tt1234567), kept in app storage across restarts. */
+void subpref_title_key(const char *idOrVid, char *out, size_t cap);
+int  subpref_nosub_allowed(const char *titleId);
+void subpref_nosub_allow(const char *titleId);
+int  subpref_missing(const char *vid);   /* lookup finished and no preferred-language subtitle, allowlist ignored */
+int  subpref_needs_ask(const char *vid); /* missing preferred subs, and this title is not yet allowed */
+/* 0 play, 1 play because this title was remembered, 2 ask first */
+int  subpref_play_choice(int missing, int allowed);
+/* Facts from the last finished lookup, for the missing-subtitle log. */
+int  subpref_lookup_total(const char *vid);
+int  subpref_lookup_failed(const char *vid);
+int  subpref_lookup_langs(const char *vid, char out[][8], int max);
+int  subpref_lookup_addons(const char *vid, char out[][64], int max);
 #endif

@@ -154,6 +154,25 @@ int main(void) {
   ok(againItem && !strcmp(js_str(againItem, "subtitle_sync_mode", ""), "Audio"), "decoded telemetry encodes again");
   ok(againItem && !strcmp(js_str(againItem, "source_host", ""), "cdn.torbox.app"), "decoded source_host stays a hostname");
 
+  mt_api_url(MT_DEFAULT_URL, "Demo1", "/subtitle-missing", url, sizeof url);
+  ok(!strcmp(url, "https://movietime-sync.vercel.app/api/v1/profiles/Demo1/subtitle-missing"), "subtitle-missing url");
+  ok(!strcmp(mt_submiss_reason(0, 0), "no_subtitles_returned"), "zero subtitles");
+  ok(!strcmp(mt_submiss_reason(4, 0), "only_non_preferred_languages"), "other languages only");
+  ok(!strcmp(mt_submiss_reason(0, 1), "addon_error_or_timeout"), "lookup failure with no subtitles");
+  ok(!strcmp(mt_submiss_reason(3, 1), "only_non_preferred_languages"), "a partial failure still reports the languages found");
+  { const char *pref[] = { "rum", "eng" }; const char *avail[] = { "eng", "spa" }; const char *ads[] = { "OpenSubtitles v3" };
+    cJSON *miss = mt_submiss_payload("tt1234567", "tt1234567:1:2", "series", "Show", pref, 2, avail, 2, 4, ads, 1,
+                                     "AIOStreams", "https://cdn.example/file?token=secret 1080p BluRay", "only_non_preferred_languages",
+                                     "continued_without_subtitle", "android-phone", "Pixel", "1.2.2");
+    ok(!strcmp(js_str(miss, "item_id", ""), "tt1234567"), "missing-subtitle item id");
+    ok(!strcmp(js_str(miss, "video_id", ""), "tt1234567:1:2"), "missing-subtitle video id");
+    ok(!strcmp(js_str(miss, "action", ""), "continued_without_subtitle"), "missing-subtitle action");
+    ok(!strcmp(js_str(miss, "reason", ""), "only_non_preferred_languages"), "missing-subtitle reason");
+    ok(js_num(miss, "total_subtitles_returned", -1) == 4, "missing-subtitle total");
+    ok(!strstr(js_str(miss, "source_name", ""), "http") && !strstr(js_str(miss, "source_name", ""), "token"), "source name drops the stream address");
+    ok(strstr(js_str(miss, "source_name", ""), "1080p") != NULL, "source name keeps the release label");
+    cJSON_Delete(miss); }
+
   p.allow_plugin_edits = 1;
   ok(!mt_plugins_locked(&p), "plugin edits allowed when the profile says so");
 

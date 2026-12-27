@@ -3,11 +3,13 @@
 #include "core/store.h"
 #include "core/i18n.h"
 #include "core/app.h"
+#include "core/addons.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <ctype.h>
+#include <time.h>
 
 static const char *RO_NAME[][2] = {
   { "eng", "engleză" }, { "rum", "română" }, { "fre", "franceză" }, { "spa", "spaniolă" }, { "spl", "spaniolă (LA)" },
@@ -162,9 +164,32 @@ static struct {
   int osDone, adDone, itemHas;
   int streamsDone, streamHas, anyOk;
   int blocked;
+  int subN, osN, adN, streamN, failed, nlang, naddon;
+  char lang[24][8];
+  char addon[12][64];
+  time_t started;
 } W;
 static char blockedVid[SB_VID];
 static void subpref_forget(void) { blockedVid[0] = 0; W.blocked = 0; W.vid[0] = 0; }
+
+static void note_lang(const char *lang) {
+  char k[8]; canon(lang, k, sizeof k);
+  if (!k[0]) return;
+  for (int i = 0; i < W.nlang; i++) if (!strcmp(W.lang[i], k)) return;
+  if (W.nlang < 24) snprintf(W.lang[W.nlang++], sizeof W.lang[0], "%s", k);
+}
+static void note_addon(const char *name) {
+  if (!name || !*name) return;
+  for (int i = 0; i < W.naddon; i++) if (!strcmp(W.addon[i], name)) return;
+  if (W.naddon < 12) snprintf(W.addon[W.naddon++], sizeof W.addon[0], "%s", name);
+}
+static void note_subs(SubEntry *subs, int n) {
+  if (n < 0) n = 0;
+  for (int i = 0; i < n; i++) {
+    note_lang(subs[i].lang);
+    if (subs[i].addon[0]) note_addon(subs[i].addon);
+  }
+}
 
 static int item_ready(void) { return W.osDone && W.adDone; }
 static void remember(void) {
@@ -173,7 +198,11 @@ static void remember(void) {
   if (subpref_all_blocked(subpref_only(), ready, W.streamsDone, any)) { W.blocked = 1; snprintf(blockedVid, sizeof blockedVid, "%s", W.vid); }
   else if (any) { W.blocked = 0; if (!strcmp(blockedVid, W.vid)) blockedVid[0] = 0; }
 }
-static void take_subs(SubEntry *subs, int n) {
+static void take_subs(SubEntry *subs, int n, int fromOs) {
+  if (n < 0) n = 0;
+  if (fromOs) W.osN = n; else W.adN = n;
+  W.subN = W.osN + W.adN + W.streamN;
+  note_subs(subs, n);
   if (subpref_only()) {
     subpref_ensure();
     const char *list[SUBPREF_MAX];
@@ -183,12 +212,14 @@ static void take_subs(SubEntry *subs, int n) {
   free(subs);
 }
 static void on_os(SubEntry *subs, int n, int ok, void *ud) {
-  (void)ok; if ((unsigned)(uintptr_t)ud != W.gen) { free(subs); return; }
-  take_subs(subs, n); W.osDone = 1; remember();
+  if ((unsigned)(uintptr_t)ud != W.gen) { free(subs); return; }
+  if (!ok) W.failed = 1;
+  take_subs(subs, n, 1); W.osDone = 1; remember();
 }
 static void on_ad(SubEntry *subs, int n, int final, int ok, void *ud) {
-  (void)ok; if ((unsigned)(uintptr_t)ud != W.gen) { free(subs); return; }
-  take_subs(subs, n); if (final) W.adDone = 1; remember();
+  if ((unsigned)(uintptr_t)ud != W.gen) { free(subs); return; }
+  if (final && ok <= 0 && subs_addons_for(W.type, W.vid) > 0) W.failed = 1;
+  take_subs(subs, n, 0); if (final) W.adDone = 1; remember();
 }
 static void on_part(StreamGroup *g, int gi, void *ud) {
   (void)gi;
@@ -204,6 +235,10 @@ void subpref_watch(const char *type, const char *vid) {
   static unsigned genKeep; W.gen = ++genKeep;
   snprintf(W.type, sizeof W.type, "%s", type);
   snprintf(W.vid, sizeof W.vid, "%s", vid);
+  W.started = time(NULL);
+  note_addon("OpenSubtitles v3");
+  { cJSON *ads = sb_addons(); const cJSON *ad;
+    if (ads) cJSON_ArrayForEach(ad, ads) if (addon_serves_subs(ad, type, vid)) note_addon(addon_name(ad)); }
   if (!subpref_only()) { W.osDone = W.adDone = W.streamsDone = 1; return; }
   unsigned g = W.gen;
   subs_list(type, vid, on_os, (void *)(uintptr_t)g);
@@ -212,11 +247,22 @@ void subpref_watch(const char *type, const char *vid) {
   subs_find(&q, NULL, 0, on_ad, (void *)(uintptr_t)g);
   sb_streams_ex(type, vid, on_part, on_done, NULL, (void *)(uintptr_t)g);
 }
-void subpref_tick(void) { subs_pump(); }
+void subpref_tick(void) {
+  subs_pump();
+  if (W.vid[0] && subpref_only() && W.started && time(NULL) - W.started > 25 && (!item_ready() || !W.streamsDone)) {
+    W.failed = 1;
+    W.osDone = W.adDone = W.streamsDone = 1;
+    remember();
+  }
+}
 void subpref_note_stream(const char *vid, const Stream *s) {
   if (!s || !vid || strcmp(vid, W.vid)) return;
   SubEntry *subs = NULL; int n = sb_stream_subs(s, &subs);
   int hit = 0;
+  W.streamN += n < 0 ? 0 : n;
+  W.subN = W.osN + W.adN + W.streamN;
+  note_subs(subs, n);
+  if (s->addon[0]) note_addon(s->addon);
   if (subpref_only()) {
     subpref_ensure();
     for (int i = 0; i < n && !hit; i++) for (int k = 0; k < ncodes; k++) if (lang_matches_code(subs[i].lang, codes[k])) hit = 1;
@@ -227,8 +273,81 @@ void subpref_note_stream(const char *vid, const Stream *s) {
   remember();
 }
 void subpref_streams_done(const char *vid) { if (vid && !strcmp(vid, W.vid)) { W.streamsDone = 1; remember(); } }
+void subpref_title_key(const char *idOrVid, char *out, size_t cap) {
+  snprintf(out, cap, "%s", idOrVid ? idOrVid : "");
+  char *c = strchr(out, ':');
+  if (c) *c = 0;
+}
+static int id_ok(const char *id) {
+  if (!id || !*id || strlen(id) >= SB_ID) return 0;
+  for (const unsigned char *p = (const unsigned char *)id; *p; p++)
+    if (!isalnum(*p) && *p != '_' && *p != '-') return 0;
+  return 1;
+}
+int subpref_nosub_allowed(const char *titleId) {
+  char key[SB_ID]; subpref_title_key(titleId, key, sizeof key);
+  if (!id_ok(key)) return 0;
+  const char *s = store_get("nosubAllow", "");
+  size_t n = strlen(key);
+  for (const char *p = s; p && *p; ) {
+    const char *c = strchr(p, ',');
+    size_t m = c ? (size_t)(c - p) : strlen(p);
+    if (m == n && !strncmp(p, key, n)) return 1;
+    if (!c) break;
+    p = c + 1;
+  }
+  return 0;
+}
+void subpref_nosub_allow(const char *titleId) {
+  char key[SB_ID]; subpref_title_key(titleId, key, sizeof key);
+  if (!id_ok(key) || subpref_nosub_allowed(key)) return;
+  const char *cur = store_get("nosubAllow", "");
+  char buf[8000];
+  if (cur && *cur) snprintf(buf, sizeof buf, "%s,%s", cur, key);
+  else snprintf(buf, sizeof buf, "%s", key);
+  /* Keep the newest titles if the list grows past the stored string. */
+  if (strlen(buf) >= sizeof buf - 1) {
+    const char *cut = strchr(buf, ',');
+    snprintf(buf, sizeof buf, "%s", cut ? cut + 1 : key);
+    if (!strstr(buf, key)) {
+      size_t n = strlen(buf);
+      snprintf(buf + n, sizeof buf - n, "%s%s", n ? "," : "", key);
+    }
+  }
+  store_set("nosubAllow", buf);
+  store_flush();
+}
+int subpref_missing(const char *vid) {
+  if (!subpref_only() || !vid) return 0;
+  if (blockedVid[0] && !strcmp(blockedVid, vid)) return 1;
+  if (!strcmp(W.vid, vid) && W.blocked) return 1;
+  return 0;
+}
+int subpref_needs_ask(const char *vid) {
+  if (!subpref_missing(vid)) return 0;
+  char key[SB_ID]; subpref_title_key(vid, key, sizeof key);
+  return !subpref_nosub_allowed(key);
+}
+int subpref_play_choice(int missing, int allowed) {
+  if (!missing) return 0;
+  return allowed ? 1 : 2;
+}
+static int lookup_for(const char *vid) { return vid && W.vid[0] && !strcmp(W.vid, vid); }
+int subpref_lookup_total(const char *vid) { return lookup_for(vid) ? W.subN : 0; }
+int subpref_lookup_failed(const char *vid) { return lookup_for(vid) ? W.failed : 0; }
+int subpref_lookup_langs(const char *vid, char out[][8], int max) {
+  int n = 0; if (!lookup_for(vid) || !out || max <= 0) return 0;
+  for (int i = 0; i < W.nlang && n < max; i++) snprintf(out[n++], 8, "%s", W.lang[i]);
+  return n;
+}
+int subpref_lookup_addons(const char *vid, char out[][64], int max) {
+  int n = 0; if (!lookup_for(vid) || !out || max <= 0) return 0;
+  for (int i = 0; i < W.naddon && n < max; i++) snprintf(out[n++], 64, "%s", W.addon[i]);
+  return n;
+}
 int subpref_stream_ok(const char *vid, const Stream *s) {
   if (!subpref_only()) return 1;
+  if (vid && subpref_nosub_allowed(vid)) return 1;
   if (!vid || strcmp(vid, W.vid)) subpref_watch(W.type[0] ? W.type : "movie", vid);
   int streamHas = 0;
   if (s) {
@@ -240,9 +359,7 @@ int subpref_stream_ok(const char *vid, const Stream *s) {
   return subpref_source_ok(1, item_ready(), W.itemHas, streamHas);
 }
 int subpref_blocked(const char *vid) {
-  if (!subpref_only() || !vid) return 0;
-  if (blockedVid[0] && !strcmp(blockedVid, vid)) return 1;
-  if (!strcmp(W.vid, vid) && W.blocked) return 1;
-  return 0;
+  if (!subpref_missing(vid)) return 0;
+  return !subpref_nosub_allowed(vid);
 }
 void subpref_refuse(void) { char msg[240]; subpref_missing_msg(msg, sizeof msg); toast(msg, 3600, NULL); }

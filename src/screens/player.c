@@ -2676,7 +2676,11 @@ static unsigned bestTok, bestSess; static double bestPos = -1; /* a phone's play
 static void on_best_status(const char *t, void *ud) { if (P.open && !P.closing && !P.started && bestTok && (unsigned)(uintptr_t)ud == bestSess) set_status(t); }
 static void on_best_done(const Stream *s, const BestRate *r, void *ud) {
   if (!P.open || P.closing || P.started || (unsigned)(uintptr_t)ud != bestSess) return; bestTok = 0;
-  if (s && subpref_only() && !subpref_stream_ok(P.vid, s)) { if (subpref_blocked(P.vid)) { char msg[240]; subpref_missing_msg(msg, sizeof msg); fail(msg); } else fail(T("No stream suits this phone. Pick one from Sources")); return; }
+  if (s && subpref_only() && !subpref_stream_ok(P.vid, s)) {
+#ifdef SB_PHONE
+    if (subpref_missing(P.vid)) { extern int ph_nosub_hold_best(const char *type, const char *id, const char *vid); if (ph_nosub_hold_best(P.type, P.id, P.vid)) return; }
+#endif
+    if (subpref_blocked(P.vid)) { char msg[240]; subpref_missing_msg(msg, sizeof msg); fail(msg); } else fail(T("No stream suits this phone. Pick one from Sources")); return; }
 #ifdef SB_PHONE
   if (!s) { fail(T("No stream suits this phone. Pick one from Sources")); return; }
 #else
@@ -2725,7 +2729,11 @@ static void try_next(void) {
 void player_cast_best(const char *type, const char *id, const char *vid, double pos) { player_choose_best(type, id, vid); bestPos = pos > 0 ? pos : 0; }
 void player_choose_best(const char *type, const char *id, const char *vid) {
   subpref_watch(type, vid);
+#ifdef SB_PHONE
+  { extern int ph_nosub_hold_best(const char *type, const char *id, const char *vid); extern void ph_nosub_auto(const char *type, const char *id, const char *vid, const Stream *src); if (ph_nosub_hold_best(type, id, vid)) return; ph_nosub_auto(type, id, vid, NULL); }
+#else
   if (subpref_blocked(vid)) { subpref_refuse(); return; }
+#endif
 #ifdef SB_PHONE
   { extern int cast_connected(void); extern void cast_choose_best(const char *type, const char *id, const char *vid); if (!P.open && cast_connected()) { cast_choose_best(type, id, vid); return; } } /* on a TV: chosen here, played there (the phone's player stays shut) */
   if (!P.open && sb_local_stream) { Stream ls; if (sb_local_stream(id, vid, &ls)) { app_play(&ls, type, id, vid, 0); return; } } /* a download of it (done, or coming in order): at once, no stream looked for */

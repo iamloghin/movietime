@@ -125,13 +125,13 @@ static const char *play_vid(void) { if (!is_series()) return D.it.id; int k = pl
 static int play_blocked(void) { const char *vid = play_vid(); subpref_watch(D.it.type, vid); return subpref_blocked(vid); }
 void title_play(int a, int b) { (void)a; (void)b; if (hold_ended()) return;
   if (!D.gotMeta) { D.openStreams = 1; return; }
-  if (play_blocked()) { subpref_refuse(); return; }
+  play_blocked(); /* keep the lookup going; a missing preferred subtitle asks instead of refusing */
   extern int best_on(void); extern void player_choose_best(const char *type, const char *id, const char *vid);
   if (!is_series()) { if (best_on()) player_choose_best(D.it.type, D.it.id, D.it.id); else ph_streams_show(&D.it, D.it.id, NULL); return; } /* the best fit at once when that is on */
   int k = place_k(); if (k < 0) return; char nm[300]; ep_name(k, nm, sizeof nm);
   if (best_on()) player_choose_best(D.it.type, D.it.id, D.eps[k].id); else ph_streams_show(&D.it, D.eps[k].id, nm);
 }
-static void resume_act(int a, int b) { (void)a; (void)b; if (hold_ended()) return; if (play_blocked()) { subpref_refuse(); return; } Item it = D.it; CwInfo ci; memset(&ci, 0, sizeof ci);
+static void resume_act(int a, int b) { (void)a; (void)b; if (hold_ended()) return; play_blocked(); Item it = D.it; CwInfo ci; memset(&ci, 0, sizeof ci);
   if (is_series()) { int k = place_k(); if (k < 0 || !resumes(D.eps[k].id)) { title_play(0, 0); return; } snprintf(ci.vid, sizeof ci.vid, "%s", D.eps[k].id); } else { if (!resumes(it.id)) { title_play(0, 0); return; } snprintf(ci.vid, sizeof ci.vid, "%s", it.id); }
   Stream st; if (sb_resume_stream(it.id, ci.vid, &st)) { app_play(&st, it.type, it.id, ci.vid, 0); return; } /* the stream it was playing, from where it stopped */
   extern int best_on(void); extern void player_choose_best(const char *type, const char *id, const char *vid);
@@ -358,7 +358,7 @@ static void draw(void) { ph_fly_ready(&D.it);
       float w = bare ? h : text_width(lb[i], F_SMALL + 1, 800, 0) + 40 + 14 + 48; if (main) { static Tween mw; static unsigned mg; if (mg != D.gen || mw.v <= 0) { mg = D.gen; tween_set(&mw, w); } tween_to(&mw, w, 0.3f, EASE_WEB); tween_tick(&mw, phDt); w = mw.v; } /* (its words changing: it glides to its new width) */
       float hk = main ? mainHold : i == 1 ? dlHold : 0; float pk = press_k(x, y, w, h), ks = hk > 0 ? 1 - 0.05f * pk + 0.12f * hk * hk * (3 - 2 * hk) + 0.05f * pk : 1 - 0.05f * pk; gfx_scale_push(ks, ks, x + w / 2, y + h / 2); /* Play held: it swells as the hold fills (the streams come at the end) */
       if (hk > 0) gfx_shadow(x, y, w, h, h / 2, 34 * hk, col_alpha(ACC | 0xff000000u, 0.7f * hk)); /* (its glow in the theme) */
-      if (main) gfx_rrect(x, y, w, h, h / 2, play_blocked() ? WHITE_A(90) : WHITE_A(245)); else { gfx_rrect(x, y, w, h, h / 2, WHITE_A(pk > 0 ? (int)(18 + 22 * pk) : 14)); if (ok > 0.01f) gfx_rrect(x, y, w, h, h / 2, col_alpha(ACC, 0.36f * ok)); gfx_ring(x, y, w, h, h / 2, 1, WHITE_A((int)(26 * (1 - ok)))); }
+      if (main) { play_blocked(); gfx_rrect(x, y, w, h, h / 2, WHITE_A(245)); } else { gfx_rrect(x, y, w, h, h / 2, WHITE_A(pk > 0 ? (int)(18 + 22 * pk) : 14)); if (ok > 0.01f) gfx_rrect(x, y, w, h, h / 2, col_alpha(ACC, 0.36f * ok)); gfx_ring(x, y, w, h, h / 2, 1, WHITE_A((int)(26 * (1 - ok)))); }
       uint32_t c = main ? RGB(14, 12, 20) : col_mix(WHITE_A(235), ACC3 | 0xff000000u, ok); float icx = bare ? x + w / 2 - 20 : x + 24, icy = y + h / 2 - 20;
       if (i == 2 || i == 4) { const char *offI = i == 2 ? "ph_plus" : "eye", *onI = i == 2 ? "ph_lib" : "check"; /* (in the Library: the bar's sign; the tick is Watched's alone) */ float pop = 1 + 0.22f * sinf(ok * (float)M_PI) * (onT[i].to != onT[i].v || (ok > 0.02f && ok < 0.98f)); gfx_scale_push(pop, pop, icx + 20, icy + 20);
         if (ok < 0.99f) icon_draw_rot(offI, icx, icy, 40, col_alpha(c, 1 - ok), 90 * ok); if (ok > 0.01f) icon_draw_rot(onI, icx, icy, 40, col_alpha(c, ok), -90 * (1 - ok)); gfx_scale_pop(); }

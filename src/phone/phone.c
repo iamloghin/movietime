@@ -14,6 +14,8 @@
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "screens/player.h"
+#include "core/subpref.h"
+#include "core/movietime.h"
 
 float sb_layout_w = 720, sb_layout_h = 1600, INS_T, INS_B, INS_L, KB_H, phDt = 1 / 60.0f;
 static float pxPerUnit = 1; static double insAt;
@@ -139,13 +141,13 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
   float x = e->tfinger.x * SB_W, y = e->tfinger.y * SB_H; double now = e->tfinger.timestamp / 1000.0; /* the event's own time (the frame's clock is the same for every event in it) */
   if (ph_rtl_mirror()) x = SB_W - x; /* (right to left: the pages are drawn mirrored, the finger is read the same way) */
   if (e->type == SDL_FINGERDOWN) { if (F.down) return; pressStale = 0; pressR.w = 0; pressNow.w = 0; pressFrame = -1; dragFadeOn = 0; memset(&F, 0, sizeof F); F.down = 1; F.x0 = F.x = F.lx = x; F.y0 = F.y = F.ly = y; F.t0 = app_now(); F.lt = now;
-    if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
+    if (player_open() && app_overlay != &sheetHost && !ph_nosub_open()) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); F.down = 0; return; } /* the player has its own touch (src/phone/player_phone.c) */
     { extern int app_can_back(void); F.edge = !sheet && !app_overlay && !backGoing && app_can_back() && SCR != SCR_HOME && SCR != SCR_DISC && SCR != SCR_LIB && SCR != SCR_LOGIN && SCR != SCR_SET; (void)ph_settings_direct; F.tabs = !sheet && !app_overlay && !tabGoing && strip_at(SCR) >= 0 && y < SB_H - INS_B - BAR_H - 100; /* (not on the bar or its choices) */ } /* from the left edge of an inner page: maybe a swipe back */
     { int p = cur ^ 1; for (int i = nScrub[p] - 1; i >= 0; i--) if (inside(x, y, scrubs[p][i].x, scrubs[p][i].y, scrubs[p][i].w, scrubs[p][i].h)) { F.sc = scrubs[p][i]; F.scOn = 1; F.scCell = -1; break; } } /* held on a row of choices: sliding picks */
     /* a moving list stops under the finger */
     int p = cur ^ 1; for (int i = nDrag[p] - 1; i >= (sheet ? dragFloor[p] : 0); i--) if (inside(x, y, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h) && fabsf(drags[p][i].s->vel) > 30) { drags[p][i].s->vel = 0; drags[p][i].s->drag = 1; F.caught = drags[p][i].s; break; } /* (held still; which way the finger goes decides: a scroll, a page swipe, a swipe back) */
     return; }
-  if (player_open() && app_overlay != &sheetHost) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); return; }
+  if (player_open() && app_overlay != &sheetHost && !ph_nosub_open()) { extern int phone_player_finger(const SDL_Event *e); phone_player_finger(e); return; }
   if (!F.down) return;
   if (e->type == SDL_FINGERMOTION) { F.x = x; F.y = y; { float dm = hypotf(x - F.x0, y - F.y0); if (dm > F.moved) F.moved = dm; }
     if (F.tabs && !F.drag && hypotf(x - F.x0, y - F.y0) > 12) { int side = 0, p = cur ^ 1; for (int i = 0; i < nDrag[p]; i++) if (drags[p][i].axis == 0 && inside(F.x0, F.y0, drags[p][i].x, drags[p][i].y, drags[p][i].w, drags[p][i].h)) side = 1;
@@ -678,7 +680,124 @@ void ph_play_external(const Stream *s, const char *title) { const char *pk = sto
   if (strncmp(s->url, "http", 4)) { toast(T("This stream plays in the app only"), 2400, NULL); return; }
   if (!pplat_open_external_with(s->url, extTitle, pk)) toast(T("No video player app on this phone."), 2600, NULL); }
 static void (*tvPlay)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
+static int nsPass;
+static struct {
+  int on, fromStart, hasSt, best;
+  Stream st;
+  char type[16], id[SB_ID], vid[SB_VID];
+  Screen *under;
+  void (*go)(void);
+  char just[SB_ID];
+} NS;
+static Screen nosubHost;
+int ph_nosub_open(void) { return NS.on; }
+static void nosub_log(const char *action) {
+  mt_log_subtitle_missing(NS.type, NS.id, NS.vid, NULL, NS.hasSt ? NS.st.addon : "", NS.hasSt ? (NS.st.name[0] ? NS.st.name : NS.st.title) : "", action);
+}
+static void nosub_close(void) {
+  NS.on = 0;
+  if (app_overlay == &nosubHost) app_overlay = NS.under;
+  NS.under = NULL;
+}
+static void nosub_cancel(int a, int b) {
+  (void)a; (void)b;
+  if (!NS.on) return;
+  nosub_log("cancelled");
+  int waiting = player_waiting();
+  nosub_close();
+  if (waiting) player_close();
+}
+static void nosub_yes(int a, int b) {
+  (void)a; (void)b;
+  if (!NS.on) return;
+  void (*go)(void) = NS.go;
+  subpref_nosub_allow(NS.id);
+  snprintf(NS.just, sizeof NS.just, "%s", NS.id);
+  nosub_log("continued_without_subtitle");
+  nosub_close();
+  if (go) go();
+}
+static int nosub_key(int k) { if (k == K_BACK) { nosub_cancel(0, 0); return 1; } return 1; }
+static void nosub_draw(void) {
+  if (!NS.on) return;
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(150));
+  hit_shield(0, 0, SB_W, SB_H);
+  hit_act(0, 0, SB_W, SB_H, nosub_cancel, 0, 0);
+  float w = SB_W - 2 * PAD, h = 340, x = PAD, y = (SB_H - h) / 2;
+  ph_glass(x, y, w, h, 36, RGBA(22, 20, 30, 230));
+  gfx_ring(x, y, w, h, 36, 1.5f, WHITE_A(36));
+  hit_shield(x, y, w, h);
+  text_draw_wrapped("Vrei s\xc4\x83 continui f\xc4\x83r\xc4\x83 subtitrare?", x + 28, y + 48, w - 56, 3, F_BODY + 2, 750, TXT, 0, ALIGN_CENTER, 36);
+  float bh = 78, gap = 16, by = y + h - 28 - bh * 2 - gap, bx = x + 28, bw = w - 56;
+  float pk = press_k(bx, by, bw, bh);
+  gfx_rrect(bx, by, bw, bh, bh / 2, RGB(0x33, 0xbe, 0x61));
+  if (pk > 0) gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A((int)(28 * pk)));
+  text_draw("Da, continu\xc4\x83", bx + bw / 2, by + bh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, RGB(14, 12, 20), 0, bw - 24, ALIGN_CENTER);
+  hit_act(bx, by, bw, bh, nosub_yes, 0, 0);
+  float cy = by + bh + gap; pk = press_k(bx, cy, bw, bh);
+  ph_glass(bx, cy, bw, bh, bh / 2, RGBA(16, 14, 22, 92));
+  gfx_ring(bx, cy, bw, bh, bh / 2, 1, WHITE_A(34));
+  if (pk > 0) gfx_rrect(bx, cy, bw, bh, bh / 2, WHITE_A((int)(22 * pk)));
+  text_draw("Anuleaz\xc4\x83", bx + bw / 2, cy + bh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, TXT, 0, bw - 24, ALIGN_CENTER);
+  hit_act(bx, cy, bw, bh, nosub_cancel, 0, 0);
+}
+static Screen nosubHost = { NULL, NULL, nosub_key, NULL, nosub_draw, NULL, NULL, NULL, NULL, NULL };
+static void nosub_show(void) {
+  if (F.down) ph_press_cancel();
+  NS.under = app_overlay;
+  NS.on = 1;
+  app_overlay = &nosubHost;
+  phone_keyboard(0);
+}
+static int nosub_movie(const char *type) { return type && (!strcmp(type, "movie") || !strcmp(type, "series")); }
+int ph_nosub_hold(const char *type, const char *id, const char *vid, const Stream *src, void (*go)(void)) {
+  if (nsPass || NS.on || !nosub_movie(type) || !id || !vid) return 0;
+  subpref_watch(type, vid);
+  char key[SB_ID]; subpref_title_key(id, key, sizeof key);
+  int choice = subpref_play_choice(subpref_missing(vid), subpref_nosub_allowed(key));
+  if (choice == 2) {
+    memset(&NS.st, 0, sizeof NS.st);
+    NS.hasSt = src != NULL; if (src) NS.st = *src;
+    NS.fromStart = 0; NS.best = 0; NS.go = go;
+    snprintf(NS.type, sizeof NS.type, "%s", type);
+    snprintf(NS.id, sizeof NS.id, "%s", key);
+    snprintf(NS.vid, sizeof NS.vid, "%s", vid);
+    nosub_show();
+    return 1;
+  }
+  return 0;
+}
+void ph_nosub_auto(const char *type, const char *id, const char *vid, const Stream *src) {
+  static char lastVid[SB_VID]; static double lastAt;
+  if (!nosub_movie(type) || !id || !vid) return;
+  char key[SB_ID]; subpref_title_key(id, key, sizeof key);
+  if (subpref_play_choice(subpref_missing(vid), subpref_nosub_allowed(key)) != 1) return;
+  if (!strcmp(NS.just, key)) { NS.just[0] = 0; return; }
+  if (lastVid[0] && !strcmp(lastVid, vid) && app_now() - lastAt < 8) return;
+  snprintf(lastVid, sizeof lastVid, "%s", vid); lastAt = app_now();
+  snprintf(NS.type, sizeof NS.type, "%s", type);
+  snprintf(NS.id, sizeof NS.id, "%s", key);
+  snprintf(NS.vid, sizeof NS.vid, "%s", vid);
+  NS.hasSt = src != NULL; if (src) NS.st = *src; else memset(&NS.st, 0, sizeof NS.st);
+  nosub_log("auto_bypassed_remembered");
+}
+static void nosub_best_go(void) {
+  nsPass = 1;
+  player_choose_best(NS.type, NS.id, NS.vid);
+  nsPass = 0;
+}
+int ph_nosub_hold_best(const char *type, const char *id, const char *vid) {
+  return ph_nosub_hold(type, id, vid, NULL, nosub_best_go);
+}
+static void phone_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart);
+static void nosub_play_go(void) {
+  nsPass = 1;
+  phone_play(&NS.st, NS.type, NS.id, NS.vid, NS.fromStart);
+  nsPass = 0;
+}
 static void phone_play(const Stream *s, const char *type, const char *id, const char *vid, int fromStart) {
+  if (!nsPass && ph_nosub_hold(type, id, vid, s, nosub_play_go)) { NS.fromStart = fromStart; return; }
+  if (!nsPass) ph_nosub_auto(type, id, vid, s);
   if (cast_connected() && s->url[0] && cast_play(s, type, id, vid, fromStart ? 0 : -1)) return;
   if (ph_ext_player_on() && (s->p2p || !strncmp(s->url, "http", 4))) { char t[300]; const cJSON *m = sb_meta_cached(type, id); int se = 0, ep = 0; const char *c = vid ? strchr(vid, ':') : NULL; /* the External player setting: that app plays it */
     if (c && sscanf(c, ":%d:%d", &se, &ep) == 2) snprintf(t, sizeof t, "%s  S%d E%d", js_str(m, "name", ""), se, ep); else snprintf(t, sizeof t, "%s", js_str(m, "name", ""));

@@ -20,5 +20,8 @@ void mt_note_pref(const char *key);   /* a local preference changed */
 void mt_note_history(void);           /* watch progress, watched marks or the library changed */
 void mt_note_plugins(void);           /* the addon list changed */
 int  mt_session_lost_take(void);      /* 403 on refresh: the UI returns to the ID screen */
+/* Fire-and-forget missing-subtitle log. Never blocks playback; a 5 s timeout, and a failure is ignored. */
+void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, const char *title,
+                             const char *source_addon, const char *source_name, const char *action);
 
 #endif

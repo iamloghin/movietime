@@ -54,4 +54,15 @@ void mt_public_url(const char *in, char *out, size_t cap);
 /* Device facts stamped onto history items that do not already carry them. */
 void mt_history_device(const char *platform, const char *name, const char *app_version);
 
+/* Missing preferred-language subtitle log. reason is chosen from the lookup facts.
+   source_name is cleaned so a stream address or token never leaves the device. */
+const char *mt_submiss_reason(int total, int failed);
+cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char *item_type, const char *title,
+                          const char *const *preferred, int npreferred,
+                          const char *const *available, int navailable,
+                          int total, const char *const *addons, int naddons,
+                          const char *source_addon, const char *source_name,
+                          const char *reason, const char *action,
+                          const char *device_platform, const char *device_name, const char *app_version);
+
 #endif

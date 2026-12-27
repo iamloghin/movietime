@@ -34,11 +34,17 @@ static void ans(int pending, int count, void *ud) { (void)ud; S.pending = pendin
 static double rowAt[MAXS]; static int stFresh; /* rowAt: when each stream's card first came (0 not yet, -1 shown with its list: no motion of its own); stFresh: a new list (the tabs' widths set, not glided) */
 static int dlMode; /* the sheet opened to download: a pick downloads instead of playing */
 static int stPop = -1, stHoldSkip, stPopArmed; /* stPopArmed: the finger that opened the menu has lifted (only then its rows answer) */ static double stHoldAt; /* stHoldSkip: the finger that opened the list (a held Play) is still down */ /* a held card's menu (its stream), when the hold opened it */
-static void play_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; /* (the end of a hold is no tap) */ if (!subpref_stream_ok(S.vid, &S.s[i])) { if (subpref_blocked(S.vid)) subpref_refuse(); return; } if (dlMode) { Stream st2 = S.s[i]; ph_sheet_close(); ph_dl_add(&S.it, S.vid, S.ep, &st2); return; } Stream st = S.s[i]; sb_remember_stream(S.it.id, S.vid, &st); ph_sheet_close(); app_play(&st, S.it.type, S.it.id, S.vid, 0); }
-static void ext_open(int i) { Stream *st = &S.s[i]; char t[400]; snprintf(t, sizeof t, "%s%s%s", S.it.name, S.ep[0] ? "  " : "", S.ep); sb_remember_stream(S.it.id, S.vid, st);
+static void play_act(int i, int b);
+static int playHoldI = -1;
+static void play_hold_go(void) { int i = playHoldI; playHoldI = -1; if (i >= 0) play_act(i, 0); }
+static void play_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; /* (the end of a hold is no tap) */ if (!subpref_stream_ok(S.vid, &S.s[i]) && !( !dlMode && subpref_missing(S.vid))) { if (subpref_blocked(S.vid)) subpref_refuse(); return; } if (dlMode) { Stream st2 = S.s[i]; ph_sheet_close(); ph_dl_add(&S.it, S.vid, S.ep, &st2); return; } if (ph_nosub_hold(S.it.type, S.it.id, S.vid, &S.s[i], play_hold_go)) { playHoldI = i; return; } Stream st = S.s[i]; sb_remember_stream(S.it.id, S.vid, &st); ph_sheet_close(); app_play(&st, S.it.type, S.it.id, S.vid, 0); }
+static void ext_open(int i);
+static int extHoldI = -1;
+static void ext_hold_go(void) { int i = extHoldI; extHoldI = -1; if (i >= 0) ext_open(i); }
+static void ext_open(int i) { if (i < 0 || i >= S.n) return; if (ph_nosub_hold(S.it.type, S.it.id, S.vid, &S.s[i], ext_hold_go)) { extHoldI = i; return; } ph_nosub_auto(S.it.type, S.it.id, S.vid, &S.s[i]); Stream *st = &S.s[i]; char t[400]; snprintf(t, sizeof t, "%s%s%s", S.it.name, S.ep[0] ? "  " : "", S.ep); sb_remember_stream(S.it.id, S.vid, st);
   if (st->p2p || ph_ext_player_on()) { ph_play_external(st, t); return; } /* (a torrent: through the engine's own address) */
   if (!pplat_open_external(st->url, t)) toast(T("No video player app on this phone."), 2600, NULL); }
-static void ext_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; if (!subpref_stream_ok(S.vid, &S.s[i])) { if (subpref_blocked(S.vid)) subpref_refuse(); return; } ext_open(i); }
+static void ext_act(int i, int b) { (void)b; if (i < 0 || i >= S.n || stPop >= 0 || app_now() - stHoldAt < 0.6 || ph_hold_finger()) return; if (!subpref_stream_ok(S.vid, &S.s[i]) && !subpref_missing(S.vid)) { if (subpref_blocked(S.vid)) subpref_refuse(); return; } ext_open(i); }
 /* its link, to use anywhere: the address as it is; a torrent as a magnet link (its hash, its trackers) */
 static void copy_link(const Stream *st) { char m[3000];
   if (st->p2p) { const char *p = st->url + 6; int n = 0; while (n < 40 && isxdigit((unsigned char)p[n])) n++; int o = snprintf(m, sizeof m, "magnet:?xt=urn:btih:%.*s", n, p);
@@ -127,7 +133,7 @@ static void st_draw(float a) { ph_fly_ready(&S.it);
   for (int i = 0; i < S.n; i++) { Stream *s2 = &S.s[i]; if (strcmp(s2->addon, want)) continue; shown++;
     if (rowAt[i] == 0) rowAt[i] = stFresh || listA.v < 0.99f || a < 0.99f ? -1 : now + 0.05 * (newN < 8 ? newN++ : 8); /* a card that came while its list was in view: in after the one before it */
     float rk = rowAt[i] < 0 ? 1 : ease_apply(EASE_OUT, clampf((float)((now - rowAt[i]) / 0.34), 0, 1)); if (rk < 0.999f) { gfx_opacity_push(rk); gfx_offset_push(0, 26 * (1 - rk)); }
-    StInfo si; st_info(s2, &si); float rx = PAD - 6, rw = cw + 12, iw = rw - 40 - 84; int best = i == S.best; int allowed = subpref_stream_ok(S.vid, s2); if (!allowed) gfx_opacity_push(0.42f);
+    StInfo si; st_info(s2, &si); float rx = PAD - 6, rw = cw + 12, iw = rw - 40 - 84; int best = i == S.best; int allowed = subpref_stream_ok(S.vid, s2) || (!dlMode && subpref_missing(S.vid)); if (!allowed) gfx_opacity_push(0.42f);
     int nt = si.title[0] ? text_wrap_count(si.title, iw, 4, F_TINY + 1, 500, 0) : 0; float lh = 30, rh = 22 + 40 + nt * lh + (si.stats[0] ? 40 : 0) + 18; if (rh < 104) rh = 104;
     if (ry + rh > top - 10 && ry < bot + 10) {
       float pk = press_k(rx, ry, rw - 84, rh), sc = 1 - 0.015f * pk; gfx_scale_push(sc, sc, rx + rw / 2, ry + rh / 2);
@@ -173,7 +179,6 @@ void ph_streams_pick(const Item *it, const char *vid, const char *ep) { stPick =
 void ph_streams_download(const Item *it, const char *vid, const char *ep) { stPick = 1; ph_streams_show(it, vid, ep); dlMode = 1; }
 void ph_streams_show(const Item *it, const char *vid, const char *epLabel) { int pick = stPick; stPick = 0;
   subpref_watch(it->type, vid);
-  if (subpref_blocked(vid)) { subpref_refuse(); return; }
   if (!pick && sb_local_stream) { Stream ls; if (sb_local_stream(it->id, vid, &ls)) { app_play(&ls, it->type, it->id, vid, 0); return; } } /* a download of it (done, or coming in order): plays at once */
   dlMode = 0;
   if (S.tok) sb_streams_cancel(S.tok); if (!S.s) S.s = malloc(MAXS * sizeof(Stream));
@@ -196,7 +201,7 @@ static void menu_play_(const Item *it, int pick) {
   else if (!strcmp(it->type, "series")) { const cJSON *m = sb_meta_cached(it->type, it->id), *v; int bs = 1 << 30, be = 1 << 30; cJSON_ArrayForEach(v, js_arr(m, "videos")) { int sn = (int)js_num(v, "season", 0), en = (int)js_num(v, "episode", 0); if (sn > 0 && (sn < bs || (sn == bs && en < be))) { bs = sn; be = en; snprintf(vid, sizeof vid, "%s", js_str(v, "id", "")); snprintf(ep, sizeof ep, "S%d E%d  %s", sn, en, js_str(v, "name", js_str(v, "title", ""))); } }
     if (!vid[0]) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); return; } } /* (its episodes not known yet: its page) */
   else snprintf(vid, sizeof vid, "%s", it->id);
-  subpref_watch(it->type, vid); if (subpref_blocked(vid)) { subpref_refuse(); return; }
+  subpref_watch(it->type, vid);
   if (best_on() && !pick) { player_choose_best(it->type, it->id, vid); return; }
   if (pick) ph_streams_pick(it, vid, ep[0] ? ep : (it->epName[0] ? it->epName : NULL)); else ph_streams_show(it, vid, ep[0] ? ep : (it->epName[0] ? it->epName : NULL));
 }

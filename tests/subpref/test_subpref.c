@@ -19,9 +19,24 @@ const char *subs_lang_canon(const char *code, char *out, size_t cap) {
 }
 int subs_lang_match(const char *a, const char *b) { char x[16], y[16]; if (!a || !b || !*a || !*b) return 0; return !strcmp(subs_lang_canon(a, x, sizeof x), subs_lang_canon(b, y, sizeof y)); }
 const char *subs_lang_name(const char *code) { char k[16]; subs_lang_canon(code, k, sizeof k); if (!strcmp(k, "rum")) return "Romanian"; if (!strcmp(k, "eng")) return "English"; return NULL; }
-const char *store_get(const char *k, const char *d) { (void)k; return d; }
-void store_set(const char *k, const char *v) { (void)k; (void)v; }
+static char allowKept[8000];
+static char prefLangs[40];
+const char *store_get(const char *k, const char *d) {
+  if (k && !strcmp(k, "nosubAllow") && allowKept[0]) return allowKept;
+  if (k && !strcmp(k, "subsPrefLangs") && prefLangs[0]) return prefLangs;
+  return d;
+}
+void store_set(const char *k, const char *v) {
+  if (k && !strcmp(k, "nosubAllow")) snprintf(allowKept, sizeof allowKept, "%s", v ? v : "");
+  if (k && !strcmp(k, "subsPrefLangs")) snprintf(prefLangs, sizeof prefLangs, "%s", v ? v : "");
+}
+void store_flush(void) {}
 int store_bool(const char *k, int d) { (void)k; return d; }
+struct cJSON;
+struct cJSON *sb_addons(void) { return NULL; }
+int addon_serves_subs(const struct cJSON *ad, const char *type, const char *id) { (void)ad; (void)type; (void)id; return 0; }
+const char *addon_name(const struct cJSON *ad) { (void)ad; return "Addon"; }
+int subs_addons_for(const char *type, const char *vid) { (void)type; (void)vid; return 0; }
 const char *i18n_lang(void) { return "en"; }
 const char *T(const char *en) { return en; }
 void toast(const char *m, int ms, const char *k) { (void)m; (void)ms; (void)k; }
@@ -55,7 +70,21 @@ int main(void) {
   ok(subpref_source_ok(1, 1, 1, 0) == 1, "an item subtitle in a preferred language keeps the source");
   ok(subpref_source_ok(1, 1, 0, 1) == 1, "a stream subtitle in a preferred language keeps the source");
   ok(subpref_source_ok(1, 1, 0, 0) == 0, "a source with no preferred subtitle is disabled");
-  ok(subpref_all_blocked(1, 1, 1, 0) == 1, "every source disabled is the grayed-out state");
+  ok(subpref_all_blocked(1, 1, 1, 0) == 1, "every source disabled is the missing-subtitle state");
+  ok(subpref_play_choice(1, 0) == 2, "a missing preferred subtitle asks before play");
+  ok(subpref_play_choice(1, 1) == 1, "a remembered title plays without asking again");
+  ok(subpref_play_choice(0, 0) == 0, "a title with a preferred subtitle plays");
+  { char key[32]; subpref_title_key("tt1234567:1:2", key, sizeof key); ok(!strcmp(key, "tt1234567"), "an episode is remembered by its title id"); }
+  ok(!subpref_nosub_allowed("tt1234567"), "a title starts outside the allowlist");
+  subpref_nosub_allow("tt1234567:1:2");
+  ok(subpref_nosub_allowed("tt1234567"), "Da continue remembers the title id");
+  ok(subpref_nosub_allowed("tt1234567:2:3"), "another episode of that title stays allowed");
+  ok(!subpref_nosub_allowed("tt7654321"), "another title is not allowed");
+  allowKept[0] = 0;
+  ok(!subpref_nosub_allowed("tt1234567"), "clearing storage forgets the allowlist");
+  snprintf(allowKept, sizeof allowKept, "tt1234567,tt0000001");
+  ok(subpref_nosub_allowed("tt1234567") && subpref_nosub_allowed("tt0000001"), "the allowlist survives a restart from storage");
+  ok(!subpref_nosub_allowed("tt999"), "a title absent from storage stays out");
   ok(subpref_all_blocked(1, 1, 0, 0) == 0, "the grayed-out state waits until streams are in");
   ok(subpref_all_blocked(1, 0, 1, 0) == 0, "the grayed-out state waits until subtitle lookup finishes");
   ok(subpref_all_blocked(0, 1, 1, 0) == 0, "filter off never grays the title out");

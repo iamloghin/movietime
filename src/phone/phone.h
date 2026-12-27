@@ -66,6 +66,11 @@ int  ph_dragging(void);
 /* ---- sheets (one at a time, over the page, Back closes) ---- */
 typedef struct { void (*draw)(float a); int (*key)(int k); void (*gone)(void); float wide; } PhSheet; /* wide: sideways, as wide as that (else a phone's width) */
 void  ph_sheet_open(const PhSheet *s);
+/* 1: playback must wait. The confirmation is up, unless this title was already allowed. */
+int   ph_nosub_hold(const char *type, const char *id, const char *vid, const Stream *src, void (*go)(void));
+int   ph_nosub_hold_best(const char *type, const char *id, const char *vid);
+int   ph_nosub_open(void);
+void  ph_nosub_auto(const char *type, const char *id, const char *vid, const Stream *src);
 void  ph_sheet_close(void);
 int   ph_sheet_on(void);
 float sheet_panel(float h, float a);

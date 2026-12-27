@@ -651,3 +651,45 @@ cJSON *mt_history_payload(const cJSON *lib) {
   cJSON_AddItemToObject(o, "history", cJSON_Duplicate(items, 1));
   return o;
 }
+
+const char *mt_submiss_reason(int total, int failed) {
+  if (failed && total <= 0) return "addon_error_or_timeout";
+  if (total <= 0) return "no_subtitles_returned";
+  return "only_non_preferred_languages";
+}
+
+static void add_str_array(cJSON *o, const char *key, const char *const *vals, int n) {
+  cJSON *a = cJSON_CreateArray();
+  for (int i = 0; i < n; i++) if (vals && vals[i] && vals[i][0]) cJSON_AddItemToArray(a, cJSON_CreateString(vals[i]));
+  cJSON_AddItemToObject(o, key, a);
+}
+
+cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char *item_type, const char *title,
+                          const char *const *preferred, int npreferred,
+                          const char *const *available, int navailable,
+                          int total, const char *const *addons, int naddons,
+                          const char *source_addon, const char *source_name,
+                          const char *reason, const char *action,
+                          const char *device_platform, const char *device_name, const char *app_version) {
+  cJSON *o = cJSON_CreateObject();
+  char name[256], addon[96];
+  mt_clean_label(source_name, name, sizeof name);
+  if (strstr(name, "://") || strstr(name, "token=") || strstr(name, "apikey=")) name[0] = 0;
+  mt_clean_label(source_addon, addon, sizeof addon);
+  cJSON_AddStringToObject(o, "item_id", item_id ? item_id : "");
+  cJSON_AddStringToObject(o, "video_id", video_id ? video_id : "");
+  cJSON_AddStringToObject(o, "item_type", item_type ? item_type : "");
+  cJSON_AddStringToObject(o, "title", title ? title : "");
+  add_str_array(o, "preferred_languages", preferred, npreferred);
+  add_str_array(o, "available_languages", available, navailable);
+  cJSON_AddNumberToObject(o, "total_subtitles_returned", total < 0 ? 0 : total);
+  add_str_array(o, "subtitle_addons_queried", addons, naddons);
+  cJSON_AddStringToObject(o, "source_addon", addon);
+  cJSON_AddStringToObject(o, "source_name", name);
+  cJSON_AddStringToObject(o, "reason", reason ? reason : "");
+  cJSON_AddStringToObject(o, "action", action ? action : "");
+  cJSON_AddStringToObject(o, "device_platform", device_platform ? device_platform : "");
+  cJSON_AddStringToObject(o, "device_name", device_name ? device_name : "");
+  cJSON_AddStringToObject(o, "app_version", app_version ? app_version : "");
+  return o;
+}

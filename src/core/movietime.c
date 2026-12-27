@@ -7,6 +7,7 @@
 #include "core/i18n.h"
 #include "platform/plat.h"
 #include "core/update.h"
+#include "core/subpref.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -206,6 +207,45 @@ static void send_json(const char *method, const char *path, cJSON *body) {
   cJSON_Delete(body);
   if (!s) return;
   net_send(method, url, "Content-Type: application/json", s, strlen(s), 20000, on_put, NULL);
+  free(s);
+}
+
+static void on_missing(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b; (void)n; (void)ud;
+  if (st != 200 && st != 204) fprintf(stderr, "[movietime] subtitle-missing answered %d\n", st);
+}
+
+void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, const char *title,
+                             const char *source_addon, const char *source_name, const char *action) {
+  if (!mt_active() || !id || !action) return;
+  char key[SB_ID]; subpref_title_key(id, key, sizeof key);
+  const char *pref[SUBPREF_MAX];
+  int np = subpref_count();
+  if (np > SUBPREF_MAX) np = SUBPREF_MAX;
+  for (int i = 0; i < np; i++) pref[i] = subpref_code(i);
+  char langBuf[24][8], addonBuf[12][64];
+  const char *langs[24], *addons[12];
+  int nl = subpref_lookup_langs(vid && vid[0] ? vid : id, langBuf, 24);
+  int na = subpref_lookup_addons(vid && vid[0] ? vid : id, addonBuf, 12);
+  for (int i = 0; i < nl; i++) langs[i] = langBuf[i];
+  for (int i = 0; i < na; i++) addons[i] = addonBuf[i];
+  int total = subpref_lookup_total(vid && vid[0] ? vid : id);
+  int failed = subpref_lookup_failed(vid && vid[0] ? vid : id);
+  const char *shown = title && title[0] ? title : "";
+  if (!shown[0]) { const cJSON *m = sb_meta_cached(type && type[0] ? type : "movie", key); shown = js_str(m, "name", ""); }
+  const char *model = plat_device_name();
+#if defined(SB_PHONE) && defined(__ANDROID__)
+  if (pplat_device_model) model = pplat_device_model();
+#endif
+  cJSON *body = mt_submiss_payload(key, vid && vid[0] ? vid : key, type, shown, pref, np, langs, nl, total, addons, na,
+                                   source_addon, source_name, mt_submiss_reason(total, failed), action,
+                                   "android-phone", model, update_current());
+  char url[400];
+  mt_api_url(mt_base_url(), mt_profile_id(), "/subtitle-missing", url, sizeof url);
+  char *s = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  if (!s) return;
+  net_send("POST", url, "Content-Type: application/json", s, strlen(s), 5000, on_missing, NULL);
   free(s);
 }
 
