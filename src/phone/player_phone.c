@@ -45,7 +45,7 @@ extern void player_tray_open(int kind); extern void player_tray_close(void); ext
 extern int player_tray_ntabs(void); extern const char *player_tray_tabname(int i); extern int player_tray_tab(void); extern void player_tray_set_tab(int i); extern void player_tray_back(void);
 extern int player_tray_ncols(void); extern const char *player_tray_coltitle(int c); extern const char *player_tray_colvalue(int c); extern int player_tray_count(int c);
 extern int player_tray_item(int c, int i, const char **lb, const char **sub, const char **vl, const char **thumb, int *on, int *spin, int *tool); extern void player_tray_pick(int c, int i);
-extern int player_src_count(void); extern int player_src_detail(int i, char *info, size_t cap, const char **addon, double *size); extern int player_src_row(int i, const char **name, const char **title, int *on, int *open); extern void player_src_pick(int i);
+extern int player_src_count(void); extern const char *player_src_vid(void); extern int player_src_detail(int i, char *info, size_t cap, const char **addon, double *size); extern int player_src_row(int i, const char **name, const char **title, int *on, int *open); extern void player_src_pick(int i);
 float pplat_brightness(float set); float pplat_volume(float set); void pplat_rate(float r); void pplat_haptic(void);
 
 /* ---- what can be tapped this frame (the last one registered wins) ---- */
@@ -60,6 +60,7 @@ static int phit_at(float x, float y) { for (int i = nhit - 1; i >= 0; i--) { PHi
 static void prev_pic(double t, float cx, float bottom, float a); static void prev_focus(void); static int prev_strip(double t, double from, int showDelta, float a); static Tween seekK; static double seekStartAt; static double stripT = -1, stripFrom; static int stripDelta; /* (seek previews, below; when this seek began: the hint shows a moment, then goes) */
 static Tween uiA, lockA, bubA, lvlA, jumpA, panA; static int locked, lvlKind, jumpDir, jumps, panel; static float lvl, scrubT; static double lockShownAt, jumpAt, hideAt;
 static SbRect pillR[10], orgR; static int shownKind, srcF = -1, infoRow = -1; static Tween infoA; static double downAt; /* pillR: where each pill was drawn (a panel grows from it); srcF: the addon shown (-1 all); infoRow: the stream whose details are up */
+static char srcVid[160], srcKeep[96]; /* the video the chips were built for, and the addon name kept across an episode switch */
 static struct { float x, y, w, h; int i; } holds[64]; static int nholds;
 static Scroll panV, panV2, tabV; static float splitX = -1; static Scroll *dragV; /* panV2: the right one of two lists side by side (each scrolls on its own); splitX: where they part */ static float speed = 1; static int subStyle; /* the subtitles' "Sync & style" tab */
 static int seekHeld; static Tween seekDim; /* the film paused by a seek (to play on once it lands), the shade over it meanwhile */
@@ -188,7 +189,7 @@ static double aspAt = -9; static Tween aspK; /* the size just changed: its name 
 static void a_size(int a, int b) { (void)a; (void)b; player_next_aspect(); keep(); aspAt = app_now(); }
 static void a_next(int a, int b) { (void)a; (void)b; player_next(); }
 static void a_trsrc(int a, int b) { (void)a; (void)b; player_trailer_switch(); keep(); }
-static void a_panel(int kind, int b) { (void)b; if (panel == kind) { a_back(0, 0); return; } if (!panel) { orgR = pillR[kind == 3 ? 4 : kind]; srcF = -1; } infoRow = -1; tween_set(&infoA, 0); panel = kind; shownKind = kind; memset(&panV, 0, sizeof panV); memset(&panV2, 0, sizeof panV2); memset(&tabV, 0, sizeof tabV); subStyle = 0;
+static void a_panel(int kind, int b) { (void)b; if (panel == kind) { a_back(0, 0); return; } if (!panel) { orgR = pillR[kind == 3 ? 4 : kind]; srcF = -1; srcKeep[0] = 0; srcVid[0] = 0; } infoRow = -1; tween_set(&infoA, 0); panel = kind; shownKind = kind; memset(&panV, 0, sizeof panV); memset(&panV2, 0, sizeof panV2); memset(&tabV, 0, sizeof tabV); subStyle = 0;
   if (kind >= 1 && kind <= 4) player_tray_open(kind); else player_tray_close();
   { void ph_live_panel_state(int on); void ph_live_panel_open(Scroll *list); ph_live_panel_state(kind == 9); if (kind == 9) ph_live_panel_open(&panV); }
   tween_to(&panA, 1, 0.36f, EASE_WEB); keep(); }
@@ -363,12 +364,16 @@ static float col_draw(int c, float x, float y, float w, float lt) {
 }
 /* ---- the sources: a row of addons to pick from, then one card per stream ---- */
 static int srcG[16], srcGn[16], srcGon[16], nsrcG; static const char *srcGname[16];
-static void a_srcf(int g, int b) { (void)b; srcF = g; panV.pos = 0; }
+static void a_srcf(int g, int b) { (void)b; srcF = g; panV.pos = 0; if (g >= 0 && g < nsrcG && srcGname[g]) snprintf(srcKeep, sizeof srcKeep, "%s", srcGname[g]); }
 static float src_chips(float px, float top, float pw) { /* a tab per addon (the one playing first shown), the lit pill gliding */
   nsrcG = 0; int n = player_src_count(), playing = -1;
+  { const char *vid = player_src_vid(); if (!vid) vid = ""; if (strcmp(srcVid, vid)) { snprintf(srcVid, sizeof srcVid, "%s", vid); srcF = -1; panV.pos = 0; } } /* another episode: its own streams, the same addon kept by name */
   for (int i = 0; i < n; i++) { const char *nm, *tt; int on, open; int k = player_src_row(i, &nm, &tt, &on, &open);
     if (k == 5 && nsrcG < 16) { srcG[nsrcG] = i; srcGname[nsrcG] = nm; srcGon[nsrcG] = on; srcGn[nsrcG++] = 0; } else if (k == 3 && nsrcG) { srcGn[nsrcG - 1]++; if (on) playing = nsrcG - 1; } }
-  if (!nsrcG) return top; if (srcF < 0 || srcF >= nsrcG) srcF = playing >= 0 ? playing : 0;
+  if (!nsrcG) return top;
+  if (srcKeep[0]) for (int g = 0; g < nsrcG; g++) if (srcGname[g] && !strcmp(srcGname[g], srcKeep)) { srcF = g; break; }
+  if (srcF < 0 || srcF >= nsrcG) srcF = playing >= 0 ? playing : 0;
+  if (srcF >= 0 && srcF < nsrcG && srcGname[srcF]) snprintf(srcKeep, sizeof srcKeep, "%s", srcGname[srcF]);
   static Scroll sv; static Tween tX, tW; float x0 = px + 28 - sv.pos, x = x0, tw[16], onX = 0, onW = 0; char l[16][128]; gfx_clip_push(px, top, pw, 80);
   for (int g = 0; g < nsrcG; g++) { snprintf(l[g], 128, "%s  %d", srcGname[g], srcGn[g]); tw[g] = text_width(l[g], 26, 700, 0) + 48 + (srcGon[g] ? 30 : 0);
     gfx_rrect(x, top, tw[g], 62, 31, WHITE_A(16)); if (g == srcF) { onX = x - x0; onW = tw[g]; } phit(x, top, tw[g], 62, a_srcf, g, 0); x += tw[g] + 10; }

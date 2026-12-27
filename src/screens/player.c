@@ -38,6 +38,12 @@
 #include "core/cinemagia.h"
 #include "core/prevspike.h"
 #include "core/seekprev.h"
+#include "screens/srcrows.h"
+#ifdef SB_PHONE
+#define SRC_PHONE 1
+#else
+#define SRC_PHONE 0
+#endif
 #include "core/mkvsubs.h"
 #include "core/picsubs.h"
 #include "core/best.h"
@@ -1997,7 +2003,9 @@ static void src_tick(float dt) { int budget = 12, dm = -1;
 static void src_ask(int k) { if (k < 0 || k >= P.srcs.ng || P.srcs.g[k].st) return; P.srcs.g[k].st = 1; if (!++srcAsk) ++srcAsk; P.srcs.g[k].tok = srcAsk;
   sb_streams_one(P.type, P.srcs.vid, k, on_src_part, on_src_done, (void *)(uintptr_t)srcAsk); } /* (an addon that is gone answers at once: empty) */
 static void srcs_begin(const char *vid) {
-  if (P.srcs.on && !strcmp(P.srcs.vid, vid)) return; srcs_free(); snprintf(P.srcs.vid, sizeof P.srcs.vid, "%s", vid); P.srcs.on = 1;
+  /* the same video already asked: keep what came. Another episode (or the episode's own id after a
+     series id) clears the old groups and asks every serving addon again, torbox-fallback included */
+  if (P.srcs.on && vid && !strcmp(P.srcs.vid, vid)) return; srcs_free(); snprintf(P.srcs.vid, sizeof P.srcs.vid, "%s", vid ? vid : ""); P.srcs.on = 1;
   char names[SRC_G][96]; int n = sb_stream_addons(P.type, vid, names, SRC_G);
   for (int i = 0; i < n; i++) { snprintf(P.srcs.g[i].name, sizeof P.srcs.g[i].name, "%s", names[i][0] ? names[i] : T("Addon")); mo_set(&P.srcs.g[i].ia, 1); } P.srcs.ng = n;
   for (int i = 0; i < n; i++) src_ask(i); /* every addon at once: All and the counts fill as they answer */
@@ -2026,16 +2034,18 @@ static int src_playing(int *g, int *i) { if (P.tray.kind != 2 && P.tray.kind != 
   return 0; }
 static int srcPG = -1, srcPI = -1; /* (the one playing, as the rows were laid out: its tag goes on it alone) */
 /* an addon's streams in its own order, the ones that won't play on this TV after the rest */
-static void src_add_group(int g) { int all = P.tray.tab == 0; /* (on All, what is pinned on top is not listed again) */
+static void src_add_group(int g) { int all = P.tray.tab == 0; /* (on the TV's All tab, what is pinned on top is not listed again) */
   for (int pass = 0; pass < 2; pass++) for (int i = 0; i < P.srcs.g[g].n; i++) if (P.srcs.g[g].items[i].url[0] && !!P.srcs.g[g].f[i].out == pass) {
-    if (all && ((g == srcPG && i == srcPI) || (g == P.srcs.bg && i == P.srcs.bi))) continue; sr_add(3, g, i); } }
+    if (src_group_skips(SRC_PHONE, all, g == srcPG && i == srcPI, g == P.srcs.bg && i == P.srcs.bi)) continue; sr_add(3, g, i); } }
 static void src_rows(void) {
   int fk = -1, fg = -1, fi = -1; if (SR.moved && src_focusable(SR.idx)) { fk = SR.r[SR.idx].k; fg = SR.r[SR.idx].g; fi = SR.r[SR.idx].i; }
   SR.n = 0; int tab = P.tray.tab, pg = -1, pi = -1, playing = src_playing(&pg, &pi); srcPG = playing ? pg : -1; srcPI = playing ? pi : -1;
   if (tab == 0) { /* All: what plays now, the best fit, then every addon under its name */
-    if (playing) sr_add(6, pg, pi);
-    if (P.srcs.bg >= 0 && !(playing && pg == P.srcs.bg && pi == P.srcs.bi)) sr_add(7, P.srcs.bg, P.srcs.bi);
-    for (int g = 0; g < P.srcs.ng; g++) { int st = P.srcs.g[g].st; if (st == 3) continue; sr_add(5, g, -1);
+    if (src_all_pins(SRC_PHONE) && playing) sr_add(6, pg, pi);
+    if (src_all_pins(SRC_PHONE) && P.srcs.bg >= 0 && !(playing && pg == P.srcs.bg && pi == P.srcs.bi)) sr_add(7, P.srcs.bg, P.srcs.bi);
+    for (int g = 0; g < P.srcs.ng; g++) { int st = P.srcs.g[g].st;
+      if (st == 3) { if (!src_all_shows_empty(SRC_PHONE)) continue; sr_add(5, g, -1); sr_add(0, g, 0); continue; } /* (the phone keeps the addon, its chip showing 0) */
+      sr_add(5, g, -1);
       if (st <= 1) { sr_add(1, g, 0); sr_add(1, g, 1); } else src_add_group(g); }
     int any = 0; for (int i = 0; i < SR.n; i++) if (SR.r[i].k != 0) any = 1; if (!any) sr_add(0, -1, 0); }
   else { int g = tab - 1; if (g < P.srcs.ng) { int st = P.srcs.g[g].st;
@@ -4470,10 +4480,12 @@ const char *player_tray_item_tag(int c, int i) { TItem *t = tray_at(c, i); retur
 void player_tray_pick(int c, int i) { TItem *t = tray_at(c, i); if (t && t->k >= 2) choose(t); }
 /* sources (the list of kind 2, or an episode's of kind 5): headers and streams */
 int  player_src_count(void) { return SR.n; }
+const char *player_src_vid(void) { return P.srcs.vid; } /* the video the sources list was asked for (an episode switch changes it) */
 int  player_src_row(int i, const char **name, const char **title, int *on, int *open) {
   if (i < 0 || i >= SR.n) return -1; SRow r = SR.r[i]; *on = 0; *open = 1; *name = ""; *title = "";
   if (r.k == 5) { *name = P.srcs.g[r.g].name; *on = P.srcs.g[r.g].st == 1; } /* (open: always, the phone's list folds nothing since the TV's tabs came) */
   else if (r.k == 3) { const Stream *st = &P.srcs.g[r.g].items[r.i]; *name = st->name; *title = st->title[0] ? st->title : st->filename; *on = src_on(st); }
+  else if (r.k == 0) *name = T("No streams found.");
   return r.k; }
 /* a stream row's whole text (name, title, file name, as the player reads it), its addon and size */
 int  player_src_detail(int i, char *info, size_t cap, const char **addon, double *size) { if (i < 0 || i >= SR.n || SR.r[i].k != 3) return 0; const Stream *st = &P.srcs.g[SR.r[i].g].items[SR.r[i].i]; best_stream_info(st, info, cap); *addon = P.srcs.g[SR.r[i].g].name; *size = st->size; return 1; }

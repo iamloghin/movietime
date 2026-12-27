@@ -1151,9 +1151,10 @@ typedef struct { unsigned tok; int pending, total, cancelled, count, keep; char 
 static struct { char vid[SB_VID]; int idx; Uint32 at; cJSON *arr; unsigned gen; } KEPT[KEPT_N];
 static void kept_put(const char *vid, int idx, const cJSON *arr) { int k = 0; for (int i = 1; i < KEPT_N; i++) if (KEPT[i].at < KEPT[k].at) k = i; cJSON_Delete(KEPT[k].arr); snprintf(KEPT[k].vid, sizeof KEPT[k].vid, "%s", vid); KEPT[k].idx = idx; KEPT[k].at = SDL_GetTicks() | 1; KEPT[k].arr = cJSON_Duplicate(arr, 1); KEPT[k].gen = addon_gen(); }
 static const cJSON *kept_get(const char *vid, int idx) { for (int i = 0; i < KEPT_N; i++) if (KEPT[i].arr && KEPT[i].idx == idx && KEPT[i].gen == addon_gen() && !strcmp(KEPT[i].vid, vid) && SDL_GetTicks() - KEPT[i].at < 600000) return KEPT[i].arr; return NULL; }
-typedef struct { StreamReq *req; int idx; char name[96], url[900]; cJSON *cached; Uint32 at; } StreamPart; /* (at: when it was asked, for the answer's line in the log) */
-/* the addons' answers, kept 10 minutes: the player's sources, the streams again, the next episode's choice open at once */
-static struct { char url[900]; cJSON *streams; double at; } SC[24]; static int scNext;
+typedef struct { StreamReq *req; int idx; char name[96], url[SB_ADDON_REQ]; cJSON *cached; Uint32 at; } StreamPart; /* (at: when it was asked, for the answer's line in the log) */
+/* the addons' answers, kept 10 minutes: the player's sources, the streams again, the next episode's choice open at once.
+   The key is the whole request URL: an addon address can run past 900 bytes, and a cut key never matched the next lookup */
+static struct { char url[SB_ADDON_REQ]; cJSON *streams; double at; } SC[24]; static int scNext;
 static double sc_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec + t.tv_nsec / 1e9; }
 static const cJSON *sc_get(const char *url) { double t = sc_now(); for (int i = 0; i < 24; i++) if (SC[i].streams && t - SC[i].at < 600 && !strcmp(SC[i].url, url)) return SC[i].streams; return NULL; }
 static void sc_put(const char *url, const cJSON *streams) { if (!url[0] || !cJSON_IsArray(streams) || !cJSON_GetArraySize(streams)) return; int k = -1; for (int i = 0; i < 24; i++) if (!strcmp(SC[i].url, url)) k = i; if (k < 0) { k = scNext; scNext = (scNext + 1) % 24; }
