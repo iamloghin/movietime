@@ -49,9 +49,9 @@ public class MainActivity extends SDLActivity {
         if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove()); /* the system's start card goes at once: the app's own start screen takes over */
         /* until the app has drawn its own first frames: a cover that is that first frame (the page's colour, the mark in
            the middle at its size), so no black shows between Android's start card and the app's start screen */
-        try { android.widget.FrameLayout cover = new android.widget.FrameLayout(this); cover.setBackgroundColor(0xFF0C0B11);
+        try { android.widget.FrameLayout cover = new android.widget.FrameLayout(this); cover.setBackgroundColor(0xFF14161A);
             android.widget.ImageView mark = new android.widget.ImageView(this); mark.setImageResource(R.drawable.splash_mark);
-            float dp = getResources().getDisplayMetrics().density; int side = Math.round(287 * dp); /* (the drawn circle: 236 layout units wide, 1.75 of them a dp; the picture's disc is 47 % of it) */
+            float dp = getResources().getDisplayMetrics().density; int side = Math.round(135 * dp); /* (the drawn logo: 236 layout units wide, 1.75 of them a dp) */
             android.widget.FrameLayout.LayoutParams lp2 = new android.widget.FrameLayout.LayoutParams(side, side, android.view.Gravity.CENTER); cover.addView(mark, lp2);
             if (mLayout != null) { mLayout.addView(cover, new android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)); startCover = cover; cover.postDelayed(MainActivity::firstFrame, 5000); } } catch (Throwable e) { } /* (gone after 5 s whatever happens) */
         if (mSurface != null) { mSurface.setZOrderMediaOverlay(true); mSurface.getHolder().setFormat(android.graphics.PixelFormat.TRANSLUCENT); } /* the app's drawing over the video plane: clear where the picture shows */

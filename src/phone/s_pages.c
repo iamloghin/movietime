@@ -16,6 +16,7 @@
 #include "core/coll.h"
 #include "core/movietime.h"
 #include "core/movietime_json.h"
+#include "platform/plat.h"
 #include <math.h>
 
 /* ---- Library ---- */
@@ -507,13 +508,12 @@ static void g_field(float x, float y, float w, const char *hint, int focused, in
   gfx_offset_pop(); }
 static void kb_off_act(int a, int b) { (void)a; (void)b; phone_keyboard(0); }
 static void adv_act(int a, int b) { (void)a; (void)b; G.advanced = !G.advanced; if (!G.advanced) G.field = 0; }
-/* a clapperboard: dark slate, a hinged stick with light bars, and the green MovieTime accent */
+/* the official MovieTime Play+Clock logo */
 static void clap_draw(float x, float y, float s) {
-  gfx_rrect(x, y + s * 0.28f, s, s * 0.62f, s * 0.08f, RGB(0x16, 0x18, 0x1c));
-  gfx_rrect(x, y + s * 0.08f, s, s * 0.22f, s * 0.05f, RGB(0x22, 0x26, 0x2c));
-  for (int i = 0; i < 4; i++) gfx_rrect(x + s * (0.08f + i * 0.23f), y + s * 0.12f, s * 0.12f, s * 0.14f, 3, i % 2 ? RGB(0xf4, 0xf6, 0xf5) : RGB(0x33, 0xbe, 0x61));
-  gfx_circle(x + s * 0.12f, y + s * 0.30f, s * 0.045f, RGB(0x33, 0xbe, 0x61));
-  gfx_rrect(x + s * 0.18f, y + s * 0.48f, s * 0.64f, s * 0.06f, 3, RGB(0x33, 0xbe, 0x61));
+  static char url[1100];
+  if (!url[0]) snprintf(url, sizeof url, "file://%s/logo.png", plat_asset_dir());
+  float asp = 1; GLuint t = img_get(url, (int)s, (int)s, &asp);
+  if (t) gfx_image(t, x, y, s, s, s * 0.18f, WHITE_A(255), 0, 0, 1, 1);
 }
 static void g_draw(void) {
   float t = (float)(app_now() - gT0), in = ease_apply(EASE_OUT, t / 0.7f);

@@ -57,13 +57,12 @@ void splash_draw(void) {
   if (gone) { s = outS + (1.05f - outS) * lv; } else outS = s;
   gfx_scale_push(s, s, cx, cy);
 #ifdef SB_PHONE
-  { float S = 2 * R, x = cx - R, y = cy - R; /* MovieTime clapperboard */
+  { float S = 2 * R; /* MovieTime Play+Clock logo */
+    static char url[1100];
+    if (!url[0]) snprintf(url, sizeof url, "file://%s/logo.png", plat_asset_dir());
+    float asp = 1; GLuint t = img_get(url, (int)S, (int)S, &asp);
     gfx_opacity_push(k);
-    gfx_rrect(x, y + S * 0.30f, S, S * 0.62f, S * 0.08f, RGB(0x1c, 0x20, 0x26));
-    gfx_rrect(x, y + S * 0.08f, S, S * 0.24f, S * 0.05f, RGB(0x26, 0x2c, 0x34));
-    for (int i = 0; i < 4; i++) gfx_rrect(x + S * (0.08f + i * 0.23f), y + S * 0.12f, S * 0.13f, S * 0.15f, 4, i % 2 ? RGB(0xf4, 0xf6, 0xf5) : RGB(0x33, 0xbe, 0x61));
-    gfx_circle(x + S * 0.13f, y + S * 0.38f, S * 0.045f, RGB(0x33, 0xbe, 0x61));
-    gfx_rrect(x + S * 0.22f, y + S * 0.52f, S * 0.56f, S * 0.07f, 4, RGB(0x33, 0xbe, 0x61));
+    if (t) gfx_image(t, cx - S / 2, cy - S / 2, S, S, S * 0.18f, WHITE_A(255), 0, 0, 1, 1);
     gfx_opacity_pop(); }
 #else
   gfx_opacity_push(k); gfx_rrect_v(cx - R, cy - R, 2 * R, 2 * R, R, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); gfx_rrect_v(cx - R, cy - R, 2 * R, 2 * R, R, WHITE_A(26), WHITE_A(0)); /* (its light from the top, inside the circle) */ gfx_opacity_pop();
