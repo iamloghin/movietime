@@ -16,6 +16,7 @@
 #include "core/i18n.h"
 #include "core/addons.h"
 #include "core/mtsync.h"
+#include "core/srcfilt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1150,22 +1151,38 @@ unsigned sb_streams_ex(const char *type, const char *vid, StreamPartCb part, Str
 unsigned sb_streams_one(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud) { return streams_req(type, vid, which, part, done, NULL, ud); }
 static int probeNext; /* (the next request is the check's: its answers kept) */
 unsigned sb_streams_probe(const char *type, const char *vid, int which, StreamPartCb part, StreamDoneCb done, void *ud) { probeNext = 1; unsigned t = streams_req(type, vid, which, part, done, NULL, ud); probeNext = 0; return t; }
+#define STREAM_AD_MAX 64
+/* addons that serve this video: the user's order, with torbox-fallback last */
+static int stream_addons_ordered(const char *type, const char *vid, const cJSON **out, int max) {
+  cJSON *a = sb_addons(); const cJSON *ad; const cJSON *tmp[STREAM_AD_MAX];
+  const char *names[STREAM_AD_MAX], *ids[STREAM_AD_MAX]; int order[STREAM_AD_MAX]; int n = 0;
+  if (a) cJSON_ArrayForEach(ad, a) {
+    if (n >= STREAM_AD_MAX) break;
+    if (!addon_serves(ad, "stream", type, vid)) continue;
+    tmp[n] = ad; names[n] = addon_name(ad); ids[n] = js_str(js_obj(ad, "manifest"), "id", ""); n++;
+  }
+  srcfilt_order(names, ids, n, order);
+  int m = n < max ? n : max; if (m < 0) m = 0;
+  for (int i = 0; i < m; i++) out[i] = tmp[order[i]];
+  return m;
+}
 int sb_stream_addons(const char *type, const char *vid, char (*names)[96], int max) {
   if (video_streams(type, vid)) { if (max > 0) copy_str(names[0], 96, T("This title")); return max > 0; }
-  cJSON *a = sb_addons(); const cJSON *ad; int n = 0;
-  if (a) cJSON_ArrayForEach(ad, a) { if (n >= max) break; if (!addon_serves(ad, "stream", type, vid)) continue; copy_str(names[n++], 96, addon_name(ad)); }
+  const cJSON *ads[STREAM_AD_MAX]; int n = stream_addons_ordered(type, vid, ads, max < STREAM_AD_MAX ? max : STREAM_AD_MAX);
+  for (int i = 0; i < n; i++) copy_str(names[i], 96, addon_name(ads[i]));
   return n;
 }
-/* only >= 0: that one of the addons serving the video (in the user's order), alone */
+/* only >= 0: that one of the addons serving the video (primary first, torbox-fallback last), alone */
 static unsigned streams_req(const char *type, const char *vid, int only, StreamPartCb part, StreamDoneCb done, StreamAnsCb ans, void *ud) {
-  cJSON *a = sb_addons(); StreamReq *r = calloc(1, sizeof *r); r->tok = ++streamTok; r->part = part; r->done = done; r->ans = ans; r->ud = ud; r->keep = probeNext; copy_str(r->vid, sizeof r->vid, vid);
+  StreamReq *r = calloc(1, sizeof *r); r->tok = ++streamTok; r->part = part; r->done = done; r->ans = ans; r->ud = ud; r->keep = probeNext; copy_str(r->vid, sizeof r->vid, vid);
   const cJSON *own = video_streams(type, vid);
-  if (own && only > 0) own = NULL, a = NULL; /* (its own list is the one group) */
+  if (own && only > 0) own = NULL; /* (its own list is the one group) */
   if (own) { r->own = cJSON_Duplicate(own, 1); StreamPart *p = calloc(1, sizeof *p); p->req = r; copy_str(p->name, sizeof p->name, T("This title")); r->pending = r->count = 1;
     net_file("", on_own_streams, p); return r->tok; } /* (a file that is not there: answered on the next frame, never inside this call) */
-  int idx = 0; const cJSON *ad;
-  if (a) cJSON_ArrayForEach(ad, a) { if (!addon_serves(ad, "stream", type, vid)) continue; if (only >= 0 && idx != only) { idx++; continue; }
-    StreamPart *p = calloc(1, sizeof *p); p->req = r; p->idx = idx++; p->at = SDL_GetTicks(); copy_str(p->name, sizeof p->name, addon_name(ad));
+  const cJSON *ads[STREAM_AD_MAX]; int na = stream_addons_ordered(type, vid, ads, STREAM_AD_MAX);
+  for (int idx = 0; idx < na; idx++) { if (only >= 0 && idx != only) continue;
+    const cJSON *ad = ads[idx];
+    StreamPart *p = calloc(1, sizeof *p); p->req = r; p->idx = idx; p->at = SDL_GetTicks(); copy_str(p->name, sizeof p->name, addon_name(ad));
     char base[SB_ADDON_BASE], url[SB_ADDON_REQ], aq[SB_ADDON_Q]; addon_base(ad, base, sizeof base); addon_query(ad, aq, sizeof aq); addon_url(url, sizeof url, base, "stream", type, vid, NULL); addon_q_add(url, sizeof url, aq);
     r->pending++; if (!r->keep && kept_get(vid, p->idx)) { net_file("", on_kept_streams, p); continue; } /* (just asked by the check: its answer, on the next frame) */
     net_get_timeout(url, 60000, on_streams, p); } /* slow debrid addons and on-demand scrapers can take 20-50 s: the official apps wait as long */

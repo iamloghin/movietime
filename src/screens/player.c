@@ -50,6 +50,7 @@
 #include "core/mp4chap.h"
 #include "core/coll.h"
 #include "core/addons.h"
+#include "core/srcfilt.h"
 #include "core/subsync.h"
 #include "core/prevsrc.h"
 #include "ui/subfonts.h"
@@ -1724,6 +1725,10 @@ static void cols_clear(void) { for (int i = 0; i < 4; i++) { free(P.tray.cols[i]
 typedef struct { int k; /* 0 a note, 1 waiting, 3 a stream, 5 an addon's name, 6 the one playing, 7 the best fit */ int g, i; float y, h; } SRow;
 static struct { SRow *r; int n, cap, idx, moved; Mo y, plY, plH, plA; float tot; } SR; /* moved: the viewer has moved in this list (until then the focus stays on its top: what plays, the best fit) */
 static unsigned srcAsk;
+static char srcKeep[96]; /* episode switch: the addon tab last chosen, or "" for All / Toate */
+static void src_name_ptrs(const char **out, int n) { for (int i = 0; i < n; i++) out[i] = P.srcs.g[i].name; }
+static void src_remember(void) { const char *nm[SRC_G]; src_name_ptrs(nm, P.srcs.ng); srcfilt_keep_tab(srcKeep, sizeof srcKeep, P.tray.tab, nm, P.srcs.ng); }
+static void src_restore(void) { if (!srcKeep[0]) return; const char *nm[SRC_G]; src_name_ptrs(nm, P.srcs.ng); P.tray.tab = srcfilt_restore_tab(srcKeep, nm, P.srcs.ng); }
 /* the trays' small motions, all tweens on quads already drawn: the tab pill gliding (and lighting up when focused),
    the contents swapping tabs (out and in, sliding the way of the move), the column's backdrop following the focus,
    a list fading in when what it lists changes, the tick fading in where the choice went, a value fading up when it
@@ -1824,7 +1829,7 @@ static void src_tick(float dt) { int budget = 12, dm = -1;
 static void src_ask(int k) { if (k < 0 || k >= P.srcs.ng || P.srcs.g[k].st) return; P.srcs.g[k].st = 1; if (!++srcAsk) ++srcAsk; P.srcs.g[k].tok = srcAsk;
   sb_streams_one(P.type, P.srcs.vid, k, on_src_part, on_src_done, (void *)(uintptr_t)srcAsk); } /* (an addon that is gone answers at once: empty) */
 static void srcs_begin(const char *vid) {
-  if (P.srcs.on && !strcmp(P.srcs.vid, vid)) return; srcs_free(); snprintf(P.srcs.vid, sizeof P.srcs.vid, "%s", vid); P.srcs.on = 1;
+  if (P.srcs.on && !srcfilt_vid_changed(P.srcs.vid, vid)) return; srcs_free(); snprintf(P.srcs.vid, sizeof P.srcs.vid, "%s", vid); P.srcs.on = 1;
   char names[SRC_G][96]; int n = sb_stream_addons(P.type, vid, names, SRC_G);
   for (int i = 0; i < n; i++) { snprintf(P.srcs.g[i].name, sizeof P.srcs.g[i].name, "%s", names[i][0] ? names[i] : T("Addon")); mo_set(&P.srcs.g[i].ia, 1); } P.srcs.ng = n;
   for (int i = 0; i < n; i++) src_ask(i); /* every addon at once: All and the counts fill as they answer */
@@ -1836,7 +1841,8 @@ static void src_tabs(void) { int tot = 0; P.tray.ntabs = 0;
   { char n[12]; snprintf(n, sizeof n, "%d", tot); snprintf(P.tray.tabs[P.tray.ntabs++], 48, "%s  %s", T("All"), tot ? n : "\xc2\xb7"); }
   for (int g = 0; g < P.srcs.ng && P.tray.ntabs < 40; g++) { char n[12]; if (P.srcs.g[g].st >= 2) snprintf(n, sizeof n, "%d", src_count(g)); else snprintf(n, sizeof n, "\xc2\xb7");
     snprintf(P.tray.tabs[P.tray.ntabs++], 48, "%.36s  %s", P.srcs.g[g].name, n); }
-  if (P.tray.tab >= P.tray.ntabs) P.tray.tab = 0; }
+  if (P.tray.tab >= P.tray.ntabs) P.tray.tab = 0;
+  src_restore(); }
 /* the rows' heights: a stream two lines (three with its note), a pinned one the same, an addon's name a short line */
 #define SN_PX 27      /* a stream's facts: 27 px on 34 */
 #define SN_LH 34.0f
@@ -2025,7 +2031,7 @@ static void render_tray(int fresh) {
 }
 static int subTab; /* the subtitle tab last used (kept while the app runs) */
 static void open_tray(int kind) {
-  if (kind != 2 && kind != 5) srcs_free(); else { mo_set(&SR.y, 0); mo_set(&SR.plA, 0); P.tray.tab = 0; SR.moved = 0; }
+  if (kind != 2 && kind != 5) srcs_free(); else { mo_set(&SR.y, 0); mo_set(&SR.plA, 0); P.tray.tab = srcfilt_default_tab(); SR.moved = 0; if (kind == 2) srcKeep[0] = 0; }
   P.mode = 2; memset(&P.tray.row, 0, sizeof P.tray.row); P.tray.kind = kind; P.tray.idx = -1; P.tray.zone = 0; P.tray.onBtn = 0; P.tray.n = 0; P.tray.ntabs = 0;
   if (kind == 1) P.tray.season = season_of(P.vid);
   if (kind == 4) { load_emb_tracks(); pics_preload(1); P.tray.tab = subTab; P.tray.zone = 1; } /* the subtitles open on their tabs (kept when there are any) */
@@ -2039,11 +2045,11 @@ static void tray_origin(void) { int ak = P.tray.kind < 0 ? -P.tray.kind : P.tray
 static void dly_open(void);
 static void pos_open(void);
 static void style_open(int kind);
-static void close_tray(void) { if (P.tray.kind == 4) subTab = P.tray.tab; P.mode = 1; P.tray.kind = -P.tray.kind; tray_origin(); arm_hide(); }
+static void close_tray(void) { if (P.tray.kind == 4) subTab = P.tray.tab; if (src_tray()) srcKeep[0] = 0; P.mode = 1; P.tray.kind = -P.tray.kind; tray_origin(); arm_hide(); }
 static void tray_back(void) {
   if (P.tray.onBtn) { close_tray(); return; }
   if (P.tray.zone == 1 && P.tray.idx >= 0) { P.tray.zone = 0; return; }
-  if (P.tray.kind == 5) { srcs_free(); P.tray.kind = 1; P.tray.tab = P.tray.backTab; P.tray.season = P.tray.seasonList[P.tray.tab]; P.tray.zone = 0; render_tray(1); P.tray.idx = P.tray.backIdx; return; }
+  if (P.tray.kind == 5) { src_remember(); srcs_free(); P.tray.kind = 1; P.tray.tab = P.tray.backTab; P.tray.season = P.tray.seasonList[P.tray.tab]; P.tray.zone = 0; render_tray(1); P.tray.idx = P.tray.backIdx; return; }
   close_tray();
 }
 static void adjust(const char *k) {
@@ -2073,7 +2079,7 @@ static void choose(TItem *it) {
   else if (it->k == 2 && P.tray.kind == 6) { const LiveCh *c = live_lineup_item(it->i); if (c && strcmp(c->id, P.id)) { close_tray(); Item t; live_item(c, &t); live_start(&t, NULL, 0, 1); } else close_tray(); } /* a channel: switched to (the picture stays until it is found) */
   else if (it->k == 2 && it->hid) { spoil_reveal(js_str(it->v, "id", "")); it->hid = 0; sound_play(SND_TOGGLE); } /* a hidden episode: OK shows it first (its blur fading off) */
   else if (it->k == 2) { /* an episode: its sources, right here */
-    const cJSON *v = it->v; P.tray.backIdx = P.tray.idx; P.tray.backTab = P.tray.tab; P.tray.kind = 5; snprintf(P.tray.epvid, sizeof P.tray.epvid, "%s", js_str(v, "id", "")); P.tray.idx = -1; P.tray.tab = 0; P.tray.zone = 0;
+    const cJSON *v = it->v; if (P.tray.kind == 5) src_remember(); P.tray.backIdx = P.tray.idx; P.tray.backTab = P.tray.tab; P.tray.kind = 5; snprintf(P.tray.epvid, sizeof P.tray.epvid, "%s", js_str(v, "id", "")); P.tray.idx = -1; P.tray.tab = srcfilt_default_tab(); P.tray.zone = 0;
     snprintf(P.tray.title, 300, "S%d:E%d  ·  %s", (int)js_num(v, "season", 0), (int)js_num(v, "episode", 0), js_str(v, "name", js_str(v, "title", ""))); render_tray(1);
   } else if (it->k == 3) { int same = P.tray.kind == 2; const char *vid = same ? P.vid : P.tray.epvid; Stream s = *it->st; play_stream(&s, vid, same && !wrong_file() ? video_time() : 0); /* (#102: not this film: the next source from the kept place) */ }
 }
@@ -2082,7 +2088,7 @@ static int step_in(const TItem *l, int n, int from, int d) { for (int i = from +
 /* another tab: the pill glides there at once; what it shows slides out the other way, then the new one slides in */
 static void tray_tab(int to) {
   if (to == P.tray.tab || to < 0 || to >= P.tray.ntabs) return;
-  TM.swDir = to > P.tray.tab ? 1 : -1; P.tray.tab = to; if (P.tray.kind == 1) P.tray.season = P.tray.seasonList[to]; P.tray.idx = -1;
+  TM.swDir = to > P.tray.tab ? 1 : -1; P.tray.tab = to; if (P.tray.kind == 1) P.tray.season = P.tray.seasonList[to]; if (src_tray()) src_remember(); P.tray.idx = -1;
   TM.swPend = 1; mo_to(&TM.swA, 0, .1f, C_EASE, 0);
 }
 static void tray_swap_step(void) {
@@ -3622,11 +3628,17 @@ static void draw_srcs(float ix, float top, float W) {
       if (r->k == 6 || r->k == 7) { /* pinned: what it is, then its facts and size */
         const char *lb = r->k == 6 ? T("Now playing") : T("Best fit for this TV"); icon_draw("play", 22, y + 16 + (SN_LH - 26) / 2, 26, ACC3);
         text_draw(lb, 22 + 36, l1, SN_PX, 700, ACC3, 0.2f, right - 22 - 36 - 10, ALIGN_LEFT);
-        char ln[300]; snprintf(ln, sizeof ln, "%s%s%s", bf->facts[0] ? bf->facts : first, bf->meta[0] ? "  \xc2\xb7  " : "", bf->meta); text_draw(ln, 22, l2, SD_PX, 500, WHITE_A(210), 0, RW - 44, ALIGN_LEFT); }
+        char ln[300]; snprintf(ln, sizeof ln, "%s%s%s", bf->facts[0] ? bf->facts : first, bf->meta[0] ? "  \xc2\xb7  " : "", bf->meta);
+        float tagW = 0; if (srcfilt_show_tag(P.tray.tab) && P.srcs.g[r->g].name[0]) { const char *tag = P.srcs.g[r->g].name; tagW = text_width(tag, 18, 600, 0) + 16; if (tagW > 180) tagW = 180;
+          gfx_rrect(22, l2 - 2, tagW, 26, 13, WHITE_A(f ? 36 : 22)); text_draw(tag, 22 + tagW / 2, l2 - 2 + (26 - text_line_height(18)) / 2, 18, 600, f ? ACC_FG : WHITE_A(170), 0, tagW - 10, ALIGN_CENTER); }
+        text_draw(ln, 22 + (tagW ? tagW + 10 : 0), l2, SD_PX, 500, WHITE_A(210), 0, RW - 44 - (tagW ? tagW + 10 : 0), ALIGN_LEFT); }
       else {
         float mw = bf->meta[0] ? text_width(bf->meta, SD_PX, 600, 0) : 0; if (mw) text_draw(bf->meta, right, l1 + (LN - LD) / 2, SD_PX, 600, WHITE_A(185), 0, 0, ALIGN_RIGHT);
         text_draw(bf->facts[0] ? bf->facts : first, 22, l1, SN_PX, 700, bf->facts[0] ? ACC3 : WHITE_A(240), 0.2f, right - 22 - (mw ? mw + 24 : 0), ALIGN_LEFT);
-        char rl[300]; snprintf(rl, sizeof rl, "%s", bf->rel[0] ? bf->rel : bf->facts[0] ? first : st->addon); text_draw(rl, 22, l2, SD_PX, 400, WHITE_A(155), 0, RW - 44, ALIGN_LEFT); }
+        char rl[300]; snprintf(rl, sizeof rl, "%s", bf->rel[0] ? bf->rel : bf->facts[0] ? first : st->addon);
+        float tagW = 0; if (srcfilt_show_tag(P.tray.tab) && P.srcs.g[r->g].name[0]) { const char *tag = P.srcs.g[r->g].name; tagW = text_width(tag, 18, 600, 0) + 16; if (tagW > 180) tagW = 180;
+          gfx_rrect(22, l2 - 2, tagW, 26, 13, WHITE_A(f ? 36 : 22)); text_draw(tag, 22 + tagW / 2, l2 - 2 + (26 - text_line_height(18)) / 2, 18, 600, f ? ACC_FG : WHITE_A(170), 0, tagW - 10, ALIGN_CENTER); }
+        text_draw(rl, 22 + (tagW ? tagW + 10 : 0), l2, SD_PX, 400, WHITE_A(155), 0, RW - 44 - (tagW ? tagW + 10 : 0), ALIGN_LEFT); }
       if (bf->warn[0]) { float wy = y + 16 + SN_LH + 4 + SD_LH + 4; icon_draw("minus", 22, wy + (SD_LH - 22) / 2, 22, CORAL); text_draw(bf->warn, 22 + 32, wy + (SD_LH - text_line_height(22)) / 2, 22, 700, CORAL, 0, RW - 44 - 32, ALIGN_LEFT); }
       if (bf->out && !f) gfx_opacity_pop(); }
     gfx_opacity_pop(); }
