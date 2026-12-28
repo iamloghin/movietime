@@ -12,6 +12,8 @@ typedef struct {
   char item_id[128], item_type[16], name[256], poster[512], video_id[160];
   double time_offset, duration;
   int watched, in_library;
+  int times_watched, flagged_watched, completed;
+  char watch_status[16]; /* completed | in_progress | not_started */
   char updated_at[40];
   char subtitle_lang[24], subtitle_label[96], subtitle_source[16];
   double subtitle_delay;
@@ -38,6 +40,9 @@ cJSON *mtsync_history_to_lib_item(const cJSON *h);                   /* one Stre
 int  mtsync_lww_remote_wins(const char *remoteAt, const char *localAt);
 cJSON *mtsync_settings_put_body(void);                               /* caller frees */
 cJSON *mtsync_history_item_json(const MtHist *h);                    /* caller frees */
+const char *mtsync_watch_status(const MtHist *h);                    /* completed / in_progress / not_started */
+int  mtsync_watch_completed(const MtHist *h);
+int  mtsync_times_watched(const MtHist *h);                          /* >= 1 when marked watched */
 void mtsync_apply_settings(const cJSON *settings);
 void mtsync_apply_plugins(const cJSON *plugins);
 void mtsync_apply_history(const cJSON *history, int replace);

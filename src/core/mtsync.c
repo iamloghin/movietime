@@ -94,6 +94,75 @@ static int jb2(const cJSON *o, const char *a, const char *b, int def) {
   return def;
 }
 
+static const int SUB_SIZE_PCT[] = { 72, 80, 100, 120, 140, 160, 180, 200, 225, 250, 300 };
+static int sub_size_pct(void) {
+  int i = atoi(store_get("subtitleSize", "2")); if (i < 0 || i > 10) i = 2;
+  return SUB_SIZE_PCT[i];
+}
+static int sub_size_idx(int pct) {
+  int best = 2, d0 = 1000;
+  for (int i = 0; i < 11; i++) { int d = pct - SUB_SIZE_PCT[i]; if (d < 0) d = -d; if (d < d0) { d0 = d; best = i; } }
+  return best;
+}
+static int sub_offset_pct(void) {
+  int p = atoi(store_get("subsPosPct", "0")); if (p >= 2 && p <= 30) return p;
+  static const int STEP[] = { 3, 8, 13, 18, 23, 28 };
+  int i = atoi(store_get("subsPosition", "1")); return STEP[i < 0 || i > 5 ? 1 : i];
+}
+static float sub_bg_alpha(void) {
+  const char *v = store_get("subsBgStyle", "0");
+  if (!strcmp(v, "1")) return 1.f;
+  if (!strcmp(v, ".6") || !strcmp(v, "0.6")) return 0.6f;
+  float a = (float)atof(v); return a < 0 ? 0 : a > 1 ? 1 : a;
+}
+static void mtsync_put_sub_look(cJSON *o) {
+  float a = sub_bg_alpha(); int op = (int)(a * 100.f + 0.5f); if (op < 0) op = 0; if (op > 100) op = 100;
+  const char *style = op <= 0 ? "none" : op >= 96 ? "solid" : "semi-transparent";
+  cJSON_AddNumberToObject(o, "subtitles_size", sub_size_pct());
+  cJSON_AddNumberToObject(o, "subtitles_offset", sub_offset_pct());
+  cJSON_AddStringToObject(o, "subtitles_text_color", store_get("subsColor", "#ffffff"));
+  cJSON_AddBoolToObject(o, "subtitles_bold", !strcmp(store_get("subsBold", "false"), "true"));
+  cJSON_AddStringToObject(o, "subtitles_outline_color", store_get("subsOutlineColor", "#000000"));
+  cJSON_AddBoolToObject(o, "subtitles_background_enabled", op > 0);
+  cJSON_AddStringToObject(o, "subtitles_background_style", style);
+  cJSON_AddStringToObject(o, "subtitles_background_color", store_get("subsBgColor", "#000000"));
+  cJSON_AddNumberToObject(o, "subtitles_background_opacity", op);
+}
+static int has_key(const cJSON *o, const char *a, const char *b) {
+  return o && (cJSON_GetObjectItemCaseSensitive(o, a) || (b && cJSON_GetObjectItemCaseSensitive(o, b)));
+}
+static void mtsync_apply_sub_look(const cJSON *settings) {
+  if (!settings) return;
+  if (has_key(settings, "subtitles_size", "subtitlesSize")) {
+    int pct = (int)jn2(settings, "subtitles_size", "subtitlesSize", 100);
+    char v[8]; snprintf(v, sizeof v, "%d", sub_size_idx(pct)); store_set("subtitleSize", v);
+  }
+  if (has_key(settings, "subtitles_offset", "subtitlesOffset")) {
+    int off = (int)jn2(settings, "subtitles_offset", "subtitlesOffset", 8);
+    if (off < 2) off = 2; if (off > 30) off = 30;
+    char v[8]; snprintf(v, sizeof v, "%d", off); store_set("subsPosPct", v);
+  }
+  const char *tc = js2(settings, "subtitles_text_color", "subtitlesTextColor", NULL);
+  if (tc && *tc) store_set("subsColor", tc);
+  if (has_key(settings, "subtitles_bold", "subtitlesBold"))
+    store_set("subsBold", jb2(settings, "subtitles_bold", "subtitlesBold", 0) ? "true" : "false");
+  const char *oc = js2(settings, "subtitles_outline_color", "subtitlesOutlineColor", NULL);
+  if (oc && *oc) store_set("subsOutlineColor", oc);
+  const char *bc = js2(settings, "subtitles_background_color", "subtitlesBackgroundColor", NULL);
+  if (bc && *bc) store_set("subsBgColor", bc);
+  if (has_key(settings, "subtitles_background_enabled", "subtitlesBackgroundEnabled") ||
+      has_key(settings, "subtitles_background_style", "subtitlesBackgroundStyle") ||
+      has_key(settings, "subtitles_background_opacity", "subtitlesBackgroundOpacity")) {
+    int en = has_key(settings, "subtitles_background_enabled", "subtitlesBackgroundEnabled")
+      ? jb2(settings, "subtitles_background_enabled", "subtitlesBackgroundEnabled", 0) : 1;
+    int op = (int)jn2(settings, "subtitles_background_opacity", "subtitlesBackgroundOpacity", en ? 60 : 0);
+    const char *st = js2(settings, "subtitles_background_style", "subtitlesBackgroundStyle", "");
+    if (!en || (st && (!strcmp(st, "none") || !strcmp(st, "off") || !strcmp(st, "transparent"))) || op <= 0) store_set("subsBgStyle", "0");
+    else if ((st && (!strcmp(st, "solid") || !strcmp(st, "box") || !strcmp(st, "window"))) || op >= 96) store_set("subsBgStyle", "1");
+    else store_set("subsBgStyle", ".6");
+  }
+}
+
 int mtsync_parse_bootstrap(const cJSON *j, cJSON **pluginsOut, cJSON **historyOut) {
   if (pluginsOut) *pluginsOut = NULL; if (historyOut) *historyOut = NULL;
   if (!j || !cJSON_IsObject(j)) return 0;
@@ -158,9 +227,14 @@ cJSON *mtsync_history_to_lib_item(const cJSON *h) {
   cJSON *s = cJSON_CreateObject();
   cJSON_AddStringToObject(s, "lastWatched", upd);
   double off = jn2(h, "time_offset", "timeOffset", 0), dur = jn2(h, "duration", "duration", 0);
+  int tw = (int)jn2(h, "times_watched", "timesWatched", 0);
+  int flagged = jb2(h, "flagged_watched", "flaggedWatched", 0) || jb2(h, "watched", "watched", 0);
+  const char *ws = js2(h, "watch_status", "watchStatus", "");
+  int done = jb2(h, "completed", "completed", 0) || (ws && !strcmp(ws, "completed")) || flagged || tw > 0 || (dur > 0 && off >= dur * 0.9);
+  if (done && tw < 1) tw = 1;
   cJSON_AddNumberToObject(s, "timeWatched", off); cJSON_AddNumberToObject(s, "timeOffset", off);
-  cJSON_AddNumberToObject(s, "overallTimeWatched", off); cJSON_AddNumberToObject(s, "timesWatched", jb2(h, "watched", "watched", 0) ? 1 : 0);
-  cJSON_AddNumberToObject(s, "flaggedWatched", jb2(h, "watched", "watched", 0) ? 1 : 0);
+  cJSON_AddNumberToObject(s, "overallTimeWatched", off); cJSON_AddNumberToObject(s, "timesWatched", tw);
+  cJSON_AddNumberToObject(s, "flaggedWatched", done ? 1 : 0);
   cJSON_AddNumberToObject(s, "duration", dur);
   cJSON_AddStringToObject(s, "video_id", js2(h, "video_id", "videoId", id));
   cJSON_AddStringToObject(s, "watched", ""); cJSON_AddBoolToObject(s, "noNotif", 0);
@@ -198,6 +272,7 @@ void mtsync_apply_settings(const cJSON *settings) {
     int b = jb2(settings, "binge_watching", "bingeWatching", jb2(settings, "autoplay_next", "autoplayNext", 1));
     store_set("bingeWatch", b ? "true" : "false"); store_set("enableNextVideo", b ? "true" : "false");
   }
+  mtsync_apply_sub_look(settings);
   applying = 0;
 }
 
@@ -324,6 +399,7 @@ cJSON *mtsync_settings_put_body(void) {
   if (aud[0] && strcmp(aud, "orig")) cJSON_AddStringToObject(o, "default_audio_language", aud);
   int binge = !strcmp(store_get("bingeWatch", "true"), "true");
   cJSON_AddBoolToObject(o, "autoplay_next", binge); cJSON_AddBoolToObject(o, "binge_watching", binge);
+  mtsync_put_sub_look(o);
   return o;
 }
 
@@ -349,6 +425,25 @@ void mtsync_fill_device(MtHist *h) {
   snprintf(h->app_version, sizeof h->app_version, "%s", update_current()[0] ? update_current() : "1.2.1");
 }
 
+const char *mtsync_watch_status(const MtHist *h) {
+  if (!h) return "not_started";
+  if (mtsync_watch_completed(h)) return "completed";
+  if (h->time_offset > 0) return "in_progress";
+  return "not_started";
+}
+int mtsync_watch_completed(const MtHist *h) {
+  if (!h) return 0;
+  if (h->times_watched > 0 || h->flagged_watched || h->watched || h->completed) return 1;
+  if (h->watch_status[0] && !strcmp(h->watch_status, "completed")) return 1;
+  return h->duration > 0 && h->time_offset >= h->duration * 0.9;
+}
+int mtsync_times_watched(const MtHist *h) {
+  if (!h) return 0;
+  int tw = h->times_watched;
+  if (mtsync_watch_completed(h) && tw < 1) tw = 1;
+  return tw < 0 ? 0 : tw;
+}
+
 cJSON *mtsync_history_item_json(const MtHist *h) {
   cJSON *o = cJSON_CreateObject(); if (!h) return o;
   cJSON_AddStringToObject(o, "item_id", h->item_id);
@@ -356,7 +451,12 @@ cJSON *mtsync_history_item_json(const MtHist *h) {
   cJSON_AddStringToObject(o, "name", h->name);
   cJSON_AddNumberToObject(o, "time_offset", h->time_offset);
   cJSON_AddNumberToObject(o, "duration", h->duration);
-  cJSON_AddBoolToObject(o, "watched", h->watched);
+  { const char *st = mtsync_watch_status(h); int done = !strcmp(st, "completed");
+    cJSON_AddBoolToObject(o, "watched", done || h->watched);
+    cJSON_AddStringToObject(o, "watch_status", st);
+    cJSON_AddBoolToObject(o, "completed", done);
+    cJSON_AddNumberToObject(o, "times_watched", mtsync_times_watched(h));
+    cJSON_AddBoolToObject(o, "flagged_watched", h->flagged_watched || done); }
   cJSON_AddBoolToObject(o, "in_library", h->in_library);
   cJSON_AddStringToObject(o, "updated_at", h->updated_at[0] ? h->updated_at : "");
   char poster[512]; mtsync_strip_query(h->poster, poster, sizeof poster);
@@ -412,6 +512,8 @@ void mtsync_note_play(const MtHist *h) {
     if (h->video_id[0]) snprintf(m.video_id, sizeof m.video_id, "%s", h->video_id);
     m.time_offset = h->time_offset; m.duration = h->duration;
     m.watched = h->watched; m.in_library = h->in_library;
+    m.times_watched = h->times_watched; m.flagged_watched = h->flagged_watched; m.completed = h->completed;
+    if (h->watch_status[0]) snprintf(m.watch_status, sizeof m.watch_status, "%s", h->watch_status);
     if (h->updated_at[0]) snprintf(m.updated_at, sizeof m.updated_at, "%s", h->updated_at);
     lastPlay = m; havePlay = 1; return;
   }

@@ -468,6 +468,7 @@ static void mark_watched(void) {
   if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
   else if (!strcmp(P.type, "series") && P.vid[0] && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, NULL); } /* its episode list not here yet: from the cached one (never as a film) */
   else lib_set_movie_watched(l, 1);
+  mt_note_playback(1); /* completed + times_watched go out now, even when offset and duration are 0 */
   fprintf(stderr, "[lib] watched (%s)\n", P.ended ? "the end" : "the credits");
 }
 static char resumeMsg[80];
@@ -844,6 +845,10 @@ static void mt_note_playback(int force) {
   snprintf(h.video_id, sizeof h.video_id, "%s", P.vid[0] ? P.vid : P.id);
   h.time_offset = video_time() * 1000; h.duration = dur() * 1000;
   h.watched = P.marked || P.ended; h.in_library = lib_has(P.id);
+  { cJSON *lit = lib_get(P.id); const cJSON *st = js_obj(lit, "state");
+    h.times_watched = (int)js_num(st, "timesWatched", 0); h.flagged_watched = js_num(st, "flaggedWatched", 0) > 0;
+    if ((h.watched || h.flagged_watched) && h.times_watched < 1) h.times_watched = 1;
+    h.completed = mtsync_watch_completed(&h); snprintf(h.watch_status, sizeof h.watch_status, "%s", mtsync_watch_status(&h)); }
   { time_t t = time(NULL); struct tm tm; gmtime_r(&t, &tm); strftime(h.updated_at, sizeof h.updated_at, "%Y-%m-%dT%H:%M:%SZ", &tm); }
   if (!strcmp(P.curSub, "off") || !P.curSub[0]) snprintf(h.subtitle_source, sizeof h.subtitle_source, "off");
   else if (!strncmp(P.curSub, "emb:", 4)) snprintf(h.subtitle_source, sizeof h.subtitle_source, "embedded");
@@ -2056,6 +2061,7 @@ static void adjust(const char *k) {
   if (!strcmp(k, "size")) { char v[4]; snprintf(v, sizeof v, "%d", (size_idx() + 1) % SUB_NSIZES); store_set("subtitleSize", v); }
   else if (!strcmp(k, "color")) { int ci = color_idx(); store_set("subsColor", SUB_COLORS[((ci < 0 ? 0 : ci) + 1) % 3]); }
   else if (!strcmp(k, "bg")) store_set("subsBgStyle", SUB_BGS[(bg_idx() + 1) % 3]);
+  mtsync_push_settings();
   render_tray(0);
 }
 static void choose(TItem *it) {
@@ -2169,9 +2175,10 @@ static int style_n(void) { return P.styK == 1 ? SUB_NSIZES : P.styK == 4 ? 4 : P
 static void style_change(int d) {
   int i = style_idx() + d; if (i < 0 || i >= style_n()) { nudge_start(&P.nudge, d > 0 ? K_RIGHT : K_LEFT); return; }
   if (P.styK == 1) { char v[4]; snprintf(v, sizeof v, "%d", i); store_set("subtitleSize", v); } else if (P.styK == 2) store_set("subsColor", SUB_COLORS[i]); else if (P.styK == 4) store_set("subsBright", SUB_BRIGHT[i]); else if (P.styK >= 5) { char v[4]; snprintf(v, sizeof v, "%d", i); store_set(P.styK == 5 ? "subsFont" : "subsFontAr", v); } else store_set("subsBgStyle", SUB_BGS[i]);
+  mtsync_push_settings();
   P.posAt = now_(); }
 static void pos_close(void) { P.mode = 0; mo_to(&P.posA, 0, .2f, C_EASE, 0); }
-static void pos_change(int d) { int v = pos_pct() + d; if (v < POS_MIN || v > POS_MAX) { nudge_start(&P.nudge, d > 0 ? K_UP : K_DOWN); return; } char b[8]; snprintf(b, sizeof b, "%d", v); store_set("subsPosPct", b); P.posAt = now_(); }
+static void pos_change(int d) { int v = pos_pct() + d; if (v < POS_MIN || v > POS_MAX) { nudge_start(&P.nudge, d > 0 ? K_UP : K_DOWN); return; } char b[8]; snprintf(b, sizeof b, "%d", v); store_set("subsPosPct", b); mtsync_push_settings(); P.posAt = now_(); }
 static void pos_key(int k) {
   if (P.styK) { if (k == K_LEFT || k == K_RIGHT) style_change(app_mirror_key(k) == K_RIGHT ? 1 : -1); else if (k == K_OK) pos_close(); else if (k == K_UP || k == K_DOWN) nudge_start(&P.nudge, k); return; }
   if (k == K_UP) pos_change(1); else if (k == K_DOWN) pos_change(-1); else if (k == K_OK) pos_close(); else if (k == K_LEFT || k == K_RIGHT) nudge_start(&P.nudge, k); }
@@ -3118,13 +3125,18 @@ static const CueIx *cue_ix(void) {
 static int sub_is_arabic(void) { const char *l = ""; /* the subtitles on are Arabic (a file's, an addon's or the film's own) */
   if (!strncmp(P.curSub, "ext:", 4)) l = P.pick.lang; else if (!strncmp(P.curSub, "emb:", 4)) { int n = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) l = P.emb[i].lang; }
   return !strncasecmp(l, "ar", 2) && (!l[2] || l[2] == '-' || l[2] == '_' || !strcasecmp(l, "ara") || !strncasecmp(l, "arab", 4)); }
-static int subw(void) { return subfont_w(600); } /* (the subtitles' weight in the viewer's fonts) */
+static int subw(void) { return subfont_w(!strcmp(store_get("subsBold", "false"), "true") ? 700 : 600); } /* (the subtitles' weight in the viewer's fonts; bold when the synced look asks for it) */
+static uint32_t sub_box(float bo) { /* the subtitle background: the synced colour, at the style's opacity */
+  const char *h = store_get("subsBgColor", "#000000"); uint32_t rgb = (h && h[0] == '#') ? (unsigned)strtoul(h + 1, NULL, 16) : 0;
+  int a = (int)(bo * 255.f + 0.5f); if (a < 0) a = 0; if (a > 255) a = 255;
+  return ((uint32_t)a << 24) | (rgb & 0xffffffu);
+}
 static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo, int align) {
   float lh = px * 1.35f; char buf[1024]; snprintf(buf, sizeof buf, "%s", l->t); char *lp[12]; int n = 0; for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n")) lp[n++] = c;
   int an = l->an ? l->an : 2; float y = an >= 7 ? by : an >= 4 ? by - n * lh / 2 : by - n * lh; /* numpad: 7-9 hang from the point, 1-3 stand on it */
   if (l->color) col = 0xff000000u | (l->color & 0xffffff); /* a sign keeps its own colour */
   if (bo > 0 && n) { float mw = 0; for (int i = 0; i < n; i++) mw = fmaxf(mw, text_width(lp[i], px, subw(), 0)); float x0 = align == ALIGN_CENTER ? bx - mw / 2 : align == ALIGN_RIGHT ? bx - mw : bx;
-    gfx_rrect(x0 - 16, y - 2, mw + 32, n * lh + 4, 8, BLACK_A((int)(bo * 255))); } /* one box around the cue's lines, as an addon's (one per line overlapped by 4 px: a darker band between them) */
+    gfx_rrect(x0 - 16, y - 2, mw + 32, n * lh + 4, 8, sub_box(bo)); } /* one box around the cue's lines, as an addon's (one per line overlapped by 4 px: a darker band between them) */
   for (int i = 0; i < n; i++) {
     text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
     for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(lp[i], bx + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), ol, 0, 0, align); }
@@ -3136,7 +3148,7 @@ static int subDrew; /* draw_subs put a line on screen this frame */
    film's lines, and the Player studio's sample ones: mw the widest line) */
 static void sub_lines_draw(char **lp, int lines, float mw, float y, int px, uint32_t col, uint32_t ol, float bo) {
   float lh = px * 1.35f;
-  if (bo > 0) gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255))); /* one box around the lines, as the page's span */
+  if (bo > 0) gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, sub_box(bo)); /* one box around the lines, as the page's span */
   for (int i = 0; i < lines; i++) {
     text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
     for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(lp[i], SB_W / 2 + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), ol, 0, 0, ALIGN_CENTER); }
@@ -3219,7 +3231,7 @@ static void draw_subs_(void) {
   if (a <= 0.01f || subDrew) return;
   const SubStyle *st = sub_style(); int px = st->px; float lh = px * 1.35f, y = SB_H - P.subB.v - lh; const char *t = P.styK == 6 || sub_is_arabic() ? "\xd8\xb3\xd8\xaa\xd8\xb8\xd9\x87\xd8\xb1\x20\xd8\xa7\xd9\x84\xd8\xaa\xd8\xb1\xd8\xac\xd9\x85\xd8\xa9\x20\xd9\x87\xd9\x86\xd8\xa7" : T("Subtitles appear here"); /* (Arabic subtitles, or their font being set: the sample in Arabic) */ float tw = text_width(t, px, subw(), 0);
   gfx_opacity_push(a * 0.9f);
-  if (st->bo > 0) gfx_rrect(SB_W / 2 - tw / 2 - 16, y - 2, tw + 32, lh + 4, 8, BLACK_A((int)(st->bo * 255)));
+  if (st->bo > 0) gfx_rrect(SB_W / 2 - tw / 2 - 16, y - 2, tw + 32, lh + 4, 8, sub_box(st->bo));
   text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
   for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(t, SB_W / 2 + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), st->ol, 0, 0, ALIGN_CENTER); }
   text_flags_on(1);
@@ -3659,7 +3671,7 @@ static void studio_tab_prev(float x, float y, float w) {
   /* the film */
   float fx = rtl ? x + w - fw : x; gfx_rrect(fx, y, fw, h, 14, RGBA(34, 30, 52, 255)); gfx_rrect_v(fx, y + h * 0.45f, fw, h * 0.55f, 14, RGBA(10, 9, 16, 0), RGBA(10, 9, 16, 220));
   { int px = (int)fmaxf(13, st->px * 0.30f); const char *ln = T("You came back."); float lh = px * 1.35f, cx = fx + fw / 2, by = y + h - 18 - (h - 44) * (pos_pct() / 100.0f) - lh, tw = fminf(text_width(ln, px, subw(), 0), fw - 20);
-    if (st->bo > 0) gfx_rrect(cx - tw / 2 - 6, by - 1, tw + 12, lh + 2, 4, BLACK_A((int)(st->bo * 255)));
+    if (st->bo > 0) gfx_rrect(cx - tw / 2 - 6, by - 1, tw + 12, lh + 2, 4, sub_box(st->bo));
     text_flags_on(0); for (int d = 0; d < 4; d++) { static const float ox[4] = { -1, 1, 0, 0 }, oy[4] = { 0, 0, -1, 1 }; text_draw(ln, cx + ox[d], by + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), st->ol, 0, fw - 20, ALIGN_CENTER); } text_flags_on(1);
     text_draw(ln, cx, by + (lh - text_line_height(px)) / 2, px, subw(), st->col, 0, fw - 20, ALIGN_CENTER);
     float sy = y + h - 10; gfx_rrect(fx + 12, sy, fw - 24, 2.5f, 1.25f, WHITE_A(70)); gfx_rrect(fx + 12, sy, (fw - 24) * 0.38f, 2.5f, 1.25f, ACC); }
@@ -4140,7 +4152,7 @@ static void style_draw(float a) { /* [ value · what it is ]  [ the choices, the
       text_draw("Aa", ox + bw / 2, cy - text_line_height(26) / 2, 26, 600, col_dim(base, k), 0, 0, ALIGN_CENTER);
       if (on) gfx_ring_out(ox, by, bw, bh, 14, 3, ACC2); else gfx_ring(ox, by, bw, bh, 14, 1, WHITE_A(40)); }
     else { float bo = (float)atof(SUB_BGS[i]); gfx_rrect_v(ox, by, bw, bh, 14, RGB(120, 128, 150), RGB(60, 64, 82)); /* a scene behind, so the background shows as it would */
-      float tw = text_width("Aa", 26, 600, 0); if (bo > 0) gfx_rrect(ox + bw / 2 - tw / 2 - 10, cy - 18, tw + 20, 36, 7, BLACK_A((int)(bo * 255)));
+      float tw = text_width("Aa", 26, 600, 0); if (bo > 0) gfx_rrect(ox + bw / 2 - tw / 2 - 10, cy - 18, tw + 20, 36, 7, sub_box(bo));
       for (int dd = 0; dd < 8; dd++) { static const float qx[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, qy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw("Aa", ox + bw / 2 + qx[dd], cy - text_line_height(26) / 2 + qy[dd], 26, 600, st->ol, 0, 0, ALIGN_CENTER); }
       text_draw("Aa", ox + bw / 2, cy - text_line_height(26) / 2, 26, 600, st->col, 0, 0, ALIGN_CENTER);
       if (on) gfx_ring_out(ox, by, bw, bh, 14, 3, ACC2); else gfx_ring(ox, by, bw, bh, 14, 1, WHITE_A(40)); }

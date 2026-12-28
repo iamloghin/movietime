@@ -10,7 +10,14 @@ static void ok(int c, const char *m) { if (!c) { fprintf(stderr, "FAIL %s\n", m)
 
 /* store / platform stubs so mtsync.c links */
 static char ids[64], url[128] = "https://movietime-sync.vercel.app", allow[8] = "true", name[64] = "Alex";
+static char kvk[48][40], kvv[48][80]; static int nkv;
+static const char *kv_get(const char *k) { for (int i = 0; i < nkv; i++) if (!strcmp(kvk[i], k)) return kvv[i]; return NULL; }
+static void kv_set(const char *k, const char *v) {
+  for (int i = 0; i < nkv; i++) if (!strcmp(kvk[i], k)) { snprintf(kvv[i], sizeof kvv[i], "%s", v ? v : ""); return; }
+  if (nkv < 48) { snprintf(kvk[nkv], sizeof kvk[nkv], "%s", k); snprintf(kvv[nkv], sizeof kvv[nkv], "%s", v ? v : ""); nkv++; }
+}
 const char *store_get(const char *k, const char *d) {
+  const char *s = kv_get(k); if (s) return s;
   if (!strcmp(k, "mtProfileId")) return ids;
   if (!strcmp(k, "mtSyncUrl")) return url;
   if (!strcmp(k, "mtAllowPluginEdits")) return allow;
@@ -20,7 +27,11 @@ const char *store_get(const char *k, const char *d) {
   if (!strcmp(k, "defaultAudioTrack")) return "eng";
   return d;
 }
-void store_set(const char *k, const char *v) { if (!strcmp(k, "mtProfileId")) snprintf(ids, sizeof ids, "%s", v); if (!strcmp(k, "mtSyncUrl")) snprintf(url, sizeof url, "%s", v); }
+void store_set(const char *k, const char *v) {
+  if (!strcmp(k, "mtProfileId")) snprintf(ids, sizeof ids, "%s", v);
+  if (!strcmp(k, "mtSyncUrl")) snprintf(url, sizeof url, "%s", v);
+  kv_set(k, v);
+}
 void store_set_node(const char *k, cJSON *n) { (void)k; cJSON_Delete(n); }
 cJSON *store_node(const char *k) { (void)k; return NULL; }
 void store_flush(void) {}
@@ -48,7 +59,13 @@ unsigned net_send(const char *m, const char *u, const char *h, const void *b, si
   size_t k = n < sizeof lastBody - 1 ? n : sizeof lastBody - 1; memcpy(lastBody, b ? b : "", k); lastBody[k] = 0;
   return 1;
 }
-unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u;(void)j;(void)cb;(void)ud; return 1; }
+unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  (void)cb; (void)ud;
+  lastTimeout = 0; snprintf(lastMethod, sizeof lastMethod, "POST");
+  snprintf(lastUrl, sizeof lastUrl, "%s", u ? u : "");
+  snprintf(lastBody, sizeof lastBody, "%s", j ? j : "");
+  return 1;
+}
 cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
 void net_json_free(cJSON *j) { cJSON_Delete(j); }
 
@@ -110,6 +127,119 @@ int main(void) {
   ok(!strcmp(js_str(hj, "subtitle_sync_mode", ""), "Ref sub"), "subtitle_sync_mode Ref sub");
   cJSON *put = mtsync_settings_put_body();
   ok(js_arr(put, "preferred_subtitle_languages") != NULL, "settings PUT body has preferred languages");
+
+  /* Mark as Watched: offset 0 and duration 0 still go out as completed */
+  {
+    MtHist w; memset(&w, 0, sizeof w);
+    snprintf(w.item_id, sizeof w.item_id, "tt9"); snprintf(w.item_type, sizeof w.item_type, "movie");
+    snprintf(w.name, sizeof w.name, "Marked"); w.time_offset = 0; w.duration = 0;
+    w.times_watched = 1; w.watched = 1;
+    ok(!strcmp(mtsync_watch_status(&w), "completed"), "Mark as Watched is completed");
+    ok(mtsync_watch_completed(&w) && mtsync_times_watched(&w) >= 1, "Mark as Watched sets completed and times_watched");
+    cJSON *wj = mtsync_history_item_json(&w);
+    ok(!strcmp(js_str(wj, "watch_status", ""), "completed"), "history JSON watch_status completed");
+    ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(wj, "completed")), "history JSON completed true");
+    ok((int)js_num(wj, "times_watched", 0) >= 1, "history JSON times_watched >= 1");
+    cJSON_Delete(wj);
+
+    MtHist p; memset(&p, 0, sizeof p);
+    snprintf(p.item_id, sizeof p.item_id, "tt8"); p.time_offset = 120000; p.duration = 600000;
+    ok(!strcmp(mtsync_watch_status(&p), "in_progress"), "partial playback is in_progress");
+    cJSON *pj = mtsync_history_item_json(&p);
+    ok(!strcmp(js_str(pj, "watch_status", ""), "in_progress"), "history JSON watch_status in_progress");
+    ok(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(pj, "completed")), "partial playback completed false");
+    cJSON_Delete(pj);
+
+    MtHist n; memset(&n, 0, sizeof n);
+    ok(!strcmp(mtsync_watch_status(&n), "not_started"), "untouched item is not_started");
+    cJSON *nj = mtsync_history_item_json(&n);
+    ok(!strcmp(js_str(nj, "watch_status", ""), "not_started"), "history JSON watch_status not_started");
+    ok(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(nj, "completed")), "not_started completed false");
+    cJSON_Delete(nj);
+
+    MtHist f; memset(&f, 0, sizeof f); f.flagged_watched = 1; f.time_offset = 0; f.duration = 0;
+    ok(!strcmp(mtsync_watch_status(&f), "completed") && mtsync_times_watched(&f) >= 1, "flagged_watched with offset 0 is completed");
+
+    MtHist e; memset(&e, 0, sizeof e); e.time_offset = 900; e.duration = 1000;
+    ok(!strcmp(mtsync_watch_status(&e), "completed"), "playback at 90% is completed");
+
+    snprintf(ids, sizeof ids, "ALEX01");
+    lastUrl[0] = lastBody[0] = 0;
+    mtsync_note_play(&w); mtsync_history_soon(1);
+    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/history/sync") != NULL, "Mark as Watched posts history/sync at once");
+    ok(strstr(lastBody, "\"watch_status\":\"completed\"") != NULL, "immediate history/sync body has watch_status completed");
+    ok(strstr(lastBody, "\"completed\":true") != NULL, "immediate history/sync body has completed true");
+    ok(strstr(lastBody, "\"times_watched\":1") != NULL, "immediate history/sync body has times_watched");
+
+    cJSON *rh = cJSON_Parse("{\"item_id\":\"tt9\",\"item_type\":\"movie\",\"name\":\"Marked\",\"time_offset\":0,\"duration\":0,\"watch_status\":\"completed\",\"completed\":true,\"times_watched\":1}");
+    cJSON *rl = mtsync_history_to_lib_item(rh);
+    const cJSON *rs = js_obj(rl, "state");
+    ok(rl && (int)js_num(rs, "timesWatched", 0) >= 1 && (int)js_num(rs, "flaggedWatched", 0) == 1, "bootstrap history completed maps to watched library state");
+    cJSON_Delete(rh); cJSON_Delete(rl);
+  }
+
+  /* full subtitle appearance: PUT body and apply from bootstrap settings */
+  {
+    store_set("subtitleSize", "4"); store_set("subsPosPct", "12");
+    store_set("subsColor", "#ffe600"); store_set("subsBold", "true");
+    store_set("subsOutlineColor", "#112233"); store_set("subsBgStyle", ".6");
+    store_set("subsBgColor", "#000000");
+    cJSON *sp = mtsync_settings_put_body();
+    ok((int)js_num(sp, "subtitles_size", 0) == 140, "PUT subtitles_size is the percent");
+    ok((int)js_num(sp, "subtitles_offset", 0) == 12, "PUT subtitles_offset");
+    ok(!strcmp(js_str(sp, "subtitles_text_color", ""), "#ffe600"), "PUT subtitles_text_color");
+    ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sp, "subtitles_bold")), "PUT subtitles_bold");
+    ok(!strcmp(js_str(sp, "subtitles_outline_color", ""), "#112233"), "PUT subtitles_outline_color");
+    ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(sp, "subtitles_background_enabled")), "PUT background enabled for semi-transparent");
+    ok(!strcmp(js_str(sp, "subtitles_background_style", ""), "semi-transparent"), "PUT background style semi-transparent");
+    ok(!strcmp(js_str(sp, "subtitles_background_color", ""), "#000000"), "PUT subtitles_background_color");
+    ok((int)js_num(sp, "subtitles_background_opacity", -1) == 60, "PUT background opacity 60");
+    cJSON_Delete(sp);
+
+    store_set("subsBgStyle", "0");
+    sp = mtsync_settings_put_body();
+    ok(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(sp, "subtitles_background_enabled")), "PUT background disabled when none");
+    ok(!strcmp(js_str(sp, "subtitles_background_style", ""), "none"), "PUT background style none");
+    ok((int)js_num(sp, "subtitles_background_opacity", -1) == 0, "PUT background opacity 0");
+    cJSON_Delete(sp);
+
+    store_set("subsBgStyle", "1");
+    sp = mtsync_settings_put_body();
+    ok(!strcmp(js_str(sp, "subtitles_background_style", ""), "solid"), "PUT background style solid");
+    ok((int)js_num(sp, "subtitles_background_opacity", -1) == 100, "PUT background opacity 100");
+    cJSON_Delete(sp);
+
+    cJSON *bootset = cJSON_Parse(
+      "{\"subtitles_size\":125,\"subtitles_offset\":18,\"subtitles_text_color\":\"#00e5ff\","
+      "\"subtitles_bold\":true,\"subtitles_outline_color\":\"#abcdef\","
+      "\"subtitles_background_enabled\":true,\"subtitles_background_style\":\"semi-transparent\","
+      "\"subtitles_background_color\":\"#101010\",\"subtitles_background_opacity\":60}");
+    mtsync_apply_settings(bootset);
+    ok(!strcmp(store_get("subtitleSize", ""), "3"), "bootstrap subtitles_size 125 maps to 120%");
+    ok(!strcmp(store_get("subsPosPct", ""), "18"), "bootstrap subtitles_offset applied");
+    ok(!strcmp(store_get("subsColor", ""), "#00e5ff"), "bootstrap text colour applied");
+    ok(!strcmp(store_get("subsBold", ""), "true"), "bootstrap bold applied");
+    ok(!strcmp(store_get("subsOutlineColor", ""), "#abcdef"), "bootstrap outline colour applied");
+    ok(!strcmp(store_get("subsBgStyle", ""), ".6"), "bootstrap semi-transparent background applied");
+    ok(!strcmp(store_get("subsBgColor", ""), "#101010"), "bootstrap background colour applied");
+    cJSON_Delete(bootset);
+
+    cJSON *off = cJSON_Parse("{\"subtitles_background_enabled\":false,\"subtitles_background_style\":\"none\",\"subtitles_background_opacity\":0}");
+    mtsync_apply_settings(off);
+    ok(!strcmp(store_get("subsBgStyle", ""), "0"), "bootstrap background none turns the box off");
+    cJSON_Delete(off);
+
+    snprintf(ids, sizeof ids, "ALEX01");
+    lastUrl[0] = lastBody[0] = lastMethod[0] = 0;
+    mtsync_push_settings();
+    ok(!strcmp(lastMethod, "PUT"), "settings change is a PUT");
+    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/settings") != NULL, "settings PUT hits the profile endpoint");
+    ok(strstr(lastBody, "\"subtitles_size\"") && strstr(lastBody, "\"subtitles_offset\"") &&
+       strstr(lastBody, "\"subtitles_text_color\"") && strstr(lastBody, "\"subtitles_bold\"") &&
+       strstr(lastBody, "\"subtitles_outline_color\"") && strstr(lastBody, "\"subtitles_background_enabled\"") &&
+       strstr(lastBody, "\"subtitles_background_style\"") && strstr(lastBody, "\"subtitles_background_color\"") &&
+       strstr(lastBody, "\"subtitles_background_opacity\""), "settings PUT body has every subtitle appearance field");
+  }
 
   /* a bootstrap larger than 64 KB must still parse: five plugins, settings, profile */
   {
