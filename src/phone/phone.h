@@ -71,6 +71,7 @@ int   ph_nosub_hold(const char *type, const char *id, const char *vid, const Str
 int   ph_nosub_hold_best(const char *type, const char *id, const char *vid);
 int   ph_nosub_open(void);
 void  ph_nosub_auto(const char *type, const char *id, const char *vid, const Stream *src);
+void  ph_nosub_tick(void);
 void  ph_sheet_close(void);
 int   ph_sheet_on(void);
 float sheet_panel(float h, float a);

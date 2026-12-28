@@ -39,12 +39,18 @@ void subpref_refuse(void);               /* the missing-language message */
 /* Titles the viewer agreed to watch without a preferred-language subtitle. Keyed by the title id
    (tt1234567), kept in app storage across restarts. */
 void subpref_title_key(const char *idOrVid, char *out, size_t cap);
+/* Season and episode from a video id (tt…:2:5, tmdb:9:2:5). 0 when the id is a movie. */
+void subpref_video_episode(const char *vid, int *season, int *episode);
 int  subpref_nosub_allowed(const char *titleId);
 void subpref_nosub_allow(const char *titleId);
 int  subpref_missing(const char *vid);   /* lookup finished and no preferred-language subtitle, allowlist ignored */
 int  subpref_needs_ask(const char *vid); /* missing preferred subs, and this title is not yet allowed */
 /* 0 play, 1 play because this title was remembered, 2 ask first */
 int  subpref_play_choice(int missing, int allowed);
+/* In-player settle: 1 when the subtitle lists are in, or the settle timer has run out. */
+int  subpref_settle_ready(int listsDone, double elapsed, double settle);
+/* 1 when preferred languages are required and none of the found languages match. */
+int  subpref_playback_missing(int filterOn, int preferredHit);
 /* Facts from the last finished lookup, for the missing-subtitle log. */
 int  subpref_lookup_total(const char *vid);
 int  subpref_lookup_failed(const char *vid);

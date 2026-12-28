@@ -446,6 +446,7 @@ static char arWant[96]; /* (opened from a row's name held on Home: that row, pic
 static void ar_load(void) { static CatalogDef defs[128]; int nd = sb_home_defs(defs, 128); live_refresh(0); int band = live_catalogs() > 0;
   if (band) { int k = 0; for (int i = 0; i < nd; i++) if (!live_type(defs[i].type)) defs[k++] = defs[i]; nd = k; }
   arN = home_slots(arS, AR_MAX, defs, nd, band);
+  { int w = 0; for (int i = 0; i < arN; i++) { if (arS[i].kind == 3 && (mt_foryou_title(arS[i].title) || mt_foryou_title(T(arS[i].title)))) continue; arS[w++] = arS[i]; } arN = w; }
   { const cJSON *ads = sb_addons(), *ad; arFN = 0; for (int i = 0; i < arN && arFN < AR_MAX; i++) { if (arS[i].kind != 3 || arS[i].d < 0 || arS[i].d >= nd) continue; const char *nm = NULL; size_t best = 0; /* (a catalog's addon: the one whose address starts its own) */
       if (ads) cJSON_ArrayForEach(ad, ads) { char base[SB_ADDON_BASE]; addon_base(ad, base, sizeof base); size_t bl = strlen(base); if (bl > best && !strncmp(defs[arS[i].d].url, base, bl)) { best = bl; nm = addon_name(ad); } }
       if (nm && *nm) { snprintf(arF[arFN].key, sizeof arF[0].key, "%s", arS[i].key); snprintf(arF[arFN].from, sizeof arF[0].from, "%s", nm); arFN++; } } }
@@ -458,7 +459,7 @@ static void ar_save(void) { cJSON *o = cJSON_CreateObject(), *oa = cJSON_AddArra
   char *t = cJSON_PrintUnformatted(o); cJSON_Delete(o); if (t) { store_set("homeLayout", t); free(t); } board_invalidate(); app_refresh_boards();
   { unsigned k = 2166136261u; for (const char *l = store_get("homeLayout", ""); *l; l++) k = (k ^ (unsigned char)*l) * 16777619u; arKey = k; } } /* (this page's own save: not a change from elsewhere, nothing reloaded, the rows keep gliding) */
 static void ar_hide(int i, int b) { (void)b; if (i < 0 || i >= arN) return; arS[i].hidden = !arS[i].hidden; pplat_haptic_k(HK_TICK, 0.5f); ar_save(); }
-static const char *ar_title(const HomeSlot *h) { return h->kind == 0 ? T("Continue Watching") : h->kind == 1 ? T("Upcoming episodes") : h->kind == 2 ? T("Live TV") : h->kind == 4 ? T("For you") : T(h->title); }
+static const char *ar_title(const HomeSlot *h) { return h->kind == 0 ? T("Continue Watching") : h->kind == 1 ? T("Upcoming episodes") : h->kind == 2 ? T("Live TV") : h->kind == 4 ? "În cinema" : T(h->title); }
 /* Arrange rows as Home zoomed out (LG's 8111153e, by touch): each row its name, its eye, and its own titles at a small
    size under it; the handle carries it, the others glide out of its way; the one carried lifted on the glass, the
    rest dimmed; a hidden one faded, its eye struck through */
@@ -515,9 +516,9 @@ static float rows_page(float y) {
     { const char *fr = ar_from(h); float tagW = fr[0] ? fminf(text_width(fr, F_SMALL - 3, 700, 0) + 24, 220) : 0, maxT = SB_W - 2 * PAD - 54 - 120 - (text_width(T("Hidden"), F_SMALL, 600, 0) + 16) * hv - (tagW > 0 ? tagW + 12 : 0); /* (a hidden one's name never under its "Hidden") */
       float jx = 0, jy = 0; if (arMode && !car) { float t = (float)app_now(); jx = 1.3f * sinf(t * 21 + i * 1.9f); jy = 0.9f * cosf(t * 17 + i * 2.3f); } /* (arranging: the names twitch a little, each its own way) */
       float tw = fminf(text_width(ar_title(h), F_H2 - 4, 800, -0.3f), maxT), ty = ry + 44 - text_line_height(F_H2 - 4) / 2.0f;
-      if (h->kind == 4) { float pf = F_H2 - 8, is = 32, pw2 = text_width(T("For you"), (int)pf, 800, -0.3f) + 22 + is + 10 + 24, ph2 = 62, px2 = PAD + 50 + jx, py2 = ry + 44 - ph2 / 2 + jy; tw = pw2 - 4; /* For you: as Home shows it, its pill with the stars */
+      if (h->kind == 4) { float pf = F_H2 - 8, is = 32, pw2 = text_width("În cinema", (int)pf, 800, -0.3f) + 22 + is + 10 + 24, ph2 = 62, px2 = PAD + 50 + jx, py2 = ry + 44 - ph2 / 2 + jy; tw = pw2 - 4;
         gfx_rrect(px2, py2, pw2, ph2, ph2 / 2, WHITE_A(14)); gfx_rrect(px2, py2, pw2, ph2, ph2 / 2, col_alpha(ACC, 0.36f)); icon_draw(taste_moment_icon(TMD_FORYOU), px2 + 22, py2 + ph2 / 2 - is / 2, is, WHITE_A(255));
-        text_draw(T("For you"), px2 + 22 + is + 10, py2 + ph2 / 2 - text_line_height((int)pf) / 2.0f, (int)pf, 800, WHITE_A(255), -0.3f, 0, ALIGN_START); }
+        text_draw("În cinema", px2 + 22 + is + 10, py2 + ph2 / 2 - text_line_height((int)pf) / 2.0f, (int)pf, 800, WHITE_A(255), -0.3f, 0, ALIGN_START); }
       else text_draw(ar_title(h), PAD + 54 + jx, ty + jy, F_H2 - 4, 800, TXT, -0.3f, maxT, ALIGN_START);
       if (tagW > 0) { float tx = PAD + 54 + tw + 12 + jx, th = text_line_height(F_SMALL - 3) + 10, tyy = ry + 44 - th / 2 + jy; gfx_rrect(tx, tyy, tagW, th, th / 2, h->kind == 3 ? WHITE_A(14) : col_alpha(ACC, 0.22f)); /* (where it comes from: built in, or its addon) */
         text_draw(fr, tx + tagW / 2, tyy + 5, F_SMALL - 3, 700, h->kind == 3 ? TXT2 : WHITE_A(230), 0, tagW - 16, ALIGN_CENTER); } }

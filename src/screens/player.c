@@ -234,6 +234,46 @@ int player_live(void) { extern int app_bg_video(void); return (P.open && P.live 
 static int paused(void) { return video_state() == VID_PAUSED; }
 static int awayHold; /* (#69) a film paused because the app went behind another app: held paused until the app is in front, or a play is asked (a phone's) */
 int player_paused(void) { return P.open && !P.closing && P.live && paused(); } /* (the app's screensaver may come over a paused film) */
+static int live_title(void);
+int player_nosub_state(char *type, int tc, char *id, int ic, char *vid, int vc, char *title, int nc,
+                       char *addon, int ac, char *source, int sc, char *url, int uc,
+                       char langs[][24], int maxLangs, int *nLangs, int *total, int *listsDone, int *failed,
+                       double *liveFor, int *season, int *episode) {
+  if (nLangs) *nLangs = 0;
+  if (total) *total = 0;
+  if (listsDone) *listsDone = 0;
+  if (failed) *failed = 0;
+  if (liveFor) *liveFor = -1;
+  if (season) *season = 0;
+  if (episode) *episode = 0;
+  if (!P.open || P.closing || P.isTrailer || live_title() || !P.id[0]) return 0;
+  if (type && tc > 0) snprintf(type, (size_t)tc, "%s", P.type);
+  if (id && ic > 0) snprintf(id, (size_t)ic, "%s", P.id);
+  if (vid && vc > 0) snprintf(vid, (size_t)vc, "%s", P.vid);
+  if (title && nc > 0) snprintf(title, (size_t)nc, "%s", P.name);
+  if (addon && ac > 0) snprintf(addon, (size_t)ac, "%s", P.saddon[0] ? P.saddon : P.st.addon);
+  if (source && sc > 0) snprintf(source, (size_t)sc, "%s", P.sname[0] ? P.sname : (P.st.name[0] ? P.st.name : P.st.title));
+  if (url && uc > 0) snprintf(url, (size_t)uc, "%s", P.st.url[0] ? P.st.url : P.url);
+  if (season) *season = P.season > 0 ? P.season : 0;
+  if (episode) *episode = P.episode > 0 ? P.episode : 0;
+  int n = 0, tot = 0;
+  for (int pass = 0; pass < 3; pass++) {
+    int count = pass == 0 ? P.nExt : pass == 1 ? P.nAdx : P.nEmb;
+    for (int i = 0; i < count; i++) {
+      const char *lang = pass == 0 ? P.ext[i].lang : pass == 1 ? P.adx[i].lang : P.emb[i].lang;
+      tot++;
+      if (!lang || !lang[0] || !langs || n >= maxLangs) continue;
+      int dup = 0; for (int k = 0; k < n; k++) if (!strcmp(langs[k], lang)) dup = 1;
+      if (!dup) snprintf(langs[n++], 24, "%s", lang);
+    }
+  }
+  if (nLangs) *nLangs = n;
+  if (total) *total = tot;
+  if (listsDone) *listsDone = !P.extLoading && !P.adxLoading && P.embKnown;
+  if (failed) *failed = (!P.extLoading && P.nExt <= 0 && P.extTry > 0) || (!P.adxLoading && P.nAdx <= 0 && P.adxTry > 0);
+  if (liveFor) *liveFor = P.live && P.liveT0 ? now_() - P.liveT0 : -1;
+  return P.started || P.live;
+}
 static double dur(void) { return video_duration(); }
 /* a live broadcast (a channel, a match): no end to count down to, so the bar says LIVE instead of the time left */
 /* live by its type: a channel always; a match or an event (sport, events) while its HLS playlist has not said it ends */
@@ -885,7 +925,7 @@ static void load_addon_subs(int n) { if (!P.type[0] || !P.vid[0] || P.isTrailer 
   SubQuery q; memset(&q, 0, sizeof q); snprintf(q.type, sizeof q.type, "%s", P.type); snprintf(q.vid, sizeof q.vid, "%s", P.vid); snprintf(q.url, sizeof q.url, "%s", P.url);
   snprintf(q.filename, sizeof q.filename, "%s", P.st.filename); snprintf(q.hash, sizeof q.hash, "%s", P.st.hash); q.size = P.st.size > 0 ? P.st.size : P.size; q.hashable = hashable(P.url);
   SubEntry *own = NULL; int nown = sb_stream_subs(&P.st, &own);
-  if (!P.nSubAddons && !nown) { free(own); return; } /* nobody to ask */
+  if (!P.nSubAddons && !nown) { free(own); P.adxLoading = 0; return; } /* nobody to ask: the list is settled empty */
   P.adxLoading = 1; subs_find(&q, own, nown, on_adx, (void *)(uintptr_t)P.adxReq); free(own); }
 /* the file's subtitle tracks: read from the stream itself when it is a Matroska file (named, styled, delayed like the
    others: listed as soon as its head is read, their lines follow); else the ones the TV's pipeline reports, which it
@@ -3301,6 +3341,11 @@ void player_tick(float dt) {
     if (P.seekTxtUntil && now_() >= P.seekTxtUntil && !stripHold) { P.seekTxtUntil = 0; P.skOn = 0; P.skm = 0; } /* (the previews up: the bar stays with them, and goes with them) */
     if (P.mode == 1 && now_() >= P.hideAt && !paused() && P.seekT < 0) hide_osd();
     { double nw = now_(); if (vs == VID_PLAYING && !video_settling() && P.playTick > 0 && nw - P.playTick < 1) P.played += nw - P.playTick; P.playTick = nw; ep_back_check(); } /* (seconds really watched: an earlier episode's place) */
+    { static double watchTick; double nw = now_();
+      extern void mt_watch_add(const char *id, double ms) __attribute__((weak));
+      if (mt_watch_add && P.id[0] && !P.isTrailer && !live_title() && vs == VID_PLAYING && !paused() && !video_settling() && P.seekT < 0 && watchTick > 0 && nw - watchTick < 1)
+        mt_watch_add(P.id, (nw - watchTick) * 1000.0);
+      watchTick = (vs == VID_PLAYING && !paused() && !video_settling() && P.seekT < 0) ? nw : 0; }
     if (vs == VID_PLAYING && at_credits() && !P.marked) { mark_watched(); save_progress(1); } /* the credits: watched, everywhere, at once */
     if (vs == VID_PLAYING && now_() - P.lastSave >= 10) save_progress(0);
     if (live_title() && !P.isTrailer && P.liveT0 && vs == VID_PLAYING && now_() - P.liveT0 > 6 && !video_has_picture() && live_failover(P.id, P.st.url[0] ? P.st.url : P.url)) { /* a channel's stream with sound alone (a radio in its list): its next stream, when it has one */

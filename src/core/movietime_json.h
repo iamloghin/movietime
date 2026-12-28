@@ -65,6 +65,17 @@ cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char 
                           int total, const char *const *addons, int naddons,
                           const char *source_addon, const char *source_name,
                           const char *reason, const char *action,
-                          const char *device_platform, const char *device_name, const char *app_version);
+                          const char *device_platform, const char *device_name, const char *app_version,
+                          int season, int episode);
+/* Active playback milliseconds accumulated since the previous successful history sync. */
+void mt_watch_add(const char *id, double ms);
+double mt_watch_delta(const char *id);
+void mt_watch_stamp(cJSON *payload);
+void mt_watch_take(void);    /* the stamped amounts are in flight */
+void mt_watch_commit(void);  /* sync succeeded: drop the in-flight amounts */
+void mt_watch_rollback(void); /* sync failed: put the in-flight amounts back */
+/* Home catalog helpers. A For you / Pentru dvs. / Recommended for you title is hidden. */
+int mt_foryou_title(const char *title);
+const cJSON *mt_cinema_metas(const cJSON *body);
 
 #endif

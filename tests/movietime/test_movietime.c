@@ -167,15 +167,27 @@ int main(void) {
   { const char *pref[] = { "rum", "eng" }; const char *avail[] = { "eng", "spa" }; const char *ads[] = { "OpenSubtitles v3" };
     cJSON *miss = mt_submiss_payload("tt1234567", "tt1234567:1:2", "series", "Show", pref, 2, avail, 2, 4, ads, 1,
                                      "AIOStreams", "https://cdn.example/file?token=secret 1080p BluRay", "only_non_preferred_languages",
-                                     "continued_without_subtitle", "android-phone", "Pixel", "1.2.2");
+                                     "continued_without_subtitle", "android_phone", "Pixel", "1.2.2", 1, 2);
     ok(!strcmp(js_str(miss, "item_id", ""), "tt1234567"), "missing-subtitle item id");
     ok(!strcmp(js_str(miss, "video_id", ""), "tt1234567:1:2"), "missing-subtitle video id");
     ok(!strcmp(js_str(miss, "action", ""), "continued_without_subtitle"), "missing-subtitle action");
     ok(!strcmp(js_str(miss, "reason", ""), "only_non_preferred_languages"), "missing-subtitle reason");
     ok(js_num(miss, "total_subtitles_returned", -1) == 4, "missing-subtitle total");
+    ok(!strcmp(js_str(miss, "device_platform", ""), "android_phone"), "missing-subtitle platform");
+    ok(js_num(miss, "season", -1) == 1 && js_num(miss, "episode", -1) == 2, "missing-subtitle season and episode");
+    ok(cJSON_GetArraySize(js_arr(miss, "found_languages")) == 2, "missing-subtitle found languages");
     ok(!strstr(js_str(miss, "source_name", ""), "http") && !strstr(js_str(miss, "source_name", ""), "token"), "source name drops the stream address");
     ok(strstr(js_str(miss, "source_name", ""), "1080p") != NULL, "source name keeps the release label");
     cJSON_Delete(miss); }
+  { const char *pref[] = { "rum", "eng" }; const char *none[] = { NULL };
+    cJSON *empty = mt_submiss_payload("tt555", "tt555:2:5", "series", "O săptămână nebună", pref, 2, none, 0, 0, none, 0,
+                                      "torbox-fallback", "1080p", "no_subtitles_returned",
+                                      "missing_preferred_subtitle", "android_phone", "Pixel", "1.2.2", 2, 5);
+    ok(!strcmp(js_str(empty, "reason", ""), "no_subtitles_returned"), "a series with zero subtitles reports no subtitles");
+    ok(js_num(empty, "season", -1) == 2 && js_num(empty, "episode", -1) == 5, "a series episode is logged with season and episode");
+    ok(cJSON_GetArraySize(js_arr(empty, "found_languages")) == 0, "zero subtitles logs an empty found-language list");
+    ok(!strcmp(mt_submiss_reason(0, 1), "addon_error_or_timeout"), "a subtitle timeout still reports a failure");
+    cJSON_Delete(empty); }
 
   p.allow_plugin_edits = 1;
   ok(!mt_plugins_locked(&p), "plugin edits allowed when the profile says so");
@@ -189,6 +201,30 @@ int main(void) {
   ok(markedItem && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(markedItem, "watched")), "mark as watched sets watched");
   ok(markedItem && js_num(markedItem, "times_watched", 0) >= 1, "mark as watched sends times_watched");
   ok(markedItem && js_num(markedItem, "time_offset", -1) == 0 && js_num(markedItem, "duration", -1) == 0, "mark as watched keeps a zero place");
+  ok(markedItem && js_num(markedItem, "time_watched_delta_ms", -1) == 0, "history items always carry time_watched_delta_ms");
+  mt_watch_add("ttm", 1500);
+  mt_watch_add("ttm", 400);
+  ok(mt_watch_delta("ttm") == 1900, "active playback milliseconds accumulate");
+  mt_watch_stamp(markedPayload);
+  ok(js_num(cJSON_GetArrayItem(js_arr(markedPayload, "items"), 0), "time_watched_delta_ms", -1) == 1900, "history sync stamps the watch-time delta");
+  mt_watch_take();
+  ok(mt_watch_delta("ttm") == 0, "a sync in flight clears the local delta");
+  mt_watch_add("ttm", 250);
+  mt_watch_rollback();
+  ok(mt_watch_delta("ttm") == 2150, "a failed sync puts the in-flight delta back");
+  mt_watch_take();
+  mt_watch_commit();
+  ok(mt_watch_delta("ttm") == 0, "a successful sync resets the watch-time delta");
+  ok(mt_foryou_title("For You") && mt_foryou_title("Pentru dvs.") && mt_foryou_title("Recommended for you"), "For you row titles are hidden");
+  ok(!mt_foryou_title("În cinema") && !mt_foryou_title("Popular"), "other Home rows stay visible");
+  { cJSON *cine = cJSON_Parse("{\"title\":\"În cinema\",\"metas\":[{\"id\":\"tt1234567\",\"type\":\"movie\",\"name\":\"Movie Title\"}]}");
+    const cJSON *metas = mt_cinema_metas(cine);
+    ok(metas && cJSON_GetArraySize(metas) == 1 && !strcmp(js_str(cJSON_GetArrayItem(metas, 0), "id", ""), "tt1234567"), "in-cinema metas parse");
+    cJSON_Delete(cine); }
+  { cJSON *emptyCine = cJSON_Parse("{\"title\":\"În cinema\",\"metas\":[]}");
+    ok(mt_cinema_metas(emptyCine) && cJSON_GetArraySize(mt_cinema_metas(emptyCine)) == 0, "an empty in-cinema list has no items");
+    cJSON_Delete(emptyCine); }
+  ok(mt_cinema_metas(NULL) == NULL, "a failed in-cinema answer has no metas");
 
   cJSON *fresh = cJSON_Parse("{\"ttn\":{\"_id\":\"ttn\",\"type\":\"movie\",\"updatedAt\":\"2026-04-01T00:00:00.000Z\","
                              "\"state\":{\"timeOffset\":0,\"duration\":100000,\"timesWatched\":0}}}");

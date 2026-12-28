@@ -75,6 +75,17 @@ int main(void) {
   ok(subpref_play_choice(1, 1) == 1, "a remembered title plays without asking again");
   ok(subpref_play_choice(0, 0) == 0, "a title with a preferred subtitle plays");
   { char key[32]; subpref_title_key("tt1234567:1:2", key, sizeof key); ok(!strcmp(key, "tt1234567"), "an episode is remembered by its title id"); }
+  { char key[32]; subpref_title_key("tmdb:99:2:5", key, sizeof key); ok(!strcmp(key, "tmdb:99"), "a tmdb episode keeps the tmdb title id"); }
+  { char key[32]; subpref_title_key("tmdb:99", key, sizeof key); ok(!strcmp(key, "tmdb:99"), "a bare tmdb id stays whole"); }
+  { int season = -1, episode = -1; subpref_video_episode("tt1234567:2:5", &season, &episode); ok(season == 2 && episode == 5, "series video id yields season and episode"); }
+  { int season = -1, episode = -1; subpref_video_episode("tmdb:99:1:1", &season, &episode); ok(season == 1 && episode == 1, "tmdb video id yields season and episode"); }
+  { int season = -1, episode = -1; subpref_video_episode("tt1234567", &season, &episode); ok(season == 0 && episode == 0, "a movie id has no season or episode"); }
+  ok(!subpref_settle_ready(0, 1.0, 3.8), "an unfinished subtitle list waits for the settle timer");
+  ok(subpref_settle_ready(1, 0.2, 3.8), "a finished empty subtitle list settles at once");
+  ok(subpref_settle_ready(0, 3.8, 3.8), "a hung subtitle list settles when the timer ends");
+  ok(subpref_playback_missing(1, 0), "zero preferred subtitles on a series is missing");
+  ok(!subpref_playback_missing(1, 1), "a preferred embedded or external subtitle is not missing");
+  ok(!subpref_playback_missing(0, 0), "the missing check stays off when the preferred filter is off");
   ok(!subpref_nosub_allowed("tt1234567"), "a title starts outside the allowlist");
   subpref_nosub_allow("tt1234567:1:2");
   ok(subpref_nosub_allowed("tt1234567"), "Da continue remembers the title id");

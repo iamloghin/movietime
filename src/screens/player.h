@@ -47,6 +47,11 @@ typedef struct { char name[96]; double s, e; } PlayerChapter;
 extern void (*player_chapters_hook)(const char *url, int p2p);
 void player_chapters(const char *url, const PlayerChapter *list, int n);
 int  player_paused(void);
+/* Phone missing-subtitle check: languages now known for this playback, and whether the lists have settled. */
+int  player_nosub_state(char *type, int tc, char *id, int ic, char *vid, int vc, char *title, int nc,
+                        char *addon, int ac, char *source, int sc, char *url, int uc,
+                        char langs[][24], int maxLangs, int *nLangs, int *total, int *listsDone, int *failed,
+                        double *liveFor, int *season, int *episode);
 /* cast: the next play's subtitles as sent (n 0: none), a play at a moment (pos 0: where it was left), the phone's
    commands (1 pause, 2 resume, 3 seek to pos, 4 stop) and the state it is told (0 idle, 1 loading, 2 playing, 3 paused, 4 ended, 5 error) */
 void player_next_subs(const char *const *urls, const char *const *langs, int n);

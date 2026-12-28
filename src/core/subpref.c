@@ -273,15 +273,45 @@ void subpref_note_stream(const char *vid, const Stream *s) {
   remember();
 }
 void subpref_streams_done(const char *vid) { if (vid && !strcmp(vid, W.vid)) { W.streamsDone = 1; remember(); } }
+static int all_digits(const char *s) {
+  if (!s || !*s) return 0;
+  for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+  return 1;
+}
 void subpref_title_key(const char *idOrVid, char *out, size_t cap) {
   snprintf(out, cap, "%s", idOrVid ? idOrVid : "");
-  char *c = strchr(out, ':');
-  if (c) *c = 0;
+  /* tt123:2:5 and tmdb:99:2:5 keep the title id. A bare tmdb:99 stays whole. */
+  char *ep = strrchr(out, ':');
+  if (!ep || ep == out || !all_digits(ep + 1)) return;
+  char *se = ep - 1;
+  while (se > out && *se != ':') se--;
+  if (*se == ':' && se > out && (ep - se - 1) > 0) {
+    char season[16];
+    size_t n = (size_t)(ep - se - 1);
+    if (n < sizeof season) { memcpy(season, se + 1, n); season[n] = 0; if (all_digits(season)) *se = 0; }
+  }
+}
+void subpref_video_episode(const char *vid, int *season, int *episode) {
+  if (season) *season = 0;
+  if (episode) *episode = 0;
+  if (!vid) return;
+  const char *ep = strrchr(vid, ':');
+  if (!ep || !all_digits(ep + 1)) return;
+  const char *se = ep - 1;
+  while (se > vid && *se != ':') se--;
+  if (*se != ':' || se == vid) return;
+  char seasonBuf[16];
+  size_t n = (size_t)(ep - se - 1);
+  if (n >= sizeof seasonBuf) return;
+  memcpy(seasonBuf, se + 1, n); seasonBuf[n] = 0;
+  if (!all_digits(seasonBuf)) return;
+  if (season) *season = atoi(seasonBuf);
+  if (episode) *episode = atoi(ep + 1);
 }
 static int id_ok(const char *id) {
   if (!id || !*id || strlen(id) >= SB_ID) return 0;
   for (const unsigned char *p = (const unsigned char *)id; *p; p++)
-    if (!isalnum(*p) && *p != '_' && *p != '-') return 0;
+    if (!isalnum(*p) && *p != '_' && *p != '-' && *p != ':') return 0;
   return 1;
 }
 int subpref_nosub_allowed(const char *titleId) {
@@ -331,6 +361,13 @@ int subpref_needs_ask(const char *vid) {
 int subpref_play_choice(int missing, int allowed) {
   if (!missing) return 0;
   return allowed ? 1 : 2;
+}
+int subpref_settle_ready(int listsDone, double elapsed, double settle) {
+  if (listsDone) return 1;
+  return elapsed >= settle;
+}
+int subpref_playback_missing(int filterOn, int preferredHit) {
+  return filterOn && !preferredHit;
 }
 static int lookup_for(const char *vid) { return vid && W.vid[0] && !strcmp(W.vid, vid); }
 int subpref_lookup_total(const char *vid) { return lookup_for(vid) ? W.subN : 0; }

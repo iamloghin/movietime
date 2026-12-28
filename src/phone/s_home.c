@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
 #include "phone/phone.h"
 #include "core/taste.h"
 #include "core/keys.h"
@@ -23,10 +24,45 @@ float ph_live_row(float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx); 
 
 #include "core/homeslots.h"
 #include "core/store.h"
+#include "core/net.h"
+#include "core/movietime.h"
+#include "core/movietime_json.h"
+#include "core/stremio.h"
 #define MAXR 128 /* every catalog its row, as the TV's board (40 left the rest of an account with many addons out) */
 typedef struct { CatalogDef def; ItemList list; int got; Scroll s; int retries; double retryAt; int skipAt, skipAlt, more, paging; double pageAt; } HRow; /* skipAt..pageAt: the catalog's further pages, asked as the row is scrolled near its end (as the TVs') */ /* retryAt: no answer, asked again then (8, 20, 45 s) */
 typedef struct { HRow rows[MAXR]; int n; ItemList cw, up; Scroll cws, ups, v; unsigned lib, gen; int filter, fr, fi; float lastY[MAXR + 2]; int heroRow; Timer1 in; Timer1 sw; int swDir; double loadAt; int waitTold; int ord[MAXR + 4], nord; unsigned ordKey; } Board; /* ord: the rows in the person's order (-2 Continue Watching, -5 Live TV, -4 Upcoming, i a catalog's row), hidden ones out */
 static Board B[2]; /* Home, Discover */
+static ItemList cinema; static Scroll cinemaS; static int cinemaAsk; static unsigned cinemaGen;
+static void cinema_clear(void) { itemlist_clear(&cinema); }
+static void on_cinema(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)len; if ((unsigned)(uintptr_t)ud != cinemaGen) return;
+  cinemaAsk = 0; cinema_clear();
+  if (st != 200 || !body) return;
+  cJSON *j = net_json(body); const cJSON *metas = mt_cinema_metas(j), *m;
+  if (metas) {
+    int n = cJSON_GetArraySize(metas); if (n > 80) n = 80;
+    cinema.items = calloc((size_t)(n ? n : 1), sizeof(Item));
+    if (cinema.items) cJSON_ArrayForEach(m, metas) {
+      if (cinema.n >= n) break;
+      const char *ty = js_str(m, "type", "movie");
+      if (ty[0] && strcmp(ty, "movie")) continue;
+      sb_fill_item(&cinema.items[cinema.n], m, "movie");
+      if (!cinema.items[cinema.n].type[0]) snprintf(cinema.items[cinema.n].type, sizeof cinema.items[cinema.n].type, "movie");
+      if (cinema.items[cinema.n].id[0]) cinema.n++;
+    }
+  }
+  net_json_free(j);
+}
+static void cinema_ask(void) {
+  if (cinemaAsk) return;
+  cinemaAsk = 1; cinemaGen++;
+  char url[240]; snprintf(url, sizeof url, "%s/api/v1/catalog/in-cinema", mt_base_url());
+  net_get(url, on_cinema, (void *)(uintptr_t)cinemaGen);
+}
+static float cinema_row(Board *b, float y, HitFn focus) {
+  if (b->filter == 1 || cinema.n <= 0) return 0; /* Series chosen, or nothing to show */
+  return row_draw("În cinema", &cinema, 0, y, &cinemaS, -7, focus, b->fr == -7 ? b->fi : -1);
+}
 /* Discover's spotlight: this year's films and the trending series, alternating, eight in all; it slides on by itself
    every 5 s (and by the finger), dots under it */
 #define NFEAT 8
@@ -40,6 +76,7 @@ static int feat_keep(const Item *it) { return it->id[0] && (it->background[0] ||
 static void feat_from_rows(Board *b) { /* the spotlight from Home's own catalogs: the first titles of its rows, in turn */
   if (F.n) return; int at[MAXR] = { 0 }, any = 1;
   while (F.n < NFEAT && any) { any = 0; for (int i = 0; i < b->n && F.n < NFEAT; i++) { HRow *r = &b->rows[i]; if (!r->got) continue; if (b->filter && strcmp(r->def.type, b->filter == 1 ? "series" : "movie")) continue; /* (Series or Movies chosen: only those) */
+      if (mt_foryou_title(r->def.title)) continue;
       while (at[i] < r->list.n && !feat_keep(&r->list.items[at[i]])) at[i]++;
       if (at[i] < r->list.n) { const Item *c = &r->list.items[at[i]++]; int dup = 0; for (int k = 0; k < F.n; k++) if (!strcmp(F.it[k].id, c->id)) dup = 1; if (!dup) F.it[F.n++] = *c; any = 1; } } }
   if (F.n) { F.touchAt = app_now(); for (int i = 0; i < NFEAT; i++) tween_set(&F.dotW[i], i == 0 ? 34 : 12); } }
@@ -121,7 +158,7 @@ static Board *me(void) { return &B[0]; } /* (one board: Home) */
 int ph_home_slot_items(int kind, const char *key, const Item **items) { Board *b = &B[0]; *items = NULL;
   if (kind == 0) { *items = b->cw.items; return b->cw.n; } if (kind == 1) { *items = b->up.items; return b->up.n; }
   if (kind == 2) { extern int ph_live_band(const Item **); return ph_live_band(items); }
-  if (kind == 4) { extern int ph_foryou_items(const Item **); return ph_foryou_items(items); }
+  if (kind == 4) { *items = cinema.items; return cinema.n; }
   for (int i = 0; i < b->n; i++) { char k[80]; snprintf(k, sizeof k, "c:%.76s", b->rows[i].def.key[0] ? b->rows[i].def.key : b->rows[i].def.url); if (!strcmp(k, key)) { *items = b->rows[i].list.items; return b->rows[i].list.n; } }
   return 0; }
 static void lib_rows(Board *b) { itemlist_clear(&b->cw); lib_cw_items(&b->cw); itemlist_clear(&b->up); notify_upcoming(&b->up); b->lib = lib_version(); } /* Continue Watching (new episodes too) and Upcoming: from the library */
@@ -148,11 +185,12 @@ static void row_more(Board *b, int i) { HRow *r = &b->rows[i]; float view = SB_W
    own (Continue Watching, Live TV, Upcoming, then the catalogs) */
 static unsigned lay_key(void) { const char *l = store_get("homeLayout", ""); unsigned h = 2166136261u; for (; *l; l++) h = (h ^ (unsigned char)*l) * 16777619u; return h ^ (unsigned)live_catalogs(); }
 static void home_order(Board *b) { b->ordKey = lay_key(); b->nord = 0; const char *lay = store_get("homeLayout", "");
-  if (b == &B[1] || !*lay) { b->ord[b->nord++] = -2; if (b == &B[0] && SB_TASTE_ROW) b->ord[b->nord++] = -6; b->ord[b->nord++] = -5; b->ord[b->nord++] = -4; for (int i = 0; i < b->n; i++) b->ord[b->nord++] = i; return; } /* (For you after Continue Watching: the phone's one new row) */
+  if (b == &B[1] || !*lay) { b->ord[b->nord++] = -2; b->ord[b->nord++] = -5; b->ord[b->nord++] = -4; for (int i = 0; i < b->n; i++) if (!mt_foryou_title(b->rows[i].def.title)) b->ord[b->nord++] = i; return; } /* În cinema is drawn right after Continue Watching */
   static CatalogDef defs[MAXR]; static HomeSlot sl[MAXR + 3]; for (int i = 0; i < b->n; i++) defs[i] = b->rows[i].def;
   int n = home_slots(sl, MAXR + 3, defs, b->n, live_catalogs() > 0), live = 0;
   int fyIn = strstr(lay, "\"fy\"") != NULL; /* (For you: on on the phone unless the order says it is hidden; the TVs keep it off until turned on) */
-  for (int i = 0; i < n && b->nord < MAXR + 4; i++) { if (sl[i].kind == 2) live = 1; if (sl[i].hidden && !(sl[i].kind == 4 && !fyIn)) continue; b->ord[b->nord++] = sl[i].kind == 0 ? -2 : sl[i].kind == 1 ? -4 : sl[i].kind == 2 ? -5 : sl[i].kind == 4 ? -6 : sl[i].d; }
+  for (int i = 0; i < n && b->nord < MAXR + 4; i++) { if (sl[i].kind == 2) live = 1; if (sl[i].kind == 4) continue; if (sl[i].kind == 3 && sl[i].d >= 0 && sl[i].d < b->n && mt_foryou_title(b->rows[sl[i].d].def.title)) continue; if (sl[i].hidden) continue; b->ord[b->nord++] = sl[i].kind == 0 ? -2 : sl[i].kind == 1 ? -4 : sl[i].kind == 2 ? -5 : sl[i].d; }
+  (void)fyIn;
   if (!live) { int hid = 0; for (int i = 0; i < n; i++) if (sl[i].kind == 2 && sl[i].hidden) hid = 1; if (!hid && b->nord < MAXR + 4) { memmove(b->ord + 2, b->ord + 1, sizeof(int) * (size_t)(b->nord - 1)); b->ord[1] = -5; b->nord++; } } } /* (no live catalogs: its row asks for one) */
 static unsigned adSig; /* (the addons on when the rows were last made) */
 static void load(Board *b, int disc) { adSig = sb_addons_sig();
@@ -160,10 +198,10 @@ static void load(Board *b, int disc) { adSig = sb_addons_sig();
   live_refresh(0); if (live_catalogs() > 0) { int k = 0; for (int i = 0; i < n; i++) if (!live_type(defs[i].type)) defs[k++] = defs[i]; n = k; } /* the live catalogs: in the Live TV row's All channels, not as rows of posters */
   for (int i = 0; i < b->n; i++) itemlist_clear(&b->rows[i].list); memset(b->rows, 0, sizeof b->rows); b->n = n; b->gen++;
   for (int i = 0; i < n; i++) { b->rows[i].def = defs[i]; b->rows[i].retries = 0; b->rows[i].retryAt = 0; sb_catalog(&b->rows[i].def, got_row, (void *)(uintptr_t)((disc << 24) | (i << 8) | (b->gen & 255))); }
-  lib_rows(b); home_order(b); b->fr = -1; (void)disc; F.n = 0; b->loadAt = app_now(); b->waitTold = 0; fprintf(stderr, "[home] %d rows asked\n", n);
+  lib_rows(b); home_order(b); if (!disc) cinema_ask(); b->fr = -1; (void)disc; F.n = 0; b->loadAt = app_now(); b->waitTold = 0; fprintf(stderr, "[home] %d rows asked\n", n);
 }
-static const Item *hero_item(Board *b) { for (int i = 0; i < b->n; i++) if (b->rows[i].list.n > 0 && (b->filter == 0 || !strcmp(b->rows[i].def.type, b->filter == 1 ? "series" : "movie"))) { b->heroRow = i; return &b->rows[i].list.items[0]; } return NULL; }
-static const Item *focused_item(void) { Board *b = me(); if (b->fr == -6) { extern const Item *ph_foryou_item(int); return ph_foryou_item(b->fi); } if (b->fr == -5) return ph_live_band_item(b->fi); if (b->fr == -2) return b->cw.n > b->fi ? &b->cw.items[b->fi] : NULL; if (b->fr == -4) return b->up.n > b->fi ? &b->up.items[b->fi] : NULL; if (b->fr == -3) return hero_item(b); if (b->fr >= 0 && b->fr < b->n && b->fi < b->rows[b->fr].list.n) return &b->rows[b->fr].list.items[b->fi]; return NULL; }
+static const Item *hero_item(Board *b) { for (int i = 0; i < b->n; i++) if (!mt_foryou_title(b->rows[i].def.title) && b->rows[i].list.n > 0 && (b->filter == 0 || !strcmp(b->rows[i].def.type, b->filter == 1 ? "series" : "movie"))) { b->heroRow = i; return &b->rows[i].list.items[0]; } return NULL; }
+static const Item *focused_item(void) { Board *b = me(); if (b->fr == -7) return b->fi >= 0 && b->fi < cinema.n ? &cinema.items[b->fi] : NULL; if (b->fr == -5) return ph_live_band_item(b->fi); if (b->fr == -2) return b->cw.n > b->fi ? &b->cw.items[b->fi] : NULL; if (b->fr == -4) return b->up.n > b->fi ? &b->up.items[b->fi] : NULL; if (b->fr == -3) return hero_item(b); if (b->fr >= 0 && b->fr < b->n && b->fi < b->rows[b->fr].list.n) return &b->rows[b->fr].list.items[b->fi]; return NULL; }
 static void focus(int r, int i) { Board *b = me(); b->fr = r; b->fi = i; const Item *it = focused_item(); if (it) { accent_tint_fetch(it->id, it->poster, it->logo); ph_logo_ahead(it); } } /* the title's colour is on its way before its page opens */
 static void hero_act(int a, int b2) { (void)b2; Board *b = me(); const Item *it = hero_item(b); if (!it) return;
   if (a == 1) { if (!strcmp(it->type, "series")) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.openStreams = 1; app_go(SCR_DETAIL, &p, 0); } else { extern void subpref_watch(const char *type, const char *vid); subpref_watch(it->type, it->id); ph_streams_show(it, it->id, NULL); } }
@@ -175,11 +213,11 @@ static void cats_act(int a, int b2);
 static int fAll; /* (Series or Movies chosen: an "All" chip first, back to everything) */
 static void filter_set(int i, int b2) { (void)b2; Board *b = me(); int nf = fAll ? i : i + 1; if (nf == b->filter) return; b->swDir = nf > b->filter ? 1 : -1; b->filter = nf; timer_start(&b->sw, 0.34f); }
 static void ctx_act(int i, int b2) { if (fAll) { if (i == 0) { filter_set(0, b2); return; } i--; } if (i == 2) cats_act(0, 0); else filter_act(i + 1, b2); }
-static void cats_act(int a, int b2) { (void)a; (void)b2; Board *b = me(); const char *names[14]; static char buf[14][96]; int n = 0; for (int i = 0; i < b->n && n < 14; i++) { snprintf(buf[n], sizeof buf[n], "%s", T(b->rows[i].def.title)); names[n] = buf[n]; n++; } choices_open(T("Categories"), names, n, -1, cat_pick); }
+static void cats_act(int a, int b2) { (void)a; (void)b2; Board *b = me(); const char *names[14]; static char buf[14][96]; int n = 0; for (int i = 0; i < b->n && n < 14; i++) { if (mt_foryou_title(b->rows[i].def.title) || mt_foryou_title(T(b->rows[i].def.title))) continue; snprintf(buf[n], sizeof buf[n], "%s", T(b->rows[i].def.title)); names[n] = buf[n]; n++; } choices_open(T("Categories"), names, n, -1, cat_pick); }
 
-static void enter(const void *params) { (void)params; Board *b = me(); bg_clear(); if (!b->n || b->lib != lib_version() || (adSig && sb_addons_sig() != adSig)) load(b, 0); /* (made with other addons on: a switch or a toggle while away, its catalogs asked again) */ else lib_rows(b); { extern int app_entered_by_swipe; if (app_entered_by_swipe) b->in.on = 0; else timer_start(&b->in, 0.4f); } } /* swiped back to: already in place */
+static void enter(const void *params) { (void)params; Board *b = me(); bg_clear(); if (!b->n || b->lib != lib_version() || (adSig && sb_addons_sig() != adSig)) load(b, 0); /* (made with other addons on: a switch or a toggle while away, its catalogs asked again) */ else { lib_rows(b); if (!cinema.n) cinema_ask(); } { extern int app_entered_by_swipe; if (app_entered_by_swipe) b->in.on = 0; else timer_start(&b->in, 0.4f); } } /* swiped back to: already in place */
 static void leave(void) {}
-static void tick(float dt) { (void)dt; { double now = app_now(); for (int k = 0; k < 2; k++) { Board *bb = &B[k]; for (int i = 0; i < bb->n; i++) { HRow *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt) { r->retryAt = 0; sb_catalog(&r->def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } } } } Board *b = me(); if (!b->waitTold && b->loadAt > 0 && app_now() - b->loadAt > 30) { b->waitTold = 1; int w = 0; char names[400] = ""; size_t k = 0; for (int i = 0; i < b->n; i++) if (!b->rows[i].got) { w++; if (k + 60 < sizeof names) k += (size_t)snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", b->rows[i].def.title); } if (w) fprintf(stderr, "[home] after 30 s, %d of %d rows still unanswered: %s\n", w, b->n, names); } /* (a row that never answers: which) */ timer_tick(&b->sw, dt); if (b->lib != lib_version()) lib_rows(b); timer_tick(&b->in, dt); }
+static void tick(float dt) { (void)dt; { double now = app_now(); static double cinemaRetry; if (!cinema.n && !cinemaAsk && now - cinemaRetry > 20) { cinemaRetry = now; cinema_ask(); } for (int k = 0; k < 2; k++) { Board *bb = &B[k]; for (int i = 0; i < bb->n; i++) { HRow *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt) { r->retryAt = 0; sb_catalog(&r->def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } } } } Board *b = me(); if (!b->waitTold && b->loadAt > 0 && app_now() - b->loadAt > 30) { b->waitTold = 1; int w = 0; char names[400] = ""; size_t k = 0; for (int i = 0; i < b->n; i++) if (!b->rows[i].got) { w++; if (k + 60 < sizeof names) k += (size_t)snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", b->rows[i].def.title); } if (w) fprintf(stderr, "[home] after 30 s, %d of %d rows still unanswered: %s\n", w, b->n, names); } /* (a row that never answers: which) */ timer_tick(&b->sw, dt); if (b->lib != lib_version()) lib_rows(b); timer_tick(&b->in, dt); }
 static void face_act(int a, int b) { (void)a; (void)b; pplat_haptic_k(HK_TICK, 0.5f); whos_open(0); }
 static void draw(void) {
   Board *b = me(); int disc = 1; float in = ease_apply(EASE_OUT, timer_x(&b->in));
@@ -221,18 +259,22 @@ static void draw(void) {
     if (!F.n && (ready >= 2 || (total && ready == total))) feat_from_rows(b); y += feat_draw(y) + 24; } /* the spotlight across the top, from the first rows that came */
   float sk = b->sw.on ? ease_apply(EASE_OUT, timer_x(&b->sw)) : 1; gfx_opacity_push((0.3f + 0.7f * in) * (0.2f + 0.8f * sk)); gfx_offset_push(110 * b->swDir * (1 - sk), 0);
   if (b->ordKey != lay_key()) home_order(b); /* (the order changed: Settings, another device, a switch of profile) */
-  int waiting = 0;
+  int waiting = 0, cinemaDrawn = 0, sawCw = 0;
+  for (int oi = 0; oi < b->nord; oi++) if (b->ord[oi] == -2) sawCw = 1;
+  if (!sawCw) { y += cinema_row(b, y, focus); cinemaDrawn = 1; }
   for (int oi = 0; oi < b->nord; oi++) { int o = b->ord[oi];
     if (o == -2) { /* Continue Watching, always: with Series or Films picked, only that kind */
       static ItemList cwF; static int fKey = -1, fN = -1; static const Item *fP;
       if (fKey != b->filter || fN != b->cw.n || fP != b->cw.items) { fKey = b->filter; fN = b->cw.n; fP = b->cw.items; itemlist_clear(&cwF); cwF.items = calloc(b->cw.n ? b->cw.n : 1, sizeof(Item)); cwF.n = 0;
         for (int i = 0; i < b->cw.n; i++) if (b->filter == 0 || !strcmp(b->cw.items[i].type, b->filter == 1 ? "series" : "movie")) cwF.items[cwF.n++] = b->cw.items[i]; }
-      { static float cwK = -1; if (cwF.n > 0) b->lastY[0] = y + b->v.pos; y += row_draw_k(T("Continue Watching"), b->filter ? &cwF : &b->cw, 1, y, &b->cws, -2, focus, b->fr == -2 ? b->fi : -1, &cwK); } continue; }
-    if (o == -6) { extern float ph_foryou_row(float, HitFn, int, int, int); if (b == &B[0] && SB_TASTE_ROW) y += ph_foryou_row(y, focus, -6, b->fr == -6 ? b->fi : -1, b->filter); continue; } /* For you: Taste's picks for now */
+      { static float cwK = -1; if (cwF.n > 0) b->lastY[0] = y + b->v.pos; y += row_draw_k(T("Continue Watching"), b->filter ? &cwF : &b->cw, 1, y, &b->cws, -2, focus, b->fr == -2 ? b->fi : -1, &cwK); }
+      if (!cinemaDrawn) { y += cinema_row(b, y, focus); cinemaDrawn = 1; } continue; }
+    if (o == -6) continue; /* For you stays off Home */
     if (o == -5) { static Scroll lvS; if (!b->filter) y += ph_live_row(y, &lvS, -5, focus, b->fr == -5 ? b->fi : -1); continue; } /* a live addon on: its channels, All channels first */
     if (o == -4) { static float upK = -1; if (b->filter != 2) y += row_draw_k(T("Upcoming episodes"), &b->up, 1, y, &b->ups, -4, focus, b->fr == -4 ? b->fi : -1, &upK); continue; } /* the library's series airing in the next two weeks */
     if (o < 0 || o >= b->n) continue; int i = o; HRow *r = &b->rows[i]; b->lastY[i + 2] = y + b->v.pos - INS_T - 20;
     if (b->filter && strcmp(r->def.type, b->filter == 1 ? "series" : "movie")) continue;
+    if (mt_foryou_title(r->def.title) || mt_foryou_title(T(r->def.title))) continue;
     if (!r->got) { waiting++; continue; }
     char t[200]; snprintf(t, sizeof t, "%s", T(r->def.title)); y += row_draw(t, &r->list, 0, y, &r->s, i, focus, b->fr == i ? b->fi : -1); row_more(b, i); }
   gfx_offset_pop();
@@ -247,7 +289,7 @@ static void draw(void) {
   float hk = b->v.pos > 120 ? 1 : b->v.pos / 120; hk = hk * hk * (3 - 2 * hk); gfx_rrect_v(0, 0, SB_W, INS_T + 30, 0, BLACK_A((int)(60 * hk)), BLACK_A(0)); /* (no blur on top: nothing there needs glass; a faint shade behind the clock) */
 }
 static int key(int k) { Board *b = me();
-  if (k == K_OK) { const Item *it = focused_item(); if (it) { if (b->fr == -6) { extern void ph_foryou_opened(int); ph_foryou_opened(b->fi); } app_open_item(it); } return 1; }
+  if (k == K_OK) { const Item *it = focused_item(); if (it) app_open_item(it); return 1; }
   if (k == K_CH_UP) { scroll_top(&b->v); return 1; }
   if (k == K_BACK) { if (b->v.pos > 20) { scroll_top(&b->v); return 1; } return 0; }
   return 0;
@@ -274,7 +316,7 @@ int board_spot_up(void) { return 0; }
 int board_saver_items(Item *out, int max) { Board *b = &B[0]; int n = 0; for (int i = 0; i < b->n && n < max; i++) for (int k = 0; k < b->rows[i].list.n && n < max && k < 8; k++) out[n++] = b->rows[i].list.items[k]; return n; }
 /* titles from Home's first poster rows (Discover's when Home has none) and the first row's name: the guide's and
    Settings' pictures */
-int board_sample(Item *out, int max, char *rowTitle, int cap) { for (int d = 0; d < 2; d++) { Board *b = &B[d]; for (int i = 0; i < b->n; i++) if (b->rows[i].list.n > 0) {
+int board_sample(Item *out, int max, char *rowTitle, int cap) { for (int d = 0; d < 2; d++) { Board *b = &B[d]; for (int i = 0; i < b->n; i++) if (b->rows[i].list.n > 0 && !mt_foryou_title(b->rows[i].def.title)) {
       int n = 0; for (int k = 0; k < b->rows[i].list.n && n < max; k++) out[n++] = b->rows[i].list.items[k]; if (rowTitle && cap > 0) snprintf(rowTitle, cap, "%s", T(b->rows[i].def.title)); return n; } } return 0; }
 /* rows from addresses starting so (Trakt's watchlist changed elsewhere: "trakt:w/") asked again, in place, as the TV's */
 void board_reask_url_prefix(const char *pfx) { size_t n = strlen(pfx); for (int k = 0; k < 2; k++) { Board *bb = &B[k]; for (int i = 0; i < bb->n; i++) if (!strncmp(bb->rows[i].def.url, pfx, n)) { bb->rows[i].retryAt = 0; sb_catalog(&bb->rows[i].def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } } }

@@ -663,6 +663,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
   { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
+  ph_nosub_tick();
   { extern int mt_session_lost_take(void); if (mt_session_lost_take() && SCR != SCR_LOGIN) { toast(T("This profile is disabled"), 3200, NULL); app_go(SCR_LOGIN, NULL, 1); } }
 }
 
@@ -688,12 +689,11 @@ static struct {
   Screen *under;
   void (*go)(void);
   char just[SB_ID];
+  int pausedByUs;
 } NS;
+static struct { char vid[SB_VID], url[SB_URL_MAX]; int decided; } NSPlay;
 static Screen nosubHost;
 int ph_nosub_open(void) { return NS.on; }
-static void nosub_log(const char *action) {
-  mt_log_subtitle_missing(NS.type, NS.id, NS.vid, NULL, NS.hasSt ? NS.st.addon : "", NS.hasSt ? (NS.st.name[0] ? NS.st.name : NS.st.title) : "", action);
-}
 static void nosub_close(void) {
   NS.on = 0;
   if (app_overlay == &nosubHost) app_overlay = NS.under;
@@ -702,10 +702,14 @@ static void nosub_close(void) {
 static void nosub_cancel(int a, int b) {
   (void)a; (void)b;
   if (!NS.on) return;
-  nosub_log("cancelled");
-  int waiting = player_waiting();
+  int open = player_open();
+  NS.pausedByUs = 0;
   nosub_close();
-  if (waiting) player_close();
+  if (open) player_close();
+}
+static void nosub_resume_go(void) {
+  if (NS.pausedByUs && player_open()) player_cast(2, 0);
+  NS.pausedByUs = 0;
 }
 static void nosub_yes(int a, int b) {
   (void)a; (void)b;
@@ -713,7 +717,6 @@ static void nosub_yes(int a, int b) {
   void (*go)(void) = NS.go;
   subpref_nosub_allow(NS.id);
   snprintf(NS.just, sizeof NS.just, "%s", NS.id);
-  nosub_log("continued_without_subtitle");
   nosub_close();
   if (go) go();
 }
@@ -751,35 +754,50 @@ static void nosub_show(void) {
 }
 static int nosub_movie(const char *type) { return type && (!strcmp(type, "movie") || !strcmp(type, "series")); }
 int ph_nosub_hold(const char *type, const char *id, const char *vid, const Stream *src, void (*go)(void)) {
-  if (nsPass || NS.on || !nosub_movie(type) || !id || !vid) return 0;
-  subpref_watch(type, vid);
-  char key[SB_ID]; subpref_title_key(id, key, sizeof key);
-  int choice = subpref_play_choice(subpref_missing(vid), subpref_nosub_allowed(key));
-  if (choice == 2) {
-    memset(&NS.st, 0, sizeof NS.st);
-    NS.hasSt = src != NULL; if (src) NS.st = *src;
-    NS.fromStart = 0; NS.best = 0; NS.go = go;
-    snprintf(NS.type, sizeof NS.type, "%s", type);
-    snprintf(NS.id, sizeof NS.id, "%s", key);
-    snprintf(NS.vid, sizeof NS.vid, "%s", vid);
-    nosub_show();
-    return 1;
-  }
-  return 0;
+  (void)type; (void)id; (void)vid; (void)src; (void)go;
+  return 0; /* the player checks embedded and addon subtitles once they settle */
 }
 void ph_nosub_auto(const char *type, const char *id, const char *vid, const Stream *src) {
-  static char lastVid[SB_VID]; static double lastAt;
-  if (!nosub_movie(type) || !id || !vid) return;
+  (void)type; (void)id; (void)vid; (void)src;
+}
+void ph_nosub_tick(void) {
+  if (NS.on) return;
+  char type[16], id[SB_ID], vid[SB_VID], title[256], addon[96], source[240], url[SB_URL_MAX];
+  char langBuf[32][24];
+  int nLangs = 0, total = 0, listsDone = 0, failed = 0, season = 0, episode = 0;
+  double liveFor = -1;
+  if (!player_nosub_state(type, sizeof type, id, sizeof id, vid, sizeof vid, title, sizeof title,
+                          addon, sizeof addon, source, sizeof source, url, sizeof url,
+                          langBuf, 32, &nLangs, &total, &listsDone, &failed, &liveFor, &season, &episode)) {
+    NSPlay.vid[0] = 0; NSPlay.url[0] = 0; NSPlay.decided = 0; return;
+  }
+  if (!nosub_movie(type) || liveFor < 0) return;
+  if (strcmp(NSPlay.vid, vid) || strcmp(NSPlay.url, url)) {
+    snprintf(NSPlay.vid, sizeof NSPlay.vid, "%s", vid);
+    snprintf(NSPlay.url, sizeof NSPlay.url, "%s", url);
+    NSPlay.decided = 0;
+  }
+  subpref_ensure();
+  if (NSPlay.decided || !subpref_only() || subpref_count() <= 0) return;
+  int hit = 0;
+  for (int i = 0; i < nLangs && !hit; i++) if (subpref_has(langBuf[i])) hit = 1;
+  if (hit) { NSPlay.decided = 1; return; }
+  if (!subpref_settle_ready(listsDone, liveFor, 3.8)) return;
+  NSPlay.decided = 1;
+  const char *found[32];
+  for (int i = 0; i < nLangs; i++) found[i] = langBuf[i];
   char key[SB_ID]; subpref_title_key(id, key, sizeof key);
-  if (subpref_play_choice(subpref_missing(vid), subpref_nosub_allowed(key)) != 1) return;
-  if (!strcmp(NS.just, key)) { NS.just[0] = 0; return; }
-  if (lastVid[0] && !strcmp(lastVid, vid) && app_now() - lastAt < 8) return;
-  snprintf(lastVid, sizeof lastVid, "%s", vid); lastAt = app_now();
+  mt_log_subtitle_missing_found(type, key, vid, title, addon, source, "missing_preferred_subtitle",
+                                found, nLangs, total, failed || !listsDone);
+  if (subpref_nosub_allowed(key)) return;
+  memset(&NS.st, 0, sizeof NS.st);
+  NS.hasSt = 0; NS.go = nosub_resume_go; NS.pausedByUs = 1;
   snprintf(NS.type, sizeof NS.type, "%s", type);
   snprintf(NS.id, sizeof NS.id, "%s", key);
   snprintf(NS.vid, sizeof NS.vid, "%s", vid);
-  NS.hasSt = src != NULL; if (src) NS.st = *src; else memset(&NS.st, 0, sizeof NS.st);
-  nosub_log("auto_bypassed_remembered");
+  if (!player_paused()) player_cast(1, 0);
+  nosub_show();
+  (void)season; (void)episode;
 }
 static void nosub_best_go(void) {
   nsPass = 1;

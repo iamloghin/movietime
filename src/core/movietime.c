@@ -20,7 +20,7 @@ extern const char *pplat_device_model(void) __attribute__((weak));
 static void send_json(const char *method, const char *path, cJSON *body);
 static void push_history(void);
 
-static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy;
+static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy, historyFlight;
 static Uint32 settingsAt, historyAt, pluginsAt;
 static char baseBuf[260];
 
@@ -172,10 +172,30 @@ static void boot_get(const char *id, int connect, MtCb cb, void *ud) {
 }
 
 void mt_connect(const char *id, MtCb cb, void *ud) { boot_get(id, 1, cb, ud); }
+static void on_history(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)b; (void)n; (void)ud;
+  if (st == 403) { mt_sign_out(); lost = 1; }
+  historyFlight = 0;
+  if (st == 200 || st == 204) mt_watch_commit();
+  else { mt_watch_rollback(); historyDirty = 1; historyAt = SDL_GetTicks(); }
+  if (st != 200 && st != 204) fprintf(stderr, "[movietime] history sync answered %d\n", st);
+}
+
 static void push_history(void) {
   if (!mt_active()) return;
+  if (historyFlight) { historyDirty = 1; return; }
   historyDirty = 0;
-  send_json("POST", "/history/sync", mt_history_payload(store_node("lib")));
+  historyFlight = 1;
+  cJSON *body = mt_history_payload(store_node("lib"));
+  mt_watch_stamp(body);
+  mt_watch_take();
+  char url[400];
+  mt_api_url(mt_base_url(), mt_profile_id(), "/history/sync", url, sizeof url);
+  char *s = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  if (!s) { historyFlight = 0; mt_watch_rollback(); return; }
+  net_send("POST", url, "Content-Type: application/json", s, strlen(s), 20000, on_history, NULL);
+  free(s);
 }
 
 void mt_refresh(MtCb cb, void *ud) {
@@ -220,31 +240,32 @@ static void on_missing(int st, const unsigned char *b, size_t n, void *ud) {
   if (st != 200 && st != 204) fprintf(stderr, "[movietime] subtitle-missing answered %d\n", st);
 }
 
-void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, const char *title,
-                             const char *source_addon, const char *source_name, const char *action) {
+void mt_log_subtitle_missing_found(const char *type, const char *id, const char *vid, const char *title,
+                                   const char *source_addon, const char *source_name, const char *action,
+                                   const char *const *found, int nfound, int total, int failed) {
   if (!mt_active() || !id || !action) return;
   char key[SB_ID]; subpref_title_key(id, key, sizeof key);
   const char *pref[SUBPREF_MAX];
   int np = subpref_count();
   if (np > SUBPREF_MAX) np = SUBPREF_MAX;
   for (int i = 0; i < np; i++) pref[i] = subpref_code(i);
-  char langBuf[24][8], addonBuf[12][64];
+  char addonBuf[12][64];
   const char *langs[24], *addons[12];
-  int nl = subpref_lookup_langs(vid && vid[0] ? vid : id, langBuf, 24);
+  int nl = nfound < 0 ? 0 : nfound > 24 ? 24 : nfound;
+  for (int i = 0; i < nl; i++) langs[i] = found && found[i] ? found[i] : "";
   int na = subpref_lookup_addons(vid && vid[0] ? vid : id, addonBuf, 12);
-  for (int i = 0; i < nl; i++) langs[i] = langBuf[i];
   for (int i = 0; i < na; i++) addons[i] = addonBuf[i];
-  int total = subpref_lookup_total(vid && vid[0] ? vid : id);
-  int failed = subpref_lookup_failed(vid && vid[0] ? vid : id);
   const char *shown = title && title[0] ? title : "";
   if (!shown[0]) { const cJSON *m = sb_meta_cached(type && type[0] ? type : "movie", key); shown = js_str(m, "name", ""); }
   const char *model = plat_device_name();
 #if defined(SB_PHONE) && defined(__ANDROID__)
   if (pplat_device_model) model = pplat_device_model();
 #endif
+  int season = 0, episode = 0;
+  subpref_video_episode(vid && vid[0] ? vid : key, &season, &episode);
   cJSON *body = mt_submiss_payload(key, vid && vid[0] ? vid : key, type, shown, pref, np, langs, nl, total, addons, na,
                                    source_addon, source_name, mt_submiss_reason(total, failed), action,
-                                   "android-phone", model, update_current());
+                                   "android_phone", model, update_current(), season, episode);
   char url[400];
   mt_api_url(mt_base_url(), mt_profile_id(), "/subtitle-missing", url, sizeof url);
   char *s = cJSON_PrintUnformatted(body);
@@ -252,6 +273,17 @@ void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, 
   if (!s) return;
   net_send("POST", url, "Content-Type: application/json", s, strlen(s), 5000, on_missing, NULL);
   free(s);
+}
+
+void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, const char *title,
+                             const char *source_addon, const char *source_name, const char *action) {
+  char langBuf[24][8];
+  const char *langs[24];
+  int nl = subpref_lookup_langs(vid && vid[0] ? vid : id, langBuf, 24);
+  for (int i = 0; i < nl; i++) langs[i] = langBuf[i];
+  mt_log_subtitle_missing_found(type, id, vid, title, source_addon, source_name, action, langs, nl,
+                                subpref_lookup_total(vid && vid[0] ? vid : id),
+                                subpref_lookup_failed(vid && vid[0] ? vid : id));
 }
 
 void mt_tick(void) {

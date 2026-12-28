@@ -772,6 +772,9 @@ static void enrich_item(cJSON *copy, const char *id) {
   cJSON_AddBoolToObject(copy, "completed", completed);
   cJSON_DeleteItemFromObjectCaseSensitive(copy, "times_watched");
   cJSON_AddNumberToObject(copy, "times_watched", times);
+  { double watchedMs = js_num(copy, "time_watched_delta_ms", 0);
+    cJSON_DeleteItemFromObjectCaseSensitive(copy, "time_watched_delta_ms");
+    cJSON_AddNumberToObject(copy, "time_watched_delta_ms", watchedMs > 0 ? watchedMs : 0); }
   int removed = js_bool(copy, "removed", 0);
   cJSON_DeleteItemFromObjectCaseSensitive(copy, "in_library");
   cJSON_AddBoolToObject(copy, "in_library", !removed);
@@ -953,7 +956,8 @@ cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char 
                           int total, const char *const *addons, int naddons,
                           const char *source_addon, const char *source_name,
                           const char *reason, const char *action,
-                          const char *device_platform, const char *device_name, const char *app_version) {
+                          const char *device_platform, const char *device_name, const char *app_version,
+                          int season, int episode) {
   cJSON *o = cJSON_CreateObject();
   char name[256], addon[96];
   mt_clean_label(source_name, name, sizeof name);
@@ -965,6 +969,9 @@ cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char 
   cJSON_AddStringToObject(o, "title", title ? title : "");
   add_str_array(o, "preferred_languages", preferred, npreferred);
   add_str_array(o, "available_languages", available, navailable);
+  add_str_array(o, "found_languages", available, navailable);
+  if (season > 0) cJSON_AddNumberToObject(o, "season", season); else cJSON_AddNullToObject(o, "season");
+  if (episode > 0) cJSON_AddNumberToObject(o, "episode", episode); else cJSON_AddNullToObject(o, "episode");
   cJSON_AddNumberToObject(o, "total_subtitles_returned", total < 0 ? 0 : total);
   add_str_array(o, "subtitle_addons_queried", addons, naddons);
   cJSON_AddStringToObject(o, "source_addon", addon);
@@ -975,4 +982,68 @@ cJSON *mt_submiss_payload(const char *item_id, const char *video_id, const char 
   cJSON_AddStringToObject(o, "device_name", device_name ? device_name : "");
   cJSON_AddStringToObject(o, "app_version", app_version ? app_version : "");
   return o;
+}
+
+#define WATCH_N 32
+static struct { char id[128]; double ms, flight; } watchAcc[WATCH_N];
+static int watchN;
+static int watch_slot(const char *id, int create) {
+  if (!id || !*id) return -1;
+  for (int i = 0; i < watchN; i++) if (!strcmp(watchAcc[i].id, id)) return i;
+  if (!create || watchN >= WATCH_N) return -1;
+  snprintf(watchAcc[watchN].id, sizeof watchAcc[watchN].id, "%s", id);
+  watchAcc[watchN].ms = watchAcc[watchN].flight = 0;
+  return watchN++;
+}
+void mt_watch_add(const char *id, double ms) {
+  if (!(ms > 0) || ms > 2000) return; /* a stalled frame is not watch time */
+  int i = watch_slot(id, 1);
+  if (i >= 0) watchAcc[i].ms += ms;
+}
+double mt_watch_delta(const char *id) {
+  int i = watch_slot(id, 0);
+  return i >= 0 ? watchAcc[i].ms : 0;
+}
+void mt_watch_stamp(cJSON *payload) {
+  if (!payload) return;
+  const char *keys[] = { "items", "history" };
+  for (int k = 0; k < 2; k++) {
+    cJSON *arr = cJSON_GetObjectItemCaseSensitive(payload, keys[k]);
+    if (!cJSON_IsArray(arr)) continue;
+    cJSON *it;
+    cJSON_ArrayForEach(it, arr) {
+      const char *id = js_str(it, "item_id", js_str(it, "_id", ""));
+      double ms = mt_watch_delta(id);
+      cJSON_DeleteItemFromObjectCaseSensitive(it, "time_watched_delta_ms");
+      cJSON_AddNumberToObject(it, "time_watched_delta_ms", ms > 0 ? ms : 0);
+    }
+  }
+}
+void mt_watch_take(void) {
+  for (int i = 0; i < watchN; i++) { watchAcc[i].flight = watchAcc[i].ms; watchAcc[i].ms = 0; }
+}
+void mt_watch_commit(void) {
+  for (int i = 0; i < watchN; i++) watchAcc[i].flight = 0;
+}
+void mt_watch_rollback(void) {
+  for (int i = 0; i < watchN; i++) { watchAcc[i].ms += watchAcc[i].flight; watchAcc[i].flight = 0; }
+}
+
+static int has_fold(const char *hay, const char *needle) {
+  if (!hay || !needle || !*needle) return 0;
+  size_t n = strlen(needle);
+  for (const char *p = hay; *p; p++) {
+    size_t i = 0;
+    while (i < n && p[i] && tolower((unsigned char)p[i]) == tolower((unsigned char)needle[i])) i++;
+    if (i == n) return 1;
+  }
+  return 0;
+}
+int mt_foryou_title(const char *title) {
+  if (!title || !*title) return 0;
+  return has_fold(title, "for you") || has_fold(title, "pentru dvs") || has_fold(title, "recommended for you");
+}
+const cJSON *mt_cinema_metas(const cJSON *body) {
+  const cJSON *metas = js_arr(body, "metas");
+  return metas;
 }

@@ -24,5 +24,9 @@ int  mt_session_lost_take(void);      /* 403 on refresh: the UI returns to the I
 /* Fire-and-forget missing-subtitle log. Never blocks playback; a 5 s timeout, and a failure is ignored. */
 void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, const char *title,
                              const char *source_addon, const char *source_name, const char *action);
+/* The player reports languages it actually found, including embedded tracks. */
+void mt_log_subtitle_missing_found(const char *type, const char *id, const char *vid, const char *title,
+                                   const char *source_addon, const char *source_name, const char *action,
+                                   const char *const *langs, int nlangs, int total, int failed);
 
 #endif
