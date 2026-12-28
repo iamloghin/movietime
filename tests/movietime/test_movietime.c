@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zlib.h>
 
 static int fails;
 static void ok(int cond, const char *msg) { if (!cond) { fprintf(stderr, "FAIL %s\n", msg); fails++; } else printf("ok %s\n", msg); }
@@ -115,6 +116,9 @@ int main(void) {
   ok(one && js_num(one, "time_offset", 0) == 125000, "history time_offset stays in milliseconds");
   ok(one && js_num(one, "duration", 0) == 2400000, "history duration stays in milliseconds");
   ok(one && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(one, "watched")), "in-progress item is not watched");
+  ok(one && !strcmp(js_str(one, "watch_status", ""), "in_progress"), "partial playback is in_progress");
+  ok(one && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(one, "completed")), "partial playback is not completed");
+  ok(one && js_num(one, "times_watched", -1) == 0, "partial playback keeps times_watched at 0");
   ok(one && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(one, "in_library")), "library item stays in the library");
   ok(one && !strcmp(js_str(one, "updated_at", ""), "2026-02-01T00:00:00.000Z"), "history updated_at");
   ok(one && !strcmp(js_str(one, "poster", ""), "https://img.example/p.jpg"), "history poster drops the query");
@@ -176,9 +180,117 @@ int main(void) {
   p.allow_plugin_edits = 1;
   ok(!mt_plugins_locked(&p), "plugin edits allowed when the profile says so");
 
+  cJSON *marked = cJSON_Parse("{\"ttm\":{\"_id\":\"ttm\",\"type\":\"movie\",\"name\":\"Marked\",\"updatedAt\":\"2026-04-01T00:00:00.000Z\","
+                              "\"state\":{\"timeOffset\":0,\"duration\":0,\"timesWatched\":1,\"flaggedWatched\":0}}}");
+  cJSON *markedPayload = mt_history_payload(marked);
+  const cJSON *markedItem = cJSON_GetArrayItem(js_arr(markedPayload, "items"), 0);
+  ok(markedItem && !strcmp(js_str(markedItem, "watch_status", ""), "completed"), "mark as watched is completed");
+  ok(markedItem && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(markedItem, "completed")), "mark as watched sets completed");
+  ok(markedItem && cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(markedItem, "watched")), "mark as watched sets watched");
+  ok(markedItem && js_num(markedItem, "times_watched", 0) >= 1, "mark as watched sends times_watched");
+  ok(markedItem && js_num(markedItem, "time_offset", -1) == 0 && js_num(markedItem, "duration", -1) == 0, "mark as watched keeps a zero place");
+
+  cJSON *fresh = cJSON_Parse("{\"ttn\":{\"_id\":\"ttn\",\"type\":\"movie\",\"updatedAt\":\"2026-04-01T00:00:00.000Z\","
+                             "\"state\":{\"timeOffset\":0,\"duration\":100000,\"timesWatched\":0}}}");
+  cJSON *freshPayload = mt_history_payload(fresh);
+  const cJSON *freshItem = cJSON_GetArrayItem(js_arr(freshPayload, "items"), 0);
+  ok(freshItem && !strcmp(js_str(freshItem, "watch_status", ""), "not_started"), "an untouched title is not_started");
+  ok(freshItem && cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(freshItem, "completed")), "an untouched title is not completed");
+
+  cJSON *nearEnd = cJSON_Parse("{\"ttp\":{\"_id\":\"ttp\",\"type\":\"movie\",\"updatedAt\":\"2026-04-01T00:00:00.000Z\","
+                               "\"state\":{\"timeOffset\":90000,\"duration\":100000,\"timesWatched\":0}}}");
+  cJSON *nearPayload = mt_history_payload(nearEnd);
+  const cJSON *nearItem = cJSON_GetArrayItem(js_arr(nearPayload, "items"), 0);
+  ok(nearItem && !strcmp(js_str(nearItem, "watch_status", ""), "completed"), "playback at 90 percent is completed");
+
+  unsigned char bits[1] = { 1 }, comp[64]; uLongf cn = sizeof comp;
+  compress(comp, &cn, bits, 1);
+  static const char *B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  char b64[96]; int bo = 0;
+  for (uLongf i = 0; i < cn; i += 3) {
+    unsigned v = (comp[i] << 16) | (i + 1 < cn ? comp[i + 1] << 8 : 0) | (i + 2 < cn ? comp[i + 2] : 0);
+    b64[bo++] = B64[(v >> 18) & 63]; b64[bo++] = B64[(v >> 12) & 63];
+    b64[bo++] = i + 1 < cn ? B64[(v >> 6) & 63] : '='; b64[bo++] = i + 2 < cn ? B64[v & 63] : '=';
+  }
+  b64[bo] = 0;
+  char seriesJson[512];
+  snprintf(seriesJson, sizeof seriesJson,
+           "{\"tts\":{\"_id\":\"tts\",\"type\":\"series\",\"updatedAt\":\"2026-04-02T00:00:00.000Z\","
+           "\"state\":{\"timeOffset\":0,\"duration\":0,\"timesWatched\":0,\"watched\":\"tt1:1:%s\"}}}", b64);
+  cJSON *series = cJSON_Parse(seriesJson);
+  cJSON *seriesPayload = mt_history_payload(series);
+  const cJSON *seriesItem = cJSON_GetArrayItem(js_arr(seriesPayload, "items"), 0);
+  ok(seriesItem && !strcmp(js_str(seriesItem, "watch_status", ""), "completed"), "a marked series episode is completed");
+  ok(seriesItem && js_num(seriesItem, "times_watched", 0) >= 1, "a marked series sends times_watched");
+
+  cJSON *remoteMark = cJSON_Parse("[{\"item_id\":\"ttw\",\"item_type\":\"movie\",\"name\":\"Seen\",\"time_offset\":0,\"duration\":0,"
+                                  "\"watch_status\":\"completed\",\"completed\":true,\"times_watched\":2,\"watched\":true,"
+                                  "\"updated_at\":\"2026-04-03T00:00:00.000Z\"}]");
+  cJSON *remoteLib = mt_history_merge(NULL, remoteMark);
+  const cJSON *remoteItem = cJSON_GetObjectItemCaseSensitive(remoteLib, "ttw");
+  ok(remoteItem && js_num(js_obj(remoteItem, "state"), "timesWatched", 0) == 2, "completed history restores times_watched");
+  cJSON *remoteAgain = mt_history_payload(remoteLib);
+  const cJSON *remoteOut = cJSON_GetArrayItem(js_arr(remoteAgain, "items"), 0);
+  ok(remoteOut && !strcmp(js_str(remoteOut, "watch_status", ""), "completed"), "restored mark encodes as completed");
+
+  cJSON *look = cJSON_CreateObject();
+  cJSON_AddStringToObject(look, "subtitleSize", "3");
+  cJSON_AddStringToObject(look, "subsPosPct", "12");
+  cJSON_AddStringToObject(look, "subsColor", "#ffe600");
+  cJSON_AddStringToObject(look, "subsOutlineColor", "#ffffff");
+  cJSON_AddStringToObject(look, "subsBgStyle", ".6");
+  cJSON_AddStringToObject(look, "subsBold", "true");
+  cJSON *lookOut = mt_settings_from_prefs(look);
+  ok(js_num(lookOut, "subtitles_size", 0) == 120, "subtitle size syncs as a percent");
+  ok(js_num(lookOut, "subtitles_offset", 0) == 12, "subtitle offset syncs");
+  ok(!strcmp(js_str(lookOut, "subtitles_text_color", ""), "#FFE600FF"), "subtitle text color syncs as RGBA");
+  ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(lookOut, "subtitles_bold")), "subtitle bold syncs");
+  ok(!strcmp(js_str(lookOut, "subtitles_outline_color", ""), "#FFFFFFFF"), "subtitle outline color syncs as RGBA");
+  ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(lookOut, "subtitles_background_enabled")), "a visible subtitle background is enabled");
+  ok(!strcmp(js_str(lookOut, "subtitles_background_style", ""), "semi-transparent"), "semi-transparent background style");
+  ok(!strcmp(js_str(lookOut, "subtitles_background_color", ""), "#00000099"), "semi-transparent background color");
+  ok(js_num(lookOut, "subtitles_background_opacity", -1) == 60, "semi-transparent background opacity");
+
+  cJSON *solid = cJSON_CreateObject();
+  cJSON_AddStringToObject(solid, "subsBgStyle", "1");
+  cJSON *solidOut = mt_settings_from_prefs(solid);
+  ok(!strcmp(js_str(solidOut, "subtitles_background_style", ""), "solid"), "solid background style");
+  ok(js_num(solidOut, "subtitles_background_opacity", -1) == 100, "solid background opacity");
+  ok(!strcmp(js_str(solidOut, "subtitles_background_color", ""), "#000000FF"), "solid background color");
+
+  cJSON *none = cJSON_CreateObject();
+  cJSON_AddStringToObject(none, "subsBgStyle", "0");
+  cJSON *noneOut = mt_settings_from_prefs(none);
+  ok(cJSON_IsFalse(cJSON_GetObjectItemCaseSensitive(noneOut, "subtitles_background_enabled")), "no subtitle background is disabled");
+  ok(!strcmp(js_str(noneOut, "subtitles_background_style", ""), "none"), "no background style");
+  ok(!strcmp(js_str(noneOut, "subtitles_background_color", ""), "#00000000"), "transparent background color");
+  ok(js_num(noneOut, "subtitles_background_opacity", -1) == 0, "transparent background opacity");
+
+  cJSON *remoteLook = cJSON_Parse("{\"subtitles_size\":125,\"subtitles_offset\":18,\"subtitles_text_color\":\"#00E5FFFF\","
+                                  "\"subtitles_bold\":true,\"subtitles_outline_color\":\"#000000FF\","
+                                  "\"subtitles_background_enabled\":true,\"subtitles_background_style\":\"solid\","
+                                  "\"subtitles_background_color\":\"#000000FF\",\"subtitles_background_opacity\":100}");
+  cJSON *applied = cJSON_CreateObject();
+  ok(mt_settings_apply(applied, remoteLook) >= 6, "bootstrap subtitle appearance applies");
+  ok(!strcmp(js_str(applied, "subtitleSize", ""), "3"), "125 percent maps to the nearest subtitle size");
+  ok(!strcmp(js_str(applied, "subsPosPct", ""), "18"), "bootstrap subtitle offset applies");
+  ok(!strcmp(js_str(applied, "subsColor", ""), "#00e5ff"), "bootstrap subtitle text color applies");
+  ok(!strcmp(js_str(applied, "subsBold", ""), "true"), "bootstrap subtitle bold applies");
+  ok(!strcmp(js_str(applied, "subsOutlineColor", ""), "#000000"), "bootstrap subtitle outline applies");
+  ok(!strcmp(js_str(applied, "subsBgStyle", ""), "1"), "bootstrap solid background applies");
+  cJSON *round = mt_settings_from_prefs(applied);
+  ok(js_num(round, "subtitles_size", 0) == 120, "applied subtitle size serializes again");
+  ok(!strcmp(js_str(round, "subtitles_text_color", ""), "#00E5FFFF"), "applied subtitle color serializes again");
+  ok(cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(round, "subtitles_bold")), "applied subtitle bold serializes again");
+
   cJSON_Delete(j); cJSON_Delete(prefs); cJSON_Delete(out); cJSON_Delete(addons); cJSON_Delete(back);
   cJSON_Delete(local); cJSON_Delete(merged); cJSON_Delete(olderLocal); cJSON_Delete(merged2); cJSON_Delete(payload);
   cJSON_Delete(rich); cJSON_Delete(richPayload); cJSON_Delete(incoming); cJSON_Delete(decoded); cJSON_Delete(again);
+  cJSON_Delete(marked); cJSON_Delete(markedPayload); cJSON_Delete(fresh); cJSON_Delete(freshPayload);
+  cJSON_Delete(nearEnd); cJSON_Delete(nearPayload); cJSON_Delete(series); cJSON_Delete(seriesPayload);
+  cJSON_Delete(remoteMark); cJSON_Delete(remoteLib); cJSON_Delete(remoteAgain);
+  cJSON_Delete(look); cJSON_Delete(lookOut); cJSON_Delete(solid); cJSON_Delete(solidOut);
+  cJSON_Delete(none); cJSON_Delete(noneOut); cJSON_Delete(remoteLook); cJSON_Delete(applied); cJSON_Delete(round);
   if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
   printf("all passed\n");
   return 0;

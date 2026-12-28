@@ -18,6 +18,7 @@ extern const char *pplat_device_model(void) __attribute__((weak));
 #endif
 
 static void send_json(const char *method, const char *path, cJSON *body);
+static void push_history(void);
 
 static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy;
 static Uint32 settingsAt, historyAt, pluginsAt;
@@ -26,7 +27,7 @@ static char baseBuf[260];
 static const char *const PREF_KEYS[] = {
   "uiLang", "subsPrefLangs", "subsOnlyPref", "subsContSync", "subsLang", "subsMode",
   "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle",
-  "subsBright", "subsPosPct", "subsPosition", "subsAssStyle",
+  "subsBold", "subsBright", "subsPosPct", "subsPosition", "subsAssStyle",
   "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews",
   "seekPreviewsWait", "skipIntro", "aspectMode", "trailerPlace", "bgTrailer", "bgTrailerVol",
   "defaultAudioTrack", "enableDefaultAudioTrack", NULL
@@ -71,6 +72,10 @@ static int pref_key(const char *k) {
 }
 void mt_note_pref(const char *key) { if (applying || !mt_active() || !pref_key(key)) return; settingsDirty = 1; settingsAt = SDL_GetTicks(); }
 void mt_note_history(void) { if (applying || !mt_active()) return; historyDirty = 1; historyAt = SDL_GetTicks(); }
+void mt_sync_history_now(void) {
+  if (applying || !mt_active()) return;
+  push_history();
+}
 void mt_note_plugins(void) { if (applying || !mt_plugins_editable()) return; pluginsDirty = 1; pluginsAt = SDL_GetTicks(); }
 
 static cJSON *prefs_snapshot(void) {

@@ -151,6 +151,7 @@ extern int mt_active(void) __attribute__((weak));
 extern int mt_plugins_editable(void) __attribute__((weak));
 extern void mt_note_plugins(void) __attribute__((weak));
 extern void mt_note_history(void) __attribute__((weak));
+extern void mt_sync_history_now(void) __attribute__((weak));
 static int mt_addons_locked(void) { return mt_active && mt_active() && mt_plugins_editable && !mt_plugins_editable(); }
 static void addons_send(cJSON *list, void (*cb)(int, void *), void *ud) {
   store_set_node("addons", list); store_flush();
@@ -879,6 +880,7 @@ void lib_set_eps_watched(cJSON *lit, const cJSON *videos, const char **epIds, in
   if (on) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched"); cJSON_AddStringToObject(s, "lastWatched", iso);
     const char *cur = js_str(s, "video_id", ""); for (int i = 0; i < n; i++) if (!strcmp(epIds[i], cur)) { cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset"); cJSON_AddNumberToObject(s, "timeOffset", 0); } }
   (void)nv; lib_save(lit);
+  if (mt_sync_history_now) mt_sync_history_now();
 }
 void lib_set_movie_watched(cJSON *lit, int on) {
   cJSON *s = cJSON_GetObjectItemCaseSensitive(lit, "state"); if (!s) return;
@@ -886,6 +888,7 @@ void lib_set_movie_watched(cJSON *lit, int on) {
     cJSON_DeleteItemFromObjectCaseSensitive(s, "lastWatched"); cJSON_AddStringToObject(s, "lastWatched", iso); cJSON_DeleteItemFromObjectCaseSensitive(s, "timeOffset"); cJSON_AddNumberToObject(s, "timeOffset", 0); }
   else { cJSON_DeleteItemFromObjectCaseSensitive(s, "timesWatched"); cJSON_AddNumberToObject(s, "timesWatched", 0); cJSON_DeleteItemFromObjectCaseSensitive(s, "flaggedWatched"); cJSON_AddNumberToObject(s, "flaggedWatched", 0); }
   cJSON_DeleteItemFromObjectCaseSensitive(s, "watchedEpisodes"); lib_save(lit);
+  if (mt_sync_history_now) mt_sync_history_now();
 }
 int lib_movie_watched(const cJSON *l) { if (tw_movie(js_str(l, "_id", ""))) return 1; const cJSON *s = js_obj(l, "state"); if (!s) return 0; if (js_num(s, "timesWatched", 0) > 0) return 1;
   const cJSON *we = js_arr(s, "watchedEpisodes"), *e; const char *id = js_str(l, "_id", ""); if (we) cJSON_ArrayForEach(e, we) if (cJSON_IsString(e) && !strcmp(e->valuestring, id)) return 1; return 0; }
@@ -1013,7 +1016,7 @@ static void trakt_hand(const Item *it, const cJSON *videos, int on) {
   char sid[SB_ID]; show_id_of(NULL, videos, sid, sizeof sid); if (!sid[0]) copy_str(sid, sizeof sid, it->id);
   tw_mark_eps(sid, se, n, on); free(se); cJSON_Delete(own);
 }
-void lib_set_watched(const Item *it, const cJSON *videos, int on) { set_watched(it, videos, on); trakt_hand(it, videos, on); } /* (by hand) */
+void lib_set_watched(const Item *it, const cJSON *videos, int on) { set_watched(it, videos, on); trakt_hand(it, videos, on); if (mt_sync_history_now) mt_sync_history_now(); } /* (by hand: the dashboard sees the mark at once) */
 void lib_episode_watched(const Item *it, const cJSON *videos) { set_watched(it, videos, 1); } /* (the player, at the end: Trakt hears it from the scrobble, never twice) */
 void lib_toggle_watched(const Item *it, const cJSON *videos) { /* the direction read from the same episode list the mark uses */
   cJSON *l = lib_get(it->id); int w;

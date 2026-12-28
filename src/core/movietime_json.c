@@ -5,6 +5,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
+#include <zlib.h>
 
 int mt_profile_id_ok(const char *id) {
   if (!id || !*id) return 0;
@@ -127,7 +128,7 @@ static void langs_to_csv(const cJSON *v, char *out, size_t cap) {
 static const char *PREF_KEYS[] = {
   "uiLang", "subsPrefLangs", "subsOnlyPref", "subsContSync", "subsLang", "subsMode",
   "subtitleSize", "subsFont", "subsFontAr", "subsColor", "subsOutlineColor", "subsBgStyle",
-  "subsBright", "subsPosPct", "subsPosition", "subsAssStyle",
+  "subsBold", "subsBright", "subsPosPct", "subsPosition", "subsAssStyle",
   "seekStep", "bingeWatch", "enableNextVideo", "nextCard", "showChapters", "seekPreviews",
   "seekPreviewsWait", "skipIntro", "aspectMode", "trailerPlace", "bgTrailer", "bgTrailerVol",
   "defaultAudioTrack", "enableDefaultAudioTrack", NULL
@@ -170,7 +171,209 @@ cJSON *mt_settings_from_prefs(const cJSON *prefs) {
   }
   cJSON_AddItemToObject(o, "subtitle_appearance", look);
   cJSON_AddItemToObject(o, "playback", play);
+  mt_subs_appearance_write(o, prefs);
   return o;
+}
+
+static int apply_one(cJSON *prefs, const char *local, const cJSON *v);
+
+static const int SUB_SIZE_PCT[] = { 72, 80, 100, 120, 140, 160, 180, 200, 225, 250, 300 };
+
+static int hex_nibble(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+/* Accept #RGB, #RRGGBB or #RRGGBBAA. rgb gets 6 hex digits; alpha is 0..255. */
+static int parse_color(const char *in, char *rgb, int *alpha) {
+  if (!in || !*in) return 0;
+  const char *p = in[0] == '#' ? in + 1 : in;
+  int n = (int)strlen(p);
+  int v[8];
+  if (n != 3 && n != 6 && n != 8) return 0;
+  for (int i = 0; i < n; i++) { v[i] = hex_nibble(p[i]); if (v[i] < 0) return 0; }
+  if (n == 3) snprintf(rgb, 8, "%c%c%c%c%c%c", "0123456789abcdef"[v[0]], "0123456789abcdef"[v[0]], "0123456789abcdef"[v[1]], "0123456789abcdef"[v[1]], "0123456789abcdef"[v[2]], "0123456789abcdef"[v[2]]);
+  else snprintf(rgb, 8, "%c%c%c%c%c%c", "0123456789abcdef"[v[0]], "0123456789abcdef"[v[1]], "0123456789abcdef"[v[2]], "0123456789abcdef"[v[3]], "0123456789abcdef"[v[4]], "0123456789abcdef"[v[5]]);
+  if (alpha) *alpha = n == 8 ? (v[6] << 4) | v[7] : 255;
+  return 1;
+}
+
+static void rgba_text(const char *rgb6, int alpha, char *out, size_t cap) {
+  snprintf(out, cap, "#%s%02X", rgb6, alpha < 0 ? 0 : alpha > 255 ? 255 : alpha);
+  for (char *p = out + 1; *p; p++) *p = (char)toupper((unsigned char)*p);
+}
+
+static int size_index_of(const cJSON *prefs) {
+  int i = atoi(js_str(prefs, "subtitleSize", "2"));
+  return i < 0 || i >= (int)(sizeof SUB_SIZE_PCT / sizeof SUB_SIZE_PCT[0]) ? 2 : i;
+}
+
+static int size_index_from_value(double v) {
+  if (v >= 0 && v <= 10 && v == (int)v) return (int)v;
+  int best = 2, bestd = 100000;
+  for (int i = 0; i < (int)(sizeof SUB_SIZE_PCT / sizeof SUB_SIZE_PCT[0]); i++) {
+    int d = (int)(v - SUB_SIZE_PCT[i]); if (d < 0) d = -d;
+    if (d < bestd) { bestd = d; best = i; }
+  }
+  return best;
+}
+
+static double bg_alpha_of(const char *style) {
+  if (!style) return 0;
+  if (!strcmp(style, "1") || !strcasecmp(style, "solid") || !strcasecmp(style, "box") || !strcasecmp(style, "window")) return 1;
+  if (!strcmp(style, ".6") || !strcasecmp(style, "semi-transparent") || !strcasecmp(style, "transparent")) return 0.6;
+  double a = atof(style);
+  if (a > 1 && a <= 100) a /= 100.0;
+  if (a < 0) a = 0;
+  if (a > 1) a = 1;
+  return a;
+}
+
+static const char *bg_style_name(int opacity) {
+  if (opacity <= 0) return "none";
+  if (opacity >= 96) return "solid";
+  return "semi-transparent";
+}
+
+static const char *bg_style_local(int opacity) {
+  if (opacity <= 0) return "0";
+  if (opacity >= 96) return "1";
+  return ".6";
+}
+
+static const cJSON *setting_field(const cJSON *settings, const char *key) {
+  const cJSON *v = settings ? cJSON_GetObjectItemCaseSensitive(settings, key) : NULL;
+  if (v) return v;
+  const cJSON *extra = settings ? js_obj(settings, "extra_settings") : NULL;
+  if (!extra && settings) extra = js_obj(settings, "extraSettings");
+  if (extra) { v = cJSON_GetObjectItemCaseSensitive(extra, key); if (v) return v; }
+  const cJSON *look = settings ? js_obj(settings, "subtitle_appearance") : NULL;
+  if (look) { v = cJSON_GetObjectItemCaseSensitive(look, key); if (v) return v; }
+  return NULL;
+}
+
+static double setting_num(const cJSON *v, double def) {
+  if (cJSON_IsNumber(v)) return v->valuedouble;
+  if (cJSON_IsString(v) && v->valuestring && *v->valuestring) return atof(v->valuestring);
+  return def;
+}
+
+void mt_subs_appearance_write(cJSON *settings, const cJSON *prefs) {
+  if (!settings) return;
+  int size = SUB_SIZE_PCT[size_index_of(prefs)];
+  int offset = atoi(js_str(prefs, "subsPosPct", "8"));
+  if (offset < 2 || offset > 30) offset = 8;
+  char textRgb[8] = "ffffff", outRgb[8] = "000000", text[12], outline[12], bg[12];
+  int alpha = 255;
+  parse_color(js_str(prefs, "subsColor", "#ffffff"), textRgb, &alpha);
+  parse_color(js_str(prefs, "subsOutlineColor", "#000000"), outRgb, &alpha);
+  rgba_text(textRgb, 255, text, sizeof text);
+  rgba_text(outRgb, 255, outline, sizeof outline);
+  int bold = !strcmp(js_str(prefs, "subsBold", "false"), "true");
+  double ba = bg_alpha_of(js_str(prefs, "subsBgStyle", "0"));
+  int opacity = (int)(ba * 100.0 + 0.5);
+  if (opacity < 0) opacity = 0;
+  if (opacity > 100) opacity = 100;
+  int bgAlpha = (int)(ba * 255.0 + 0.5);
+  rgba_text("000000", bgAlpha, bg, sizeof bg);
+  const char *style = bg_style_name(opacity);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_size");
+  cJSON_AddNumberToObject(settings, "subtitles_size", size);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_offset");
+  cJSON_AddNumberToObject(settings, "subtitles_offset", offset);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_text_color");
+  cJSON_AddStringToObject(settings, "subtitles_text_color", text);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_bold");
+  cJSON_AddBoolToObject(settings, "subtitles_bold", bold);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_outline_color");
+  cJSON_AddStringToObject(settings, "subtitles_outline_color", outline);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_background_enabled");
+  cJSON_AddBoolToObject(settings, "subtitles_background_enabled", opacity > 0);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_background_style");
+  cJSON_AddStringToObject(settings, "subtitles_background_style", style);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_background_color");
+  cJSON_AddStringToObject(settings, "subtitles_background_color", bg);
+  cJSON_DeleteItemFromObjectCaseSensitive(settings, "subtitles_background_opacity");
+  cJSON_AddNumberToObject(settings, "subtitles_background_opacity", opacity);
+  cJSON *look = cJSON_GetObjectItemCaseSensitive(settings, "subtitle_appearance");
+  if (!cJSON_IsObject(look)) {
+    look = cJSON_CreateObject();
+    cJSON_AddItemToObject(settings, "subtitle_appearance", look);
+  }
+  const char *keys[] = {
+    "subtitles_size", "subtitles_offset", "subtitles_text_color", "subtitles_bold", "subtitles_outline_color",
+    "subtitles_background_enabled", "subtitles_background_style", "subtitles_background_color", "subtitles_background_opacity", NULL
+  };
+  for (int i = 0; keys[i]; i++) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(settings, keys[i]);
+    if (!v) continue;
+    cJSON_DeleteItemFromObjectCaseSensitive(look, keys[i]);
+    cJSON_AddItemToObject(look, keys[i], cJSON_Duplicate(v, 1));
+  }
+  cJSON *extra = cJSON_GetObjectItemCaseSensitive(settings, "extra_settings");
+  if (!cJSON_IsObject(extra)) {
+    extra = cJSON_CreateObject();
+    cJSON_AddItemToObject(settings, "extra_settings", extra);
+  }
+  for (int i = 0; keys[i]; i++) {
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(settings, keys[i]);
+    if (!v) continue;
+    cJSON_DeleteItemFromObjectCaseSensitive(extra, keys[i]);
+    cJSON_AddItemToObject(extra, keys[i], cJSON_Duplicate(v, 1));
+  }
+}
+
+static int apply_subs_appearance(cJSON *prefs, const cJSON *settings) {
+  int n = 0;
+  const cJSON *size = setting_field(settings, "subtitles_size");
+  if (!size) size = setting_field(settings, "subtitlesSize");
+  if (size) {
+    char idx[8]; snprintf(idx, sizeof idx, "%d", size_index_from_value(setting_num(size, 100)));
+    cJSON *s = cJSON_CreateString(idx); n += apply_one(prefs, "subtitleSize", s); cJSON_Delete(s);
+  }
+  const cJSON *off = setting_field(settings, "subtitles_offset");
+  if (!off) off = setting_field(settings, "subtitlesOffset");
+  if (off) {
+    int v = (int)(setting_num(off, 8) + (setting_num(off, 8) >= 0 ? 0.5 : -0.5));
+    char b[12]; snprintf(b, sizeof b, "%d", v);
+    cJSON *s = cJSON_CreateString(b); n += apply_one(prefs, "subsPosPct", s); cJSON_Delete(s);
+  }
+  const cJSON *tc = setting_field(settings, "subtitles_text_color");
+  if (!tc) tc = setting_field(settings, "subtitlesTextColor");
+  if (cJSON_IsString(tc) && tc->valuestring) {
+    char rgb[8], local[10];
+    if (parse_color(tc->valuestring, rgb, NULL)) { snprintf(local, sizeof local, "#%s", rgb); cJSON *s = cJSON_CreateString(local); n += apply_one(prefs, "subsColor", s); cJSON_Delete(s); }
+  }
+  const cJSON *oc = setting_field(settings, "subtitles_outline_color");
+  if (!oc) oc = setting_field(settings, "subtitlesOutlineColor");
+  if (cJSON_IsString(oc) && oc->valuestring) {
+    char rgb[8], local[10];
+    if (parse_color(oc->valuestring, rgb, NULL)) { snprintf(local, sizeof local, "#%s", rgb); cJSON *s = cJSON_CreateString(local); n += apply_one(prefs, "subsOutlineColor", s); cJSON_Delete(s); }
+  }
+  const cJSON *bold = setting_field(settings, "subtitles_bold");
+  if (!bold) bold = setting_field(settings, "subtitlesBold");
+  if (bold) { cJSON *b = cJSON_CreateBool(truthy(bold, 0)); n += apply_one(prefs, "subsBold", b); cJSON_Delete(b); }
+  const cJSON *en = setting_field(settings, "subtitles_background_enabled");
+  const cJSON *st = setting_field(settings, "subtitles_background_style");
+  const cJSON *op = setting_field(settings, "subtitles_background_opacity");
+  const cJSON *bc = setting_field(settings, "subtitles_background_color");
+  if (en || st || op || bc) {
+    int opacity = -1;
+    if (op) opacity = (int)(setting_num(op, 0) + 0.5);
+    else if (cJSON_IsString(bc) && bc->valuestring) { char rgb[8]; int alpha = 255; if (parse_color(bc->valuestring, rgb, &alpha)) opacity = (alpha * 100 + 127) / 255; }
+    else if (cJSON_IsString(st) && st->valuestring) opacity = (int)(bg_alpha_of(st->valuestring) * 100.0 + 0.5);
+    else if (en) opacity = truthy(en, 0) ? 60 : 0;
+    if (en && !truthy(en, 0)) opacity = 0;
+    if (cJSON_IsString(st) && st->valuestring && (!strcasecmp(st->valuestring, "none") || !strcmp(st->valuestring, "0"))) opacity = 0;
+    if (opacity < 0) opacity = 0;
+    if (opacity > 100) opacity = 100;
+    cJSON *s = cJSON_CreateString(bg_style_local(opacity));
+    n += apply_one(prefs, "subsBgStyle", s);
+    cJSON_Delete(s);
+  }
+  return n;
 }
 
 static int apply_one(cJSON *prefs, const char *local, const cJSON *v) {
@@ -205,8 +408,14 @@ int mt_settings_apply(cJSON *prefs, const cJSON *settings) {
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(settings, k);
     if (!v && look) v = cJSON_GetObjectItemCaseSensitive(look, k);
     if (!v && play) v = cJSON_GetObjectItemCaseSensitive(play, k);
+    if (!v) {
+      const cJSON *extra = js_obj(settings, "extra_settings");
+      if (!extra) extra = js_obj(settings, "extraSettings");
+      if (extra) v = cJSON_GetObjectItemCaseSensitive(extra, k);
+    }
     if (v) n += apply_one(prefs, k, v);
   }
+  n += apply_subs_appearance(prefs, settings);
   return n;
 }
 
@@ -466,13 +675,75 @@ static void put_num_or_null(cJSON *o, const char *key, const cJSON *src, const c
   else cJSON_AddNullToObject(o, key);
 }
 
-static int item_watched(const cJSON *it) {
-  const cJSON *flag = cJSON_GetObjectItemCaseSensitive(it, "watched");
-  if (cJSON_IsBool(flag)) return cJSON_IsTrue(flag);
+static int b64_decode(const char *s, unsigned char *out, int cap) {
+  static const char *A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  unsigned val = 0; int bits = -8, o = 0;
+  for (; s && *s && *s != '='; s++) {
+    const char *p = strchr(A, *s); if (!p) continue;
+    val = ((val << 6) | (unsigned)(p - A)) & 0xffffffu; bits += 6;
+    if (bits >= 0) { if (o < cap) out[o++] = (unsigned char)((val >> bits) & 255); bits -= 8; }
+  }
+  return o;
+}
+
+/* A series mark lives in state.watched (anchor:length:base64 zlib bitfield), not in timesWatched. */
+static int series_bits_watched(const cJSON *state) {
+  const char *str = state ? js_str(state, "watched", "") : "";
+  if (!str || !*str) return 0;
+  const char *b64 = strrchr(str, ':');
+  if (!b64 || !b64[1]) return 0;
+  unsigned char comp[4096], bytes[4096];
+  int cn = b64_decode(b64 + 1, comp, (int)sizeof comp);
+  if (cn <= 0) return 0;
+  uLongf bn = sizeof bytes;
+  if (uncompress(bytes, &bn, comp, (uLong)cn) != Z_OK) return 0;
+  for (uLongf i = 0; i < bn; i++) if (bytes[i]) return 1;
+  const cJSON *we = js_arr(state, "watchedEpisodes");
+  return we && cJSON_GetArraySize(we) > 0;
+}
+
+static int item_marked_watched(const cJSON *it) {
   const cJSON *s = js_obj(it, "state");
-  if (!s) return 0;
-  if (js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0) return 1;
+  if (s) {
+    if (js_num(s, "timesWatched", 0) > 0 || js_num(s, "flaggedWatched", 0) > 0) return 1;
+    if (series_bits_watched(s)) return 1;
+    const cJSON *we = js_arr(s, "watchedEpisodes");
+    if (we && cJSON_GetArraySize(we) > 0) return 1;
+    /* Local library state wins over a watched flag left on the item by an earlier sync. */
+    if (cJSON_GetObjectItemCaseSensitive(s, "timesWatched") || cJSON_GetObjectItemCaseSensitive(s, "watched")) return 0;
+  }
+  const cJSON *tw = cJSON_GetObjectItemCaseSensitive(it, "times_watched");
+  if (!tw) tw = cJSON_GetObjectItemCaseSensitive(it, "timesWatched");
+  if (cJSON_IsNumber(tw) && tw->valuedouble > 0) return 1;
+  if (js_num(it, "flagged_watched", js_num(it, "flaggedWatched", 0)) > 0) return 1;
+  const cJSON *flag = cJSON_GetObjectItemCaseSensitive(it, "watched");
+  if (cJSON_IsBool(flag) && cJSON_IsTrue(flag)) return 1;
+  if (cJSON_IsString(flag) && flag->valuestring && (!strcasecmp(flag->valuestring, "true") || !strcmp(flag->valuestring, "1") || !strcasecmp(flag->valuestring, "watched"))) return 1;
+  const char *status = js_str(it, "watch_status", js_str(it, "watchStatus", ""));
+  if (!strcasecmp(status, "completed")) return 1;
+  if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(it, "completed"))) return 1;
   return 0;
+}
+
+static int item_completed(const cJSON *it, double offset, double duration) {
+  if (item_marked_watched(it)) return 1;
+  if (duration > 0 && offset / duration >= 0.9) return 1;
+  return 0;
+}
+
+static const char *item_watch_status(const cJSON *it, double offset, double duration) {
+  if (item_completed(it, offset, duration)) return "completed";
+  if (offset > 0) return "in_progress";
+  return "not_started";
+}
+
+static int item_times_watched(const cJSON *it, int completed) {
+  const cJSON *s = js_obj(it, "state");
+  int tw = s ? (int)js_num(s, "timesWatched", 0) : 0;
+  if (tw <= 0) tw = (int)js_num(it, "times_watched", js_num(it, "timesWatched", 0));
+  if (completed && tw < 1) tw = 1;
+  if (tw < 0) tw = 0;
+  return tw;
 }
 
 static void enrich_item(cJSON *copy, const char *id) {
@@ -490,8 +761,17 @@ static void enrich_item(cJSON *copy, const char *id) {
   cJSON_AddNumberToObject(copy, "time_offset", offset);
   cJSON_DeleteItemFromObjectCaseSensitive(copy, "duration");
   cJSON_AddNumberToObject(copy, "duration", duration);
+  int completed = item_completed(copy, offset, duration);
+  const char *status = item_watch_status(copy, offset, duration);
+  int times = item_times_watched(copy, completed);
   cJSON_DeleteItemFromObjectCaseSensitive(copy, "watched");
-  cJSON_AddBoolToObject(copy, "watched", item_watched(copy));
+  cJSON_AddBoolToObject(copy, "watched", completed);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "watch_status");
+  cJSON_AddStringToObject(copy, "watch_status", status);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "completed");
+  cJSON_AddBoolToObject(copy, "completed", completed);
+  cJSON_DeleteItemFromObjectCaseSensitive(copy, "times_watched");
+  cJSON_AddNumberToObject(copy, "times_watched", times);
   int removed = js_bool(copy, "removed", 0);
   cJSON_DeleteItemFromObjectCaseSensitive(copy, "in_library");
   cJSON_AddBoolToObject(copy, "in_library", !removed);
@@ -562,7 +842,10 @@ static void hydrate_item(cJSON *it, const char *id) {
     cJSON_AddNumberToObject(s, "timeOffset", js_num(it, "time_offset", 0));
     cJSON_AddNumberToObject(s, "duration", js_num(it, "duration", 0));
     cJSON_AddStringToObject(s, "video_id", js_str(it, "video_id", ""));
-    cJSON_AddNumberToObject(s, "timesWatched", js_bool(it, "watched", 0) ? 1 : 0);
+    int times = (int)js_num(it, "times_watched", js_num(it, "timesWatched", 0));
+    int done = times > 0 || js_bool(it, "watched", 0) || js_bool(it, "completed", 0) || !strcasecmp(js_str(it, "watch_status", ""), "completed");
+    if (done && times < 1) times = 1;
+    cJSON_AddNumberToObject(s, "timesWatched", times);
     cJSON_AddItemToObject(it, "state", s);
   }
   if (!js_obj(it, "mt")) {

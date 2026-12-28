@@ -33,6 +33,8 @@ int mt_parse_bootstrap(const cJSON *body, MtProfile *profile, const cJSON **sett
 cJSON *mt_settings_from_prefs(const cJSON *prefs);
 /* Apply a settings object onto prefs (a mutable object of local keys). Returns how many keys changed. */
 int mt_settings_apply(cJSON *prefs, const cJSON *settings);
+/* Write the subtitle appearance fields the sync server stores onto a settings object. */
+void mt_subs_appearance_write(cJSON *settings, const cJSON *prefs);
 
 /* Plugins in sort_order. Accepts a bare array or { "plugins": [...] }. Result is a new addon array. */
 cJSON *mt_plugins_to_addons(const cJSON *plugins);

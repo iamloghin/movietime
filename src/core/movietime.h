@@ -18,6 +18,7 @@ void mt_sign_out(void);
 void mt_tick(void);                   /* debounced settings, history and plugin pushes */
 void mt_note_pref(const char *key);   /* a local preference changed */
 void mt_note_history(void);           /* watch progress, watched marks or the library changed */
+void mt_sync_history_now(void);       /* Mark as Watched / Unwatched: POST /history/sync immediately */
 void mt_note_plugins(void);           /* the addon list changed */
 int  mt_session_lost_take(void);      /* 403 on refresh: the UI returns to the ID screen */
 /* Fire-and-forget missing-subtitle log. Never blocks playback; a 5 s timeout, and a failure is ignored. */
