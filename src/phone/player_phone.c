@@ -14,6 +14,7 @@
 #include <string.h>
 #include <math.h>
 #include "phone/phone.h"
+#include "phone/srcfilter.h"
 #include "core/p2p.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -45,7 +46,7 @@ extern void player_tray_open(int kind); extern void player_tray_close(void); ext
 extern int player_tray_ntabs(void); extern const char *player_tray_tabname(int i); extern int player_tray_tab(void); extern void player_tray_set_tab(int i); extern void player_tray_back(void);
 extern int player_tray_ncols(void); extern const char *player_tray_coltitle(int c); extern const char *player_tray_colvalue(int c); extern int player_tray_count(int c);
 extern int player_tray_item(int c, int i, const char **lb, const char **sub, const char **vl, const char **thumb, int *on, int *spin, int *tool); extern void player_tray_pick(int c, int i);
-extern int player_src_count(void); extern const char *player_src_vid(void); extern int player_src_detail(int i, char *info, size_t cap, const char **addon, double *size); extern int player_src_row(int i, const char **name, const char **title, int *on, int *open); extern void player_src_pick(int i);
+extern int player_src_count(void); extern const char *player_src_vid(void); extern int player_src_detail(int i, char *info, size_t cap, const char **addon, double *size); extern int player_src_row(int i, const char **name, const char **title, int *on, int *open); extern const char *player_src_addon(int i); extern void player_src_pick(int i);
 float pplat_brightness(float set); float pplat_volume(float set); void pplat_rate(float r); void pplat_haptic(void);
 
 /* ---- what can be tapped this frame (the last one registered wins) ---- */
@@ -59,8 +60,8 @@ static int phit_at(float x, float y) { for (int i = nhit - 1; i >= 0; i--) { PHi
 #include "core/seekprev.h"
 static void prev_pic(double t, float cx, float bottom, float a); static void prev_focus(void); static int prev_strip(double t, double from, int showDelta, float a); static Tween seekK; static double seekStartAt; static double stripT = -1, stripFrom; static int stripDelta; /* (seek previews, below; when this seek began: the hint shows a moment, then goes) */
 static Tween uiA, lockA, bubA, lvlA, jumpA, panA; static int locked, lvlKind, jumpDir, jumps, panel; static float lvl, scrubT; static double lockShownAt, jumpAt, hideAt;
-static SbRect pillR[10], orgR; static int shownKind, srcF = -1, infoRow = -1; static Tween infoA; static double downAt; /* pillR: where each pill was drawn (a panel grows from it); srcF: the addon shown (-1 all); infoRow: the stream whose details are up */
-static char srcVid[160], srcKeep[96]; /* the video the chips were built for, and the addon name kept across an episode switch */
+static SbRect pillR[10], orgR; static int shownKind, srcF = SRC_FILTER_ALL, infoRow = -1; static Tween infoA; static double downAt; /* pillR: where each pill was drawn (a panel grows from it); srcF: All (-1) or the addon shown; infoRow: the stream whose details are up */
+static char srcVid[160], srcKeep[96]; /* the video the chips were built for, and the addon name kept across an episode switch (empty: All) */
 static struct { float x, y, w, h; int i; } holds[64]; static int nholds;
 static Scroll panV, panV2, tabV; static float splitX = -1; static Scroll *dragV; /* panV2: the right one of two lists side by side (each scrolls on its own); splitX: where they part */ static float speed = 1; static int subStyle; /* the subtitles' "Sync & style" tab */
 static int seekHeld; static Tween seekDim; /* the film paused by a seek (to play on once it lands), the shade over it meanwhile */
@@ -189,7 +190,7 @@ static double aspAt = -9; static Tween aspK; /* the size just changed: its name 
 static void a_size(int a, int b) { (void)a; (void)b; player_next_aspect(); keep(); aspAt = app_now(); }
 static void a_next(int a, int b) { (void)a; (void)b; player_next(); }
 static void a_trsrc(int a, int b) { (void)a; (void)b; player_trailer_switch(); keep(); }
-static void a_panel(int kind, int b) { (void)b; if (panel == kind) { a_back(0, 0); return; } if (!panel) { orgR = pillR[kind == 3 ? 4 : kind]; srcF = -1; srcKeep[0] = 0; srcVid[0] = 0; } infoRow = -1; tween_set(&infoA, 0); panel = kind; shownKind = kind; memset(&panV, 0, sizeof panV); memset(&panV2, 0, sizeof panV2); memset(&tabV, 0, sizeof tabV); subStyle = 0;
+static void a_panel(int kind, int b) { (void)b; if (panel == kind) { a_back(0, 0); return; } if (!panel) { orgR = pillR[kind == 3 ? 4 : kind]; srcF = src_filter_default(); srcKeep[0] = 0; srcVid[0] = 0; } infoRow = -1; tween_set(&infoA, 0); panel = kind; shownKind = kind; memset(&panV, 0, sizeof panV); memset(&panV2, 0, sizeof panV2); memset(&tabV, 0, sizeof tabV); subStyle = 0;
   if (kind >= 1 && kind <= 4) player_tray_open(kind); else player_tray_close();
   { void ph_live_panel_state(int on); void ph_live_panel_open(Scroll *list); ph_live_panel_state(kind == 9); if (kind == 9) ph_live_panel_open(&panV); }
   tween_to(&panA, 1, 0.36f, EASE_WEB); keep(); }
@@ -364,33 +365,36 @@ static float col_draw(int c, float x, float y, float w, float lt) {
 }
 /* ---- the sources: a row of addons to pick from, then one card per stream ---- */
 static int srcG[16], srcGn[16], srcGon[16], nsrcG; static const char *srcGname[16];
-static void a_srcf(int g, int b) { (void)b; srcF = g; panV.pos = 0; if (g >= 0 && g < nsrcG && srcGname[g]) snprintf(srcKeep, sizeof srcKeep, "%s", srcGname[g]); }
-static float src_chips(float px, float top, float pw) { /* a tab per addon (the one playing first shown), the lit pill gliding */
-  nsrcG = 0; int n = player_src_count(), playing = -1;
-  { const char *vid = player_src_vid(); if (!vid) vid = ""; if (strcmp(srcVid, vid)) { snprintf(srcVid, sizeof srcVid, "%s", vid); srcF = -1; panV.pos = 0; } } /* another episode: its own streams, the same addon kept by name */
+static void a_srcf(int g, int b) { (void)b; srcF = g; panV.pos = 0; if (g >= 0 && g < nsrcG && srcGname[g]) snprintf(srcKeep, sizeof srcKeep, "%s", srcGname[g]); else srcKeep[0] = 0; }
+static float src_chips(float px, float top, float pw) { /* All / Toate first, then a tab per addon, the lit pill gliding */
+  nsrcG = 0; int n = player_src_count();
+  { const char *vid = player_src_vid(); if (!vid) vid = ""; if (strcmp(srcVid, vid)) { snprintf(srcVid, sizeof srcVid, "%s", vid); srcF = src_filter_default(); panV.pos = 0; } } /* another episode: its own streams, All or the same addon kept by name */
   for (int i = 0; i < n; i++) { const char *nm, *tt; int on, open; int k = player_src_row(i, &nm, &tt, &on, &open);
-    if (k == 5 && nsrcG < 16) { srcG[nsrcG] = i; srcGname[nsrcG] = nm; srcGon[nsrcG] = on; srcGn[nsrcG++] = 0; } else if (k == 3 && nsrcG) { srcGn[nsrcG - 1]++; if (on) playing = nsrcG - 1; } }
+    if (k == 5 && nsrcG < 16) { srcG[nsrcG] = i; srcGname[nsrcG] = nm; srcGon[nsrcG] = on; srcGn[nsrcG++] = 0; } else if (k == 3 && nsrcG) { srcGn[nsrcG - 1]++; } }
   if (!nsrcG) return top;
-  if (srcKeep[0]) for (int g = 0; g < nsrcG; g++) if (srcGname[g] && !strcmp(srcGname[g], srcKeep)) { srcF = g; break; }
-  if (srcF < 0 || srcF >= nsrcG) srcF = playing >= 0 ? playing : 0;
-  if (srcF >= 0 && srcF < nsrcG && srcGname[srcF]) snprintf(srcKeep, sizeof srcKeep, "%s", srcGname[srcF]);
-  static Scroll sv; static Tween tX, tW; float x0 = px + 28 - sv.pos, x = x0, tw[16], onX = 0, onW = 0; char l[16][128]; gfx_clip_push(px, top, pw, 80);
-  for (int g = 0; g < nsrcG; g++) { snprintf(l[g], 128, "%s  %d", srcGname[g], srcGn[g]); tw[g] = text_width(l[g], 26, 700, 0) + 48 + (srcGon[g] ? 30 : 0);
-    gfx_rrect(x, top, tw[g], 62, 31, WHITE_A(16)); if (g == srcF) { onX = x - x0; onW = tw[g]; } phit(x, top, tw[g], 62, a_srcf, g, 0); x += tw[g] + 10; }
+  srcF = src_filter_keep(!srcKeep[0], srcKeep, srcGname, nsrcG); /* All stays All; a chosen addon is found again by name */
+  static Scroll sv; static Tween tX, tW; float x0 = px + 28 - sv.pos, x = x0, tw[17], onX = 0, onW = 0; char l[17][128]; int tot = 0, loading = 0; gfx_clip_push(px, top, pw, 80);
+  for (int g = 0; g < nsrcG; g++) { tot += srcGn[g]; if (srcGon[g]) loading = 1; }
+  { snprintf(l[0], 128, "%s  %d", T("All"), tot); tw[0] = text_width(l[0], 26, 700, 0) + 48 + (loading && !tot ? 30 : 0);
+    gfx_rrect(x, top, tw[0], 62, 31, WHITE_A(16)); if (srcF == SRC_FILTER_ALL) { onX = x - x0; onW = tw[0]; } phit(x, top, tw[0], 62, a_srcf, SRC_FILTER_ALL, 0); x += tw[0] + 10; }
+  for (int g = 0; g < nsrcG; g++) { snprintf(l[g + 1], 128, "%s  %d", srcGname[g], srcGn[g]); tw[g + 1] = text_width(l[g + 1], 26, 700, 0) + 48 + (srcGon[g] ? 30 : 0);
+    gfx_rrect(x, top, tw[g + 1], 62, 31, WHITE_A(16)); if (g == srcF) { onX = x - x0; onW = tw[g + 1]; } phit(x, top, tw[g + 1], 62, a_srcf, g, 0); x += tw[g + 1] + 10; }
   if (panA.v < 0.9f || tW.v <= 0) { tween_set(&tX, onX); tween_set(&tW, onW); } else { tween_to(&tX, onX, 0.3f, EASE_WEB); tween_to(&tW, onW, 0.3f, EASE_WEB); } tween_tick(&tX, phDt); tween_tick(&tW, phDt);
   gfx_rrect(x0 + tX.v, top, tW.v, 62, 31, col_alpha(ACC, 0.8f));
-  x = x0; for (int g = 0; g < nsrcG; g++) { float c = clampf(1 - fabsf((x - x0) - tX.v) / tw[g], 0, 1); text_draw(l[g], x + 24, top + 31 - text_line_height(26) / 2.0f, 26, 700, col_mix(WHITE_A(220), ACC_FG, c), 0, 0, ALIGN_LEFT); if (srcGon[g]) spinner(x + tw[g] - 30, top + 31, 10); x += tw[g] + 10; }
+  x = x0; { float c = clampf(1 - fabsf((x - x0) - tX.v) / tw[0], 0, 1); text_draw(l[0], x + 24, top + 31 - text_line_height(26) / 2.0f, 26, 700, col_mix(WHITE_A(220), ACC_FG, c), 0, 0, ALIGN_LEFT); if (loading && !tot) spinner(x + tw[0] - 30, top + 31, 10); x += tw[0] + 10; }
+  for (int g = 0; g < nsrcG; g++) { float c = clampf(1 - fabsf((x - x0) - tX.v) / tw[g + 1], 0, 1); text_draw(l[g + 1], x + 24, top + 31 - text_line_height(26) / 2.0f, 26, 700, col_mix(WHITE_A(220), ACC_FG, c), 0, 0, ALIGN_LEFT); if (srcGon[g]) spinner(x + tw[g + 1] - 30, top + 31, 10); x += tw[g + 1] + 10; }
   sv.max = x - x0 + 56 - pw; scroll_tick(&sv); gfx_clip_pop(); return top + 80;
 }
 /* a stream's card: its name on the left and its description on the right, line for line as the addon wrote them
    (people shape that text in the addon's own settings: nothing is read out of it or rearranged) */
 static int lines_of(const char *t, const char **st, int *len, int max) { int n = 0; while (t && *t && n < max) { const char *e = strchr(t, '\n'); int l = e ? (int)(e - t) : (int)strlen(t); while (l && (t[l - 1] == ' ' || t[l - 1] == '\r')) l--; st[n] = t; len[n++] = l; if (!e) break; t = e + 1; } while (n && !len[n - 1]) n--; return n; }
-static float src_card(float x, float y, float w, int i, const char *nm, const char *tt, int on, float lt) {
-  const char *ns[6], *ds[14]; int nl[6], dl[14], nn = lines_of(nm, ns, nl, 6), nd = lines_of(tt, ds, dl, 14);
-  float lh = 30, h = (nd > nn ? nd : nn) * lh + 32; if (h < 104) h = 104; if (y + h < lt - 20 || y > SB_H) return h + 10;
+static float src_card(float x, float y, float w, int i, const char *nm, const char *tt, int on, float lt, const char *addon) {
+  const char *ns[6], *ds[14]; int nl[6], dl[14], nn = lines_of(nm, ns, nl, 6), nd = lines_of(tt, ds, dl, 14); int badge = addon && addon[0];
+  float lh = 30, h = (nd > nn ? nd : nn) * lh + 32 + (badge ? 28 : 0); if (h < 104 + (badge ? 28 : 0)) h = 104 + (badge ? 28 : 0); if (y + h < lt - 20 || y > SB_H) return h + 10;
   float pk = ppress(x, y, w, h), k = 1 - 0.015f * pk; gfx_scale_push(k, k, x + w / 2, y + h / 2);
   gfx_rrect(x, y, w, h, 22, on ? col_alpha(ACC, 0.24f) : WHITE_A(pk > 0 ? (int)(12 + 22 * pk) : 9)); if (on) gfx_ring(x, y, w, h, 22, 2, col_alpha(ACC, 0.9f));
-  float lw = 230, ny = y + h / 2 - nn * lh / 2; char b[400];
+  if (badge) { float bw = text_width(addon, 18, 700, 0) + 16; if (bw > 200) bw = 200; gfx_rrect(x + 16, y + 10, bw, 26, 13, WHITE_A(22)); text_draw(addon, x + 24, y + 23 - text_line_height(18) / 2.0f, 18, 700, WHITE_A(190), 0, bw - 12, ALIGN_LEFT); }
+  float lw = 230, ny = y + (badge ? 28 : 0) + (h - (badge ? 28 : 0)) / 2 - nn * lh / 2; char b[400];
   for (int q = 0; q < nn; q++) { snprintf(b, sizeof b, "%.*s", nl[q], ns[q]); text_draw(b, x + 22, ny + q * lh + 2, 25, 800, WHITE_A(on ? 255 : 240), 0, lw - 30, ALIGN_START); }
   gfx_rect(x + lw, y + 18, 1.5f, h - 36, WHITE_A(30));
   float tx = x + lw + 20, tw = x + w - tx - (on ? 70 : 20), dy = y + h / 2 - nd * lh / 2;
@@ -480,12 +484,14 @@ static void panel_draw(void) {
     tween_tick(&navA, phDt); gfx_offset_push(dir * (1 - navA.v) * 70, 0); gfx_opacity_push(0.15f + 0.85f * navA.v); } /* the new list comes in from its side */
   float y = lt - panV.pos; int two = 0; splitX = -1;
   if (kind == 6) { for (int i = 0; i < 6; i++) { char l[16]; snprintf(l, sizeof l, "%g\xc3\x97", SPEEDS[i]); y += row_item(x, y, w, i == 2 ? T("Normal") : l, NULL, i == 2 ? l : NULL, fabsf(speed - SPEEDS[i]) < 0.01f, 0, a_speed, i, 0); } }
-  else if (tk == 2 || tk == 5) { int n = player_src_count(), gi = -1, shown = 0; if (!n) { spinner(px + pw / 2, y + 60, 20); y += 120; }
+  else if (tk == 2 || tk == 5) { int n = player_src_count(), gi = -1, shown = 0, loading = 0; if (!n) { spinner(px + pw / 2, y + 60, 20); y += 120; }
+    for (int g = 0; g < nsrcG; g++) if (srcGon[g]) loading = 1;
     for (int i = 0; i < n; i++) { const char *nm, *tt; int on, open; int k = player_src_row(i, &nm, &tt, &on, &open);
-      if (k == 5) { gi++; continue; } if (nsrcG && gi != srcF) continue; /* the chosen addon's tab */
-      if (k == 3) { y += src_card(x, y, w, i, nm, tt, on, lt); shown++; }
+      if (k == 5) { gi++; continue; } if (nsrcG && !src_filter_shows(srcF, gi)) continue; /* All: every addon, in addon order. A chip: that addon */
+      if (k == 3) { y += src_card(x, y, w, i, nm, tt, on, lt, src_filter_badge(srcF) ? player_src_addon(i) : NULL); shown++; }
       else if (k == 1) { ph_box(x, y, w, 110, 22); y += 120; }
-      else if (k == 0 && (srcF >= 0 || !shown)) { text_draw_wrapped(nm, x + 10, y + 10, w - 20, 3, 24, 500, WHITE_A(150), 0, ALIGN_START, 30); y += 80; } } }
+      else if (k == 0 && srcF != SRC_FILTER_ALL) { text_draw_wrapped(nm, x + 10, y + 10, w - 20, 3, 24, 500, WHITE_A(150), 0, ALIGN_START, 30); y += 80; } }
+    if (srcF == SRC_FILTER_ALL && !shown && !loading && n) { text_draw_wrapped(T("No streams found."), x + 10, y + 10, w - 20, 3, 24, 500, WHITE_A(150), 0, ALIGN_START, 30); y += 80; } }
   else if (tk) { int nc = player_tray_ncols();
     if (tk == 4 && nc >= 2) { float cw = (w - 16) / 2; int l = -1, r = -1;
       if (nc == 2) { l = 0; r = 1; } /* each tab's two columns side by side: the lists, or the style and the delay */

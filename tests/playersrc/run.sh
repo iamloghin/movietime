@@ -1,5 +1,5 @@
 #!/bin/bash
-# tests/playersrc/run.sh : in-player Sources and episode-switch stream reload, including torbox-fallback
+# tests/playersrc/run.sh : in-player Sources, episode-switch reload, and the combined All / Toate view
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/build/playersrc"
@@ -15,3 +15,8 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unuse
   "$ROOT/tests/playersrc/test_reload.c" "$ROOT/src/core/addons.c" "$ROOT/third_party/cjson/cJSON.c" \
   -o "$OUT/reload"
 "$OUT/reload"
+cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -Wno-unused-parameter -g \
+  -I"$ROOT/src" \
+  "$ROOT/tests/playersrc/test_all.c" \
+  -o "$OUT/all"
+"$OUT/all"

@@ -4491,6 +4491,7 @@ int  player_src_row(int i, const char **name, const char **title, int *on, int *
 int  player_src_detail(int i, char *info, size_t cap, const char **addon, double *size) { if (i < 0 || i >= SR.n || SR.r[i].k != 3) return 0; const Stream *st = &P.srcs.g[SR.r[i].g].items[SR.r[i].i]; best_stream_info(st, info, cap); *addon = P.srcs.g[SR.r[i].g].name; *size = st->size; return 1; }
 const char *player_src_file(int i) { return i >= 0 && i < SR.n && SR.r[i].k == 3 ? P.srcs.g[SR.r[i].g].items[SR.r[i].i].filename : ""; }
 int  player_src_group(int i) { return i >= 0 && i < SR.n ? SR.r[i].g : -1; }
+const char *player_src_addon(int i) { int g = i >= 0 && i < SR.n && SR.r[i].k == 3 ? SR.r[i].g : -1; return g >= 0 && g < P.srcs.ng ? P.srcs.g[g].name : ""; }
 void player_src_pick(int i) { src_choose(i); } /* a tray or the delay card is up: the gestures wait */
 void player_back(void) { player_key(K_BACK, 1); player_key(K_BACK, 0); }
 #endif
