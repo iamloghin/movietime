@@ -13,6 +13,7 @@ typedef struct {
   double time_offset, duration;
   int watched, in_library;
   int times_watched, flagged_watched, completed;
+  double time_watched_delta_ms; /* active playback ms since the previous successful sync */
   char watch_status[16]; /* completed | in_progress | not_started */
   char updated_at[40];
   char subtitle_lang[24], subtitle_label[96], subtitle_source[16];
@@ -56,9 +57,13 @@ void mtsync_tick(void);
 void mtsync_sign_out(void);
 int  mtsync_disabled_take(void);                                     /* 1 once after a 403 while signed in */
 void mtsync_fill_device(MtHist *h);
+void mtsync_watch_add(double ms);          /* active playback only */
+double mtsync_watch_ms(void);
+void mtsync_watch_reset(void);
 
 typedef struct {
   char item_id[128], video_id[160], item_type[16], title[256];
+  int season, episode;
   char preferred[3][24]; int npref;
   char available[24][24]; int navail;
   int total_subtitles;

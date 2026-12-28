@@ -197,6 +197,7 @@ static void fill_nosub(NosubSnap *s, const char *vid) {
   snprintf(s->video_id, sizeof s->video_id, "%s", vid && vid[0] ? vid : ID());
   snprintf(s->item_type, sizeof s->item_type, "%s", D.p.it.type);
   snprintf(s->title, sizeof s->title, "%s", mname());
+  nosub_season_episode(s->video_id, &s->season, &s->episode);
   nosub_snap_from_streams(s, DS, nDS, dsDone);
 }
 static const char *imdb_of(char *buf, size_t cap);

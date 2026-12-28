@@ -36,5 +36,5 @@ void nosubui_st_leave(NosubUiSt *s) {
 }
 
 int nosubui_st_visible(const NosubUiSt *s, int on_detail, int player_open) {
-  return s && s->open && on_detail && !player_open;
+  return s && s->open && (on_detail || player_open);
 }

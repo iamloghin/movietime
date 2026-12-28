@@ -58,6 +58,8 @@
 #include "screens/pstudio.h"
 #include "core/contsync.h"
 #include "core/prefsubs.h"
+#include "core/nosubok.h"
+#include "screens/nosubui.h"
 #include "core/mtsync.h"
 #include "core/subsvad.h"
 #include "core/syncpass.h"
@@ -800,7 +802,7 @@ static void load_addon_subs(int n) { if (!P.type[0] || !P.vid[0] || P.isTrailer 
   SubQuery q; memset(&q, 0, sizeof q); snprintf(q.type, sizeof q.type, "%s", P.type); snprintf(q.vid, sizeof q.vid, "%s", P.vid); snprintf(q.url, sizeof q.url, "%s", P.url);
   snprintf(q.filename, sizeof q.filename, "%s", P.st.filename); snprintf(q.hash, sizeof q.hash, "%s", P.st.hash); q.size = P.st.size > 0 ? P.st.size : P.size; q.hashable = hashable(P.url);
   SubEntry *own = NULL; int nown = sb_stream_subs(&P.st, &own);
-  if (!P.nSubAddons && !nown) { free(own); return; } /* nobody to ask */
+  if (!P.nSubAddons && !nown) { free(own); P.adxLoading = 0; P.nAdx = 0; return; } /* nobody to ask: the list is empty, not still loading */
   P.adxLoading = 1; subs_find(&q, own, nown, on_adx, (void *)(uintptr_t)P.adxReq); free(own); }
 /* the file's subtitle tracks: read from the stream itself when it is a Matroska file (named, styled, delayed like the
    others: listed as soon as its head is read, their lines follow); else the ones the TV's pipeline reports, which it
@@ -865,6 +867,49 @@ static void mt_note_playback(int force) {
   { const char *rs = best_res_of(P.sname); snprintf(h.source_quality, sizeof h.source_quality, "%s", rs ? rs : ""); }
   mtsync_source_host(P.st.url[0] ? P.st.url : P.url, h.source_host, sizeof h.source_host);
   mtsync_fill_device(&h); mtsync_note_play(&h); mtsync_history_soon(force);
+}
+static NosubPlay nosubPlay;
+static void nosub_player_arm(void) {
+  if (P.isTrailer || live_title()) { nosub_play_reset(&nosubPlay); return; }
+  nosub_play_arm(&nosubPlay, P.id, P.vid[0] ? P.vid : P.id, now_());
+}
+static void nosub_player_tick(void) {
+  if (!P.open || P.closing || P.isTrailer || live_title() || !P.started) return;
+  if (!prefsubs_only() || prefsubs_count() < 1) return;
+  if (!nosubPlay.armed) nosub_player_arm();
+  const char *langs[64]; int nl = 0;
+  for (int i = 0; i < P.nEmb && nl < 64; i++) if (P.emb[i].lang[0]) langs[nl++] = P.emb[i].lang;
+  for (int i = 0; i < P.nExt && nl < 64; i++) if (P.ext[i].lang[0]) langs[nl++] = P.ext[i].lang;
+  for (int i = 0; i < P.nAdx && nl < 64; i++) if (P.adx[i].lang[0]) langs[nl++] = P.adx[i].lang;
+  SubEntry *own = NULL; int nown = sb_stream_subs(&P.st, &own);
+  for (int i = 0; i < nown && nl < 64; i++) if (own[i].lang[0]) langs[nl++] = own[i].lang;
+  int pref = nosub_any_preferred(langs, nl);
+  double elapsed = now_() - nosubPlay.t0;
+  int settled = nosub_lists_settled(P.extLoading, P.adxLoading, P.embKnown, elapsed);
+  int d = nosub_play_decide(&nosubPlay, pref, settled, now_());
+  if (d != 2) { free(own); return; }
+  NosubSnap s; nosub_snap_clear(&s);
+  snprintf(s.item_id, sizeof s.item_id, "%s", P.id);
+  snprintf(s.video_id, sizeof s.video_id, "%s", P.vid[0] ? P.vid : P.id);
+  snprintf(s.item_type, sizeof s.item_type, "%s", P.type[0] ? P.type : "movie");
+  snprintf(s.title, sizeof s.title, "%s", P.name);
+  s.season = P.season > 0 ? P.season : 0; s.episode = P.episode > 0 ? P.episode : 0;
+  if (!s.season && !s.episode) nosub_season_episode(s.video_id, &s.season, &s.episode);
+  nosub_snap_prefs(&s);
+  s.total_subtitles = P.nEmb + P.nExt + P.nAdx + nown;
+  for (int i = 0; i < P.nEmb; i++) nosub_snap_add_lang(&s, P.emb[i].lang);
+  for (int i = 0; i < P.nExt; i++) { nosub_snap_add_lang(&s, P.ext[i].lang); if (P.ext[i].addon[0]) nosub_snap_add_addon(&s, P.ext[i].addon); }
+  for (int i = 0; i < P.nAdx; i++) { nosub_snap_add_lang(&s, P.adx[i].lang); if (P.adx[i].addon[0]) nosub_snap_add_addon(&s, P.adx[i].addon); }
+  for (int i = 0; i < nown; i++) { nosub_snap_add_lang(&s, own[i].lang); if (own[i].addon[0]) nosub_snap_add_addon(&s, own[i].addon); }
+  free(own);
+  snprintf(s.source_addon, sizeof s.source_addon, "%s", P.saddon);
+  nosub_safe_name(P.sname, P.saddon, s.source_name, sizeof s.source_name);
+  s.lookup_failed = (P.extLoading || P.adxLoading || !P.embKnown) && elapsed >= NOSUB_SETTLE_S;
+  nosubui_log_missing(&s);
+  if (!nosubok_has(s.item_id)) {
+    if (!paused()) { video_pause(); save_progress(1); }
+    nosubui_over_player(&s);
+  }
 }
 /* a film time on the downloaded subtitle's own timeline (styled drawing): the sync applied undone; rate: its seconds per film second */
 static double sync_map(double t, double *rate) { if (SY.base && SY.nbase == P.ncues && SY.f > 0) { *rate = 1 / SY.f; return (t - SY.d) / SY.f; } *rate = 1; return t; }
@@ -2352,6 +2397,7 @@ static void start_video(void) {
   if (!P.isHls && !P.isTrailer && !strncmp(P.url, "http", 4)) { mkvWantCues = prev_enabled() && !P.isP2p && sp_may_make(); mkvWantPics = pics_always() || pics_lg(); /* (LG: read from the file too, so a conversion can draw them whatever the film carries) */ picWait = picConvWait = picPend = 0; /* (seek previews want the index even with no text track; never for a torrent on a TV) */
     mkv = mkv_open(P.url, P.startAt > 0 ? P.startAt : 0, P.isP2p); if (P.relay[0] && mkv) { hproxy_tap_set(P.relay, &relayTap, mkv); mkv_tap_expect(mkv); } } /* not Matroska: it gives up after one small read */
   load_ext_subs(0); load_addon_subs(0); load_emb_tracks();
+  nosub_player_arm();
 }
 static char nextAlt[SB_URL_MAX];
 void player_fallback(const char *url) { snprintf(nextAlt, sizeof nextAlt, "%s", url ? url : ""); }
@@ -2524,6 +2570,7 @@ void player_prepare(const char *type, const char *id, const char *vid, const cha
 void player_status(const char *text) { if (P.open && !P.closing) set_status(text); }
 void player_fail(const char *text) { if (P.open && !P.closing) fail(text); }
 void player_close(void) { close_player(0, 0); }
+void player_resume(void) { if (P.open && !P.closing && paused()) play_on(); }
 int  player_waiting(void) { return P.open && !P.closing && !P.started && !P.failed; }
 /* after a failure: the best of the other streams, behind the same art (the failed one is left out) */
 static void try_next(void) {
@@ -2635,7 +2682,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *pos = video_time(); *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
-static void finish_close(void) { mt_note_playback(1); contsync_reset(&CS); syncCont = 0; if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
+static void finish_close(void) { nosub_play_reset(&nosubPlay); nosubui_session_reset(); if (nosubui_open_p()) nosubui_cancel(); mt_note_playback(1); contsync_reset(&CS); syncCont = 0; if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
 static int closeNext, closeSim, closeArt; static double closeAt, closeT0; /* closeArt: closed on the loading screen (its line and words fade as the logo flies back) */
 /* what plays, for a crash report's context (core/crashrep.c reads the last such line): its kind, container, picture and
    sound, and torrent / HLS / direct / the phone's file; never a title or an address */
@@ -2905,6 +2952,9 @@ void player_tick(float dt) {
   hand_tick(dt);
   subs_pump(); /* subtitle files and lists, fetched on their own threads */
   if (!P.open) return; video_pump(); sync_tick(); contsync_tick_player(dt);
+  if (P.started && !P.closing && !P.isTrailer && !live_title() && video_state() == VID_PLAYING && !paused() && !video_settling() && P.seekT < 0 && dt > 0 && dt < 2)
+    mtsync_watch_add(dt * 1000.0);
+  nosub_player_tick();
   { static int mtStarted; static double mtAt;
     if (!P.open) mtStarted = 0;
     else if (P.started && P.live && !mtStarted) { VidTrack ts[4]; if (video_audio_tracks(ts, 4) > 0 || (P.curSub[0] && strcmp(P.curSub, "off"))) { mtStarted = 1; mt_note_playback(0); } }

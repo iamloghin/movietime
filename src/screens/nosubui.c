@@ -24,17 +24,19 @@
 #define MT_GN RGB(0x33, 0xBE, 0x61)
 
 static struct {
-  int from_streams;
+  int from_streams, over_player;
   NosubSnap snap;
   void (*go)(void);
   Screen *under;
   Tween in;
+  char posted[192];
 } U;
 
 static Screen scr;
 static NosubUiSt ST;
 
 static int on_detail(void) { return SCR == SCR_DETAIL; }
+static void open_popup(void);
 
 static void drop_overlay(void) {
   if (app_overlay == &scr) app_overlay = U.under;
@@ -50,18 +52,27 @@ static void close_it(void) {
 
 static void fill_device(MtSubMiss *e) {
   MtHist h; memset(&h, 0, sizeof h); mtsync_fill_device(&h);
-  snprintf(e->device_platform, sizeof e->device_platform, "%s", h.device_platform);
+  snprintf(e->device_platform, sizeof e->device_platform, "android_tv");
   snprintf(e->device_name, sizeof e->device_name, "%s", h.device_name);
   snprintf(e->app_version, sizeof e->app_version, "%s", h.app_version);
 }
 
+static void post_key(const NosubSnap *s, char *out, size_t cap) {
+  snprintf(out, cap, "%s|%s", s && s->item_id[0] ? s->item_id : "", s && s->video_id[0] ? s->video_id : "");
+}
+
 static void send_log(const NosubSnap *s, const char *action) {
   if (!s) return;
+  char key[192]; post_key(s, key, sizeof key);
+  if (key[0] && !strcmp(U.posted, key)) return;
+  if (key[0]) snprintf(U.posted, sizeof U.posted, "%s", key);
   MtSubMiss e; memset(&e, 0, sizeof e);
   snprintf(e.item_id, sizeof e.item_id, "%s", s->item_id);
   snprintf(e.video_id, sizeof e.video_id, "%s", s->video_id);
   snprintf(e.item_type, sizeof e.item_type, "%s", s->item_type);
   snprintf(e.title, sizeof e.title, "%s", s->title);
+  e.season = s->season; e.episode = s->episode;
+  if (!e.season && !e.episode) nosub_season_episode(s->video_id, &e.season, &e.episode);
   e.npref = s->npref; for (int i = 0; i < s->npref && i < 3; i++) snprintf(e.preferred[i], sizeof e.preferred[0], "%s", s->preferred[i]);
   e.navail = s->navail; for (int i = 0; i < s->navail && i < 24; i++) snprintf(e.available[i], sizeof e.available[0], "%s", s->available[i]);
   e.total_subtitles = s->total_subtitles;
@@ -85,6 +96,7 @@ static void add_sub_addons(NosubSnap *s) {
 }
 
 static void restore_play(void) {
+  if (U.over_player) { U.over_player = 0; player_close(); return; }
   if (U.from_streams && streams_open()) streams_close(0);
   U.from_streams = 0;
   detail_focus_play();
@@ -102,7 +114,26 @@ void nosubui_cancel(void) {
     nosubui_st_cancel(&ST);
   }
   close_it();
+  U.over_player = 0;
   ST.restore_play = 0;
+}
+
+void nosubui_session_reset(void) { U.posted[0] = 0; }
+
+void nosubui_log_missing(const NosubSnap *snap) {
+  if (!snap) return;
+  send_log(snap, nosubok_has(snap->item_id) ? "auto_bypassed_remembered" : "missing_preferred_subtitles");
+}
+
+void nosubui_over_player(const NosubSnap *snap) {
+  if (!snap || ST.open) return;
+  NosubSnap s = *snap;
+  add_sub_addons(&s);
+  char id[SB_ID]; nosubok_norm(s.item_id, id, sizeof id);
+  if (id[0]) snprintf(s.item_id, sizeof s.item_id, "%s", id);
+  if (!s.season && !s.episode) nosub_season_episode(s.video_id, &s.season, &s.episode);
+  U.snap = s; U.go = NULL; U.from_streams = 0; U.over_player = 1;
+  open_popup();
 }
 
 static void open_popup(void) {
@@ -122,7 +153,8 @@ int nosubui_before_play(const NosubSnap *snap, void (*go)(void), int from_stream
     send_log(&s, "auto_bypassed_remembered");
     return 1;
   }
-  U.snap = s; U.go = go; U.from_streams = from_streams;
+  if (!s.season && !s.episode) nosub_season_episode(s.video_id, &s.season, &s.episode);
+  U.snap = s; U.go = go; U.from_streams = from_streams; U.over_player = 0;
   open_popup();
   return 0;
 }
@@ -130,11 +162,13 @@ int nosubui_before_play(const NosubSnap *snap, void (*go)(void), int from_stream
 static void do_confirm(void) {
   void (*go)(void) = U.go;
   NosubSnap s = U.snap;
+  int over = U.over_player;
   nosubok_add(s.item_id);
   send_log(&s, "continued_without_subtitle");
   nosubui_st_confirm(&ST);
   close_it();
-  U.from_streams = 0;
+  U.from_streams = 0; U.over_player = 0;
+  if (over) { player_resume(); return; }
   if (go) go();
 }
 
@@ -183,6 +217,6 @@ static void draw(void) {
 static Screen scr = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL };
 
 void nosubui_tick(void) {
-  if ((ST.open || app_overlay == &scr) && (!on_detail() || player_open())) nosubui_cancel();
+  if ((ST.open || app_overlay == &scr) && !on_detail() && !player_open()) nosubui_cancel();
   else if (!ST.open && app_overlay == &scr) drop_overlay();
 }

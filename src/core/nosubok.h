@@ -10,6 +10,7 @@
 
 typedef struct {
   char item_id[SB_ID], video_id[SB_VID], item_type[16], title[256];
+  int season, episode; /* 0 when the title is not an episode */
   char preferred[3][24]; int npref;
   char available[NOSUB_LANG_MAX][24]; int navail;
   int total_subtitles;
@@ -18,7 +19,16 @@ typedef struct {
   int lookup_failed; /* stream / subtitle lookup failed or timed out */
 } NosubSnap;
 
-void nosubok_norm(const char *id, char *out, size_t cap); /* title id: tt123:1:2 -> tt123 */
+#define NOSUB_SETTLE_S 3.8
+
+typedef struct {
+  int armed, decided;
+  double t0;
+  char item_id[SB_ID], video_id[SB_VID];
+} NosubPlay;
+
+void nosubok_norm(const char *id, char *out, size_t cap); /* title id: tt123:1:2 -> tt123, tmdb:9:1:2 -> tmdb:9 */
+void nosub_season_episode(const char *video_id, int *season, int *episode);
 int  nosubok_has(const char *id);
 void nosubok_add(const char *id);
 int  nosubok_count(void);
@@ -36,4 +46,12 @@ void nosub_snap_add_addon(NosubSnap *s, const char *name);
 void nosub_snap_from_streams(NosubSnap *s, const Stream *ss, int n, int streams_done);
 void nosub_snap_from_stream(NosubSnap *s, const Stream *st);
 void nosub_snap_prefs(NosubSnap *s);
+void nosub_play_reset(NosubPlay *p);
+void nosub_play_arm(NosubPlay *p, const char *item_id, const char *video_id, double now);
+int  nosub_lists_settled(int ext_loading, int adx_loading, int emb_known, double elapsed);
+void nosub_lang_canon(const char *in, char *out, size_t cap); /* ro/ron -> rum, en -> eng */
+int  nosub_lang_preferred(const char *lang);
+int  nosub_any_preferred(const char *const *langs, int n);
+/* 0 still waiting, 1 a preferred subtitle is present, 2 missing once lists settle or the 3.8 s timer fires */
+int  nosub_play_decide(NosubPlay *p, int pref_hit, int lists_done, double now);
 #endif

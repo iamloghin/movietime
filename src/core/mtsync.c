@@ -20,6 +20,7 @@ const char *plat_device_model(void);
 static int applying, inflight, disabled, histPend;
 static double histAt, settingsAt;
 static MtHist lastPlay; static int havePlay;
+static double watchMs;
 static MtCb syncCb; static void *syncUd; static int syncReplace;
 
 int mtsync_norm_id(const char *in, char *out, size_t cap) {
@@ -457,6 +458,7 @@ cJSON *mtsync_history_item_json(const MtHist *h) {
     cJSON_AddBoolToObject(o, "completed", done);
     cJSON_AddNumberToObject(o, "times_watched", mtsync_times_watched(h));
     cJSON_AddBoolToObject(o, "flagged_watched", h->flagged_watched || done); }
+  cJSON_AddNumberToObject(o, "time_watched_delta_ms", h->time_watched_delta_ms > 0 ? h->time_watched_delta_ms : 0);
   cJSON_AddBoolToObject(o, "in_library", h->in_library);
   cJSON_AddStringToObject(o, "updated_at", h->updated_at[0] ? h->updated_at : "");
   char poster[512]; mtsync_strip_query(h->poster, poster, sizeof poster);
@@ -481,14 +483,20 @@ cJSON *mtsync_history_item_json(const MtHist *h) {
   return o;
 }
 
+void mtsync_watch_add(double ms) { if (ms > 0) watchMs += ms; }
+double mtsync_watch_ms(void) { return watchMs; }
+void mtsync_watch_reset(void) { watchMs = 0; }
+
 static void on_hist(int st, const unsigned char *b, size_t n, void *ud) {
   (void)b; (void)n; (void)ud;
-  if (st == 403 && mtsync_signed_in()) { mtsync_sign_out(); disabled = 1; }
+  if (st == 403 && mtsync_signed_in()) { mtsync_sign_out(); disabled = 1; return; }
+  if (st >= 200 && st < 300) watchMs = 0;
 }
 
 static void send_hist(void) {
   if (!mtsync_signed_in() || !havePlay) return;
   MtHist h = lastPlay; mtsync_fill_device(&h);
+  h.time_watched_delta_ms = watchMs;
   if (!h.updated_at[0]) iso_now(h.updated_at, sizeof h.updated_at);
   cJSON *item = mtsync_history_item_json(&h);
   cJSON *root = cJSON_CreateObject(); cJSON *arr = cJSON_CreateArray();
@@ -547,12 +555,17 @@ cJSON *mtsync_subtitle_missing_json(const MtSubMiss *e) {
   cJSON_AddStringToObject(o, "video_id", e->video_id);
   cJSON_AddStringToObject(o, "item_type", e->item_type);
   cJSON_AddStringToObject(o, "title", e->title);
+  cJSON_AddNumberToObject(o, "season", e->season);
+  cJSON_AddNumberToObject(o, "episode", e->episode);
   cJSON *pref = cJSON_CreateArray();
   for (int i = 0; i < e->npref && i < 3; i++) if (e->preferred[i][0]) cJSON_AddItemToArray(pref, cJSON_CreateString(e->preferred[i]));
   cJSON_AddItemToObject(o, "preferred_languages", pref);
   cJSON *av = cJSON_CreateArray();
   for (int i = 0; i < e->navail && i < 24; i++) if (e->available[i][0]) cJSON_AddItemToArray(av, cJSON_CreateString(e->available[i]));
   cJSON_AddItemToObject(o, "available_languages", av);
+  { cJSON *found = cJSON_CreateArray();
+    for (int i = 0; i < e->navail && i < 24; i++) if (e->available[i][0]) cJSON_AddItemToArray(found, cJSON_CreateString(e->available[i]));
+    cJSON_AddItemToObject(o, "found_languages", found); }
   cJSON_AddNumberToObject(o, "total_subtitles_returned", e->total_subtitles);
   cJSON *ad = cJSON_CreateArray();
   for (int i = 0; i < e->naddons && i < 16; i++) if (e->addons[i][0]) cJSON_AddItemToArray(ad, cJSON_CreateString(e->addons[i]));
@@ -562,7 +575,7 @@ cJSON *mtsync_subtitle_missing_json(const MtSubMiss *e) {
   cJSON_AddStringToObject(o, "source_name", src);
   cJSON_AddStringToObject(o, "reason", e->reason);
   cJSON_AddStringToObject(o, "action", e->action);
-  cJSON_AddStringToObject(o, "device_platform", e->device_platform[0] ? e->device_platform : "android-tv");
+  cJSON_AddStringToObject(o, "device_platform", e->device_platform[0] && strcmp(e->device_platform, "android-tv") ? e->device_platform : "android_tv");
   cJSON_AddStringToObject(o, "device_name", e->device_name);
   cJSON_AddStringToObject(o, "app_version", e->app_version);
   return o;
@@ -577,7 +590,7 @@ void mtsync_subtitle_missing(const MtSubMiss *e) {
   MtSubMiss x = *e;
   if (!x.device_platform[0] || !x.device_name[0] || !x.app_version[0]) {
     MtHist h; memset(&h, 0, sizeof h); mtsync_fill_device(&h);
-    if (!x.device_platform[0]) snprintf(x.device_platform, sizeof x.device_platform, "%s", h.device_platform);
+    if (!x.device_platform[0] || !strcmp(x.device_platform, "android-tv")) snprintf(x.device_platform, sizeof x.device_platform, "android_tv");
     if (!x.device_name[0]) snprintf(x.device_name, sizeof x.device_name, "%s", h.device_name);
     if (!x.app_version[0]) snprintf(x.app_version, sizeof x.app_version, "%s", h.app_version);
   }

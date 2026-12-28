@@ -60,10 +60,10 @@ unsigned net_send(const char *m, const char *u, const char *h, const void *b, si
   return 1;
 }
 unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
-  (void)cb; (void)ud;
   lastTimeout = 0; snprintf(lastMethod, sizeof lastMethod, "POST");
   snprintf(lastUrl, sizeof lastUrl, "%s", u ? u : "");
   snprintf(lastBody, sizeof lastBody, "%s", j ? j : "");
+  if (cb) cb(200, (const unsigned char *)"{}", 2, ud);
   return 1;
 }
 cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
@@ -124,6 +124,7 @@ int main(void) {
   ok(!strcmp(js_str(hj, "source_host", ""), "cdn.host"), "telemetry source_host sanitised");
   ok(!strchr(js_str(hj, "poster", ""), '?'), "telemetry poster query stripped");
   ok(!strcmp(js_str(hj, "device_platform", ""), "android-tv"), "device_platform android-tv");
+  ok(cJSON_GetObjectItemCaseSensitive(hj, "time_watched_delta_ms") != NULL, "history JSON has time_watched_delta_ms");
   ok(!strcmp(js_str(hj, "subtitle_sync_mode", ""), "Ref sub"), "subtitle_sync_mode Ref sub");
   cJSON *put = mtsync_settings_put_body();
   ok(js_arr(put, "preferred_subtitle_languages") != NULL, "settings PUT body has preferred languages");
@@ -165,11 +166,16 @@ int main(void) {
 
     snprintf(ids, sizeof ids, "ALEX01");
     lastUrl[0] = lastBody[0] = 0;
+    mtsync_watch_reset(); mtsync_watch_add(1500); mtsync_watch_add(250);
     mtsync_note_play(&w); mtsync_history_soon(1);
     ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/history/sync") != NULL, "Mark as Watched posts history/sync at once");
     ok(strstr(lastBody, "\"watch_status\":\"completed\"") != NULL, "immediate history/sync body has watch_status completed");
     ok(strstr(lastBody, "\"completed\":true") != NULL, "immediate history/sync body has completed true");
     ok(strstr(lastBody, "\"times_watched\":1") != NULL, "immediate history/sync body has times_watched");
+    ok(strstr(lastBody, "\"time_watched_delta_ms\":1750") != NULL, "history/sync body has active time_watched_delta_ms");
+    ok(mtsync_watch_ms() == 0, "successful history sync resets the watch-time accumulator");
+    lastBody[0] = 0; mtsync_history_soon(1);
+    ok(strstr(lastBody, "\"time_watched_delta_ms\":0") != NULL, "next history/sync starts from a zero delta");
 
     cJSON *rh = cJSON_Parse("{\"item_id\":\"tt9\",\"item_type\":\"movie\",\"name\":\"Marked\",\"time_offset\":0,\"duration\":0,\"watch_status\":\"completed\",\"completed\":true,\"times_watched\":1}");
     cJSON *rl = mtsync_history_to_lib_item(rh);
@@ -282,6 +288,7 @@ int main(void) {
     snprintf(e.video_id, sizeof e.video_id, "tt1234567:1:2");
     snprintf(e.item_type, sizeof e.item_type, "series");
     snprintf(e.title, sizeof e.title, "Show");
+    e.season = 1; e.episode = 2;
     snprintf(e.preferred[0], sizeof e.preferred[0], "ron"); snprintf(e.preferred[1], sizeof e.preferred[1], "rum"); e.npref = 2;
     snprintf(e.available[0], sizeof e.available[0], "eng"); snprintf(e.available[1], sizeof e.available[1], "spa"); e.navail = 2;
     e.total_subtitles = 4;
@@ -290,12 +297,15 @@ int main(void) {
     snprintf(e.source_name, sizeof e.source_name, "https://real-debrid.com/d/XX/a.mkv?token=zz");
     snprintf(e.reason, sizeof e.reason, "only_non_preferred_languages");
     snprintf(e.action, sizeof e.action, "continued_without_subtitle");
-    snprintf(e.device_platform, sizeof e.device_platform, "android-tv");
+    snprintf(e.device_platform, sizeof e.device_platform, "android_tv");
     snprintf(e.device_name, sizeof e.device_name, "SHIELD");
     snprintf(e.app_version, sizeof e.app_version, "1.2.1");
     cJSON *sj = mtsync_subtitle_missing_json(&e);
     ok(!strcmp(js_str(sj, "item_id", ""), "tt1234567"), "subtitle-missing item_id");
     ok(!strcmp(js_str(sj, "video_id", ""), "tt1234567:1:2"), "subtitle-missing video_id");
+    ok((int)js_num(sj, "season", 0) == 1 && (int)js_num(sj, "episode", 0) == 2, "subtitle-missing season and episode");
+    ok(!strcmp(js_str(sj, "device_platform", ""), "android_tv"), "subtitle-missing device_platform android_tv");
+    ok(cJSON_GetArraySize(js_arr(sj, "found_languages")) == 2, "subtitle-missing found_languages");
     ok(!strcmp(js_str(sj, "reason", ""), "only_non_preferred_languages"), "subtitle-missing reason");
     ok(!strcmp(js_str(sj, "action", ""), "continued_without_subtitle"), "subtitle-missing action");
     ok(cJSON_GetArraySize(js_arr(sj, "preferred_languages")) == 2, "subtitle-missing preferred_languages");
@@ -313,6 +323,29 @@ int main(void) {
     ok(lastTimeout == 5000, "subtitle-missing uses a 5 s timeout");
     ok(strstr(lastBody, "continued_without_subtitle") != NULL, "subtitle-missing body is sent without waiting");
     ok(!strstr(lastBody, "token="), "subtitle-missing POST body has no debrid token");
+
+    MtSubMiss z; memset(&z, 0, sizeof z);
+    snprintf(z.item_id, sizeof z.item_id, "tt7654321");
+    snprintf(z.video_id, sizeof z.video_id, "tt7654321:2:5");
+    snprintf(z.item_type, sizeof z.item_type, "series");
+    snprintf(z.title, sizeof z.title, "O saptamana nebuna");
+    z.season = 2; z.episode = 5;
+    snprintf(z.preferred[0], sizeof z.preferred[0], "rum"); snprintf(z.preferred[1], sizeof z.preferred[1], "eng"); z.npref = 2;
+    z.total_subtitles = 0;
+    snprintf(z.source_addon, sizeof z.source_addon, "torbox-fallback");
+    snprintf(z.source_name, sizeof z.source_name, "https://real-debrid.com/d/XX/ep.mkv?token=zz");
+    snprintf(z.reason, sizeof z.reason, "no_subtitles_returned");
+    snprintf(z.action, sizeof z.action, "missing_preferred_subtitles");
+    lastTimeout = 0; lastUrl[0] = lastBody[0] = 0;
+    mtsync_subtitle_missing(&z);
+    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/subtitle-missing") != NULL, "series episode with 0 subtitles posts subtitle-missing");
+    ok(lastTimeout == 5000, "series subtitle-missing uses a 5 s timeout");
+    ok(strstr(lastBody, "\"season\":2") && strstr(lastBody, "\"episode\":5"), "series subtitle-missing body has season and episode");
+    ok(strstr(lastBody, "\"found_languages\":[]") != NULL, "series subtitle-missing found_languages is empty");
+    ok(strstr(lastBody, "\"device_platform\":\"android_tv\"") != NULL, "series subtitle-missing device_platform is android_tv");
+    ok(strstr(lastBody, "torbox-fallback") != NULL, "series subtitle-missing keeps the source addon");
+    ok(!strstr(lastBody, "token=") && !strstr(lastBody, "real-debrid"), "series subtitle-missing sanitises the debrid source name");
+    ok(strstr(lastBody, "no_subtitles_returned") != NULL, "empty series subtitle response is logged");
   }
 
   cJSON_Delete(j); cJSON_Delete(plugins); cJSON_Delete(history); cJSON_Delete(addons); cJSON_Delete(lib); cJSON_Delete(hj); cJSON_Delete(put);

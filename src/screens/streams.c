@@ -156,6 +156,7 @@ static void play(int i) { const Stream *s = S.items[i]; if (!s) return;
     snprintf(snap.video_id, sizeof snap.video_id, "%s", S.vid);
     snprintf(snap.item_type, sizeof snap.item_type, "%s", S.type);
     snprintf(snap.title, sizeof snap.title, "%s", S.title);
+    nosub_season_episode(snap.video_id, &snap.season, &snap.episode);
     nosub_snap_from_stream(&snap, s);
     if (!nosubui_before_play(&snap, play_now, 1)) return;
   }

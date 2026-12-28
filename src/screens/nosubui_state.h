@@ -1,5 +1,5 @@
-/* "Continue without subtitles?" popup: open / focus / confirm / cancel. Never stays
-   visible off the detail screen or over the player. */
+/* "Continue without subtitles?" popup: open / focus / confirm / cancel.
+   Visible on the detail screen, and over the player once subtitle lists settle. */
 #ifndef SB_NOSUBUI_STATE_H
 #define SB_NOSUBUI_STATE_H
 

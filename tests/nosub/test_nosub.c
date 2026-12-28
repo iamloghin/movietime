@@ -63,6 +63,21 @@ int main(void) {
   ok(!strcmp(n, "tt1234567"), "episode id normalises to the title IMDb id");
   nosubok_norm("tt1234567", n, sizeof n);
   ok(!strcmp(n, "tt1234567"), "movie IMDb id stays as-is");
+  nosubok_norm("imdb:tt1234567:2:5", n, sizeof n);
+  ok(!strcmp(n, "tt1234567"), "imdb: episode id normalises to the title IMDb id");
+  nosubok_norm("tmdb:1399:2:5", n, sizeof n);
+  ok(!strcmp(n, "tmdb:1399"), "tmdb episode id normalises to the title id");
+  nosubok_norm("tmdb:1399", n, sizeof n);
+  ok(!strcmp(n, "tmdb:1399"), "tmdb movie id stays as-is");
+  { int se = 0, ep = 0; nosub_season_episode("tt1234567:2:5", &se, &ep);
+    ok(se == 2 && ep == 5, "series video id yields season and episode");
+    nosub_season_episode("tmdb:1399:1:1", &se, &ep);
+    ok(se == 1 && ep == 1, "tmdb episode id yields season and episode"); }
+  { char c[16]; nosub_lang_canon("ro", c, sizeof c); ok(!strcmp(c, "rum"), "ro normalises to rum");
+    nosub_lang_canon("ron", c, sizeof c); ok(!strcmp(c, "rum"), "ron normalises to rum");
+    nosub_lang_canon("en", c, sizeof c); ok(!strcmp(c, "eng"), "en normalises to eng");
+    ok(nosub_lang_preferred("ro") && nosub_lang_preferred("ron"), "Romanian aliases match preferred rum/ron");
+    ok(!nosub_lang_preferred("eng") && !nosub_lang_preferred("spa"), "non-preferred languages do not match"); }
 
   ok(!nosubok_has("tt1234567"), "unknown title is not on the allowlist");
   nosubok_add("tt1234567:1:2");
@@ -115,7 +130,8 @@ int main(void) {
   ok(s.open && s.focus == 0, "popup opens with Da, continuă focused");
   ok(nosubui_st_visible(&s, 1, 0), "popup renders on the detail screen");
   ok(!nosubui_st_visible(&s, 0, 0), "popup never renders off the detail screen");
-  ok(!nosubui_st_visible(&s, 1, 1), "popup never renders over the player");
+  ok(nosubui_st_visible(&s, 1, 1), "popup renders over the player on the detail screen");
+  ok(nosubui_st_visible(&s, 0, 1), "popup renders over the player from any entry point");
 
   nosubui_st_move(&s, 1);
   ok(s.focus == 1, "D-pad moves to Anulează");
@@ -147,6 +163,30 @@ int main(void) {
   /* Play stays conceptually enabled: missing subs never flip a disable flag here */
   only = 1; set_subs(st[0].url, langs, 2);
   ok(nosub_title_missing(st, 1, 1), "missing preferred subs is a confirm case, not a disable");
+
+  /* TV series episode: addon lists empty or timed out, zero preferred languages */
+  {
+    NosubPlay p; nosub_play_arm(&p, "tt7654321", "tt7654321:2:5", 10.0);
+    ok(nosub_play_decide(&p, 0, 0, 11.0) == 0, "series episode waits while subtitle lists are still loading");
+    ok(nosub_lists_settled(0, 0, 1, 0.4), "empty addon lists count as settled once embedded tracks are known");
+    ok(nosub_play_decide(&p, 0, 1, 11.2) == 2, "series episode with empty subtitle lists is missing after settle");
+    ok(nosub_play_decide(&p, 0, 1, 11.3) == 0, "missing decision fires once per playback of that episode");
+
+    nosub_play_arm(&p, "tt1111111", "tt1111111:1:1", 20.0);
+    ok(!nosub_lists_settled(1, 1, 0, 2.0), "still loading before the settle timer");
+    ok(nosub_lists_settled(1, 1, 0, 3.8), "settle timer fires at 3.8 s even if addons never answer");
+    ok(nosub_play_decide(&p, 0, 0, 23.9) == 2, "timeout with no subtitle response is treated as missing");
+
+    nosub_play_arm(&p, "tt2222222", "tt2222222:1:1", 30.0);
+    const char *hit[] = { "spa", "ron" };
+    ok(nosub_any_preferred(hit, 2), "embedded or external ron matches preferred languages");
+    ok(nosub_play_decide(&p, 1, 1, 30.2) == 1, "a preferred-language subtitle skips the missing popup");
+
+    nosub_play_arm(&p, "tmdb:1399", "tmdb:1399:2:5", 40.0);
+    ok(nosub_play_decide(&p, 0, 1, 40.1) == 2, "tmdb series episode with zero preferred subtitles is missing");
+    ok(!strcmp(nosub_reason(0, 0), "no_subtitles_returned"), "empty series response reason is no_subtitles_returned");
+    ok(!strcmp(nosub_reason(1, 0), "addon_error_or_timeout"), "timed-out series response reason is addon_error_or_timeout");
+  }
 
   if (fails) { fprintf(stderr, "%d failed\n", fails); return 1; }
   printf("all nosub popup/allowlist tests passed\n");

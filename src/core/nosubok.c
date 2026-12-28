@@ -11,12 +11,45 @@
 #define NOSUB_KEY "nosubOkIds"
 #define NOSUB_CAP 256
 
+static int all_digits(const char *s) {
+  if (!s || !*s) return 0;
+  for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+  return 1;
+}
+
 void nosubok_norm(const char *id, char *out, size_t cap) {
   if (!out || !cap) return;
   out[0] = 0;
   if (!id || !*id) return;
+  if (!strncmp(id, "imdb:", 5)) id += 5;
   snprintf(out, cap, "%s", id);
-  if (!strncmp(out, "tt", 2)) { char *c = strchr(out, ':'); if (c) *c = 0; }
+  /* episode ids: tt123:2:5, tmdb:99:2:5, tt123:2 -> the title */
+  if (!strncmp(out, "tt", 2)) { char *c = strchr(out, ':'); if (c) *c = 0; return; }
+  char *last = strrchr(out, ':');
+  if (!last || last == out || !all_digits(last + 1)) return;
+  char *prev = last - 1;
+  while (prev > out && *prev != ':') prev--;
+  if (*prev != ':' || prev == out) return;
+  char mid[16]; size_t n = (size_t)(last - (prev + 1));
+  if (!n || n >= sizeof mid) return;
+  memcpy(mid, prev + 1, n); mid[n] = 0;
+  if (all_digits(mid)) *prev = 0; /* tmdb:99:2:5 -> tmdb:99 */
+}
+
+void nosub_season_episode(const char *video_id, int *season, int *episode) {
+  if (season) *season = 0;
+  if (episode) *episode = 0;
+  if (!video_id || !*video_id) return;
+  const char *c = strrchr(video_id, ':');
+  if (!c || c == video_id || !all_digits(c + 1)) return;
+  const char *p = c - 1;
+  while (p > video_id && *p != ':') p--;
+  if (*p == ':' && p + 1 < c) {
+    char mid[16]; size_t n = (size_t)(c - (p + 1)); if (n >= sizeof mid) return;
+    memcpy(mid, p + 1, n); mid[n] = 0;
+    if (all_digits(mid)) { if (season) *season = atoi(mid); if (episode) *episode = atoi(c + 1); return; }
+  }
+  if (episode) *episode = atoi(c + 1);
 }
 
 static cJSON *load_arr(void) {
@@ -146,4 +179,62 @@ void nosub_snap_from_stream(NosubSnap *s, const Stream *st) {
   take_subs(s, st);
   snprintf(s->source_addon, sizeof s->source_addon, "%s", st->addon);
   nosub_safe_name(st->name, st->addon, s->source_name, sizeof s->source_name);
+}
+
+void nosub_lang_canon(const char *in, char *out, size_t cap) {
+  if (!out || !cap) return;
+  out[0] = 0;
+  if (!in || !*in) return;
+  size_t n = 0;
+  for (; in[n] && in[n] != '-' && in[n] != '_' && n + 1 < cap && n < 15; n++) {
+    char c = in[n];
+    out[n] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : c;
+  }
+  out[n] = 0;
+  if (!strcmp(out, "ro") || !strcmp(out, "ron")) snprintf(out, cap, "rum");
+  else if (!strcmp(out, "en")) snprintf(out, cap, "eng");
+}
+
+int nosub_lang_preferred(const char *lang) {
+  if (!lang || !*lang || !prefsubs_only()) return 0;
+  if (prefsubs_ok(lang)) return 1;
+  char a[16]; nosub_lang_canon(lang, a, sizeof a);
+  prefsubs_ensure();
+  for (int i = 0; i < 3; i++) {
+    const char *p = prefsubs_at(i);
+    char b[16];
+    if (!p || !p[0]) continue;
+    nosub_lang_canon(p, b, sizeof b);
+    if (a[0] && !strcmp(a, b)) return 1;
+  }
+  return 0;
+}
+
+int nosub_any_preferred(const char *const *langs, int n) {
+  if (!langs || n <= 0) return 0;
+  for (int i = 0; i < n; i++) if (nosub_lang_preferred(langs[i])) return 1;
+  return 0;
+}
+
+void nosub_play_reset(NosubPlay *p) { if (p) memset(p, 0, sizeof *p); }
+
+void nosub_play_arm(NosubPlay *p, const char *item_id, const char *video_id, double now) {
+  if (!p) return;
+  nosub_play_reset(p);
+  p->armed = 1; p->t0 = now;
+  snprintf(p->item_id, sizeof p->item_id, "%s", item_id ? item_id : "");
+  snprintf(p->video_id, sizeof p->video_id, "%s", video_id ? video_id : "");
+}
+
+int nosub_lists_settled(int ext_loading, int adx_loading, int emb_known, double elapsed) {
+  if (elapsed >= NOSUB_SETTLE_S) return 1;
+  return !ext_loading && !adx_loading && emb_known;
+}
+
+int nosub_play_decide(NosubPlay *p, int pref_hit, int lists_done, double now) {
+  if (!p || !p->armed || p->decided) return 0;
+  if (pref_hit) { p->decided = 1; return 1; }
+  if (!lists_done && now - p->t0 < NOSUB_SETTLE_S) return 0;
+  p->decided = 1;
+  return 2;
 }
