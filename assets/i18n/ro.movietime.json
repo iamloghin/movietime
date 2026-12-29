@@ -10,5 +10,19 @@
   "În cinema": "În cinema",
   "Vrei să continui fără subtitrare?": "Vrei să continui fără subtitrare?",
   "Da, continuă": "Da, continuă",
-  "Anulează": "Anulează"
+  "Anulează": "Anulează",
+  "Source code": "Cod sursă",
+  "Scan with your phone to open the source": "Scanați cu telefonul pentru a deschide sursa",
+  "Version, updates, logs and source": "Versiune, actualizări, jurnale și sursă",
+  "Profile": "Profil",
+  "Name, avatar and profile ID": "Nume, avatar și ID profil",
+  "User profile ID": "ID profil utilizator",
+  "Display name": "Nume afișat",
+  "Avatar": "Avatar",
+  "Remove avatar": "Elimină avatarul",
+  "Photo": "Fotografie",
+  "None": "Niciunul",
+  "Profile saved": "Profilul a fost salvat",
+  "Could not save the profile": "Profilul nu a putut fi salvat",
+  "The name must be 1 to 32 characters": "Numele trebuie să aibă între 1 și 32 de caractere"
 }

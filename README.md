@@ -64,9 +64,9 @@ Trakt is optional. You link it with a code and the sign-in stays on the TV. Whil
 MovieTime uses Trakt but is not endorsed or certified by Trakt.
 
 ## Support
-- <img src="docs/heart.svg" height="18" align="top"> Support the project / Request a feature: [Ko-fi](https://ko-fi.com/simussu) <img src="docs/heart.svg" height="18" align="top">
 - <img src="docs/discord.svg" height="18" align="top"> [Discord](https://discord.gg/SJEtyV3kW6)
 - Report bugs/issues: [stremio-origin/tizen/issues](https://github.com/stremio-origin/tizen/issues)
+- Source: [stremio-origin/tizen](https://github.com/stremio-origin/tizen)
 
 ## Credits
 - Interface sounds: [Interface Sounds](https://kenney.nl/assets/interface-sounds) by Kenney (CC0).

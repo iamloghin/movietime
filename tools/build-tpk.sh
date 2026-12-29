@@ -19,7 +19,10 @@ fi
 python3 "$ROOT/tools/tizen-libcheck.py" "$ROOT/build/tizen/libstremioorigin.so.stripped" # (what it asks of the TV: every Tizen from 4.0)
 
 echo "=== [3/5] Staging assets and native binaries for TPK packaging ==="
-mkdir -p "$ROOT/tizentv/lib" "$ROOT/tizentv/res/art" "$ROOT/tizentv/shared/res" "$ROOT/dist"
+mkdir -p "$ROOT/tizentv/lib" "$ROOT/tizentv/shared/res" "$ROOT/dist"
+# Staging keeps the previous copy. Wipe it so deleted assets (support translations and the like) cannot ship again.
+rm -rf "$ROOT/tizentv/res/art"
+mkdir -p "$ROOT/tizentv/res/art"
 cp "$ROOT/build/tizen/libstremioorigin.so.stripped" "$ROOT/tizentv/lib/libstremioorigin.so"
 cp "$ROOT/build/tizen/libstremioorigin.so.stripped" "$ROOT/tizentv/res/libstremioorigin.so"
 cp -R "$ROOT/assets"/* "$ROOT/tizentv/res/art/"
