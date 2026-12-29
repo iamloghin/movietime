@@ -1,0 +1,59 @@
+name: Publish MovieTime rating badge test packages
+on:
+  push:
+    branches: [ci/publish-badge-test-1]
+    paths: [.github/workflows/publish-badge-test.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: movietime-badge-test-1
+jobs:
+  publish:
+    if: github.repository == 'iamloghin/movietime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the four original archives and publish raw packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: iamloghin/movietime
+          TAG: tv-badges-test-1
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir assets
+          package() {
+            local archive="$1.zip" file="$2"
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$archive"
+            echo "$3  $archive" | sha256sum --check
+            test "$(unzip -Z1 "$archive")" = "$file"
+            unzip -p "$archive" "$file" > "assets/$file"
+            test -s "assets/$file"
+          }
+          package 18157915177 movietime-android-test.apk a67bd681902a5871ffc3ede118290c68629d07e9e2882b1690c9cec64bbd99a1
+          package 18156133188 movietime-androidtv-test.apk b113a197ee5b1529c7bb745fa7daef995090f632c2fbe5fbb7021f55cbad77e4
+          package 18157377526 movietime-tizen-test.tpk 34fdf0cd8a2d6d9aa70a262e309db813a4659d34d1ee4213bffde42cdeae4664
+          package 18156453968 movietime-webos-test.ipk 94bd3eb56905a2865716b293508f9479b58f95e3fcdeeef0132b00601cf65aaf
+          (cd assets && sha256sum movietime-* > SHA256SUMS)
+          cat > notes.md <<'END'
+          **Test builds only.** The TV apps now use the Android phone's rating colors and provider marks on posters and title details. The Android phone package is included for comparison.
+
+          Download the package for your device directly from Assets.
+
+          | Device | File |
+          | --- | --- |
+          | Android TV | movietime-androidtv-test.apk |
+          | Android phone | movietime-android-test.apk |
+          | Samsung Tizen | movietime-tizen-test.tpk |
+          | LG webOS | movietime-webos-test.ipk |
+
+          These builds have not been tested on physical devices. Use a spare device. Keep your working installation and back up your data. Android uses temporary debug signing and Samsung uses a temporary developer certificate. These signatures may prevent in-place updates or installation. Removing an app can erase local data.
+
+          No private service keys or optional torrent engines are bundled. Phone downloads, some video conversion and preview features, and DTS audio on LG and Samsung may be unavailable.
+
+          MovieTime is derived from Stremio Origin. Client source and notices are included in this GPL-3.0 repository. The builds used the same client sources with different CI revisions. See [Android](https://github.com/iamloghin/movietime/actions/runs/52549951173), [Samsung](https://github.com/iamloghin/movietime/actions/runs/52550617944) and [LG](https://github.com/iamloghin/movietime/actions/runs/52549683191).
+          END
+          gh release create "$TAG" assets/* --target 0c8c534a1b422b9629000e080e40bc3a387e47b2 --prerelease --latest=false --title "MovieTime · TV rating badges · Test 1" --notes-file notes.md
+          gh release view "$TAG" --json isDraft,isPrerelease,url,assets --jq '{url,isDraft,isPrerelease,files:[.assets[]|{name,size,state,digest}]}'
+          cat assets/SHA256SUMS
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name
