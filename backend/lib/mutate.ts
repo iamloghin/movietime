@@ -1,4 +1,5 @@
 import { asBool, asNumber, asString, pick } from "./http";
+import { publicRatingSources, settingsRatingSources, validRatingSources } from "./rating-sources";
 import { newId, nowIso } from "./db";
 import type { Database, HistoryItem, Plugin, Settings } from "./types";
 import { parseSeasonEpisode, sanitizeExtra, sanitizeHost, sanitizeUrlField } from "./telemetry";
@@ -83,6 +84,15 @@ export function mergeSettings(current: Settings, body: unknown): Settings {
 
   const hw = pick<unknown>(src, "hardware_decoding", "hardwareDecoding");
   if (hw !== undefined) next.hardware_decoding = asBool(hw, current.hardware_decoding);
+
+  const ratingSources = settingsRatingSources(body);
+  if (ratingSources.present) {
+    next.rating_sources = validRatingSources(ratingSources.value)
+      ? [...ratingSources.value]
+      : publicRatingSources(current.rating_sources);
+  } else {
+    next.rating_sources = publicRatingSources(current.rating_sources);
+  }
 
   const extra = pick<unknown>(src, "extra_settings", "extraSettings");
   if (extra && typeof extra === "object" && !Array.isArray(extra)) {
@@ -383,7 +393,7 @@ export function dumpSql(db: Database): string {
   }
   for (const s of db.settings) {
     lines.push(
-      "INSERT INTO profile_settings (user_profile_id, interface_language, preferred_subtitle_languages, only_preferred_subtitles, continuous_subtitle_autosync, default_audio_language, subtitles_size, subtitles_offset, subtitles_text_color, subtitles_background_color, subtitles_outline_color, subtitles_bold, subtitles_background_enabled, subtitles_background_style, subtitles_background_opacity, autoplay_next, binge_watching, hardware_decoding, extra_settings, updated_at) VALUES (" +
+      "INSERT INTO profile_settings (user_profile_id, interface_language, preferred_subtitle_languages, only_preferred_subtitles, continuous_subtitle_autosync, default_audio_language, subtitles_size, subtitles_offset, subtitles_text_color, subtitles_background_color, subtitles_outline_color, subtitles_bold, subtitles_background_enabled, subtitles_background_style, subtitles_background_opacity, autoplay_next, binge_watching, hardware_decoding, rating_sources, extra_settings, updated_at) VALUES (" +
         [
           sqlLiteral(s.user_profile_id),
           sqlLiteral(s.interface_language),
@@ -403,6 +413,7 @@ export function dumpSql(db: Database): string {
           sqlLiteral(s.autoplay_next),
           sqlLiteral(s.binge_watching),
           sqlLiteral(s.hardware_decoding),
+          sqlLiteral(JSON.stringify(publicRatingSources(s.rating_sources))),
           sqlLiteral(JSON.stringify(s.extra_settings ?? {})),
           sqlLiteral(s.updated_at),
         ].join(", ") +

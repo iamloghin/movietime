@@ -6,6 +6,7 @@ import { MAX_MISSING_SUBTITLE_EVENTS } from "@/lib/missing-subtitles";
 import { applyWatchStatus } from "@/lib/watch-status";
 import { validateAvatar } from "@/lib/profile-avatar";
 import { defaultSettings } from "@/lib/db";
+import { RATING_SOURCES_ERROR, settingsRatingSources, validRatingSources } from "@/lib/rating-sources";
 import { mergeSettings } from "@/lib/mutate";
 
 export const dynamic = "force-dynamic";
@@ -46,6 +47,25 @@ export async function POST(req: Request) {
   if (!incoming.profiles.length && !incoming.settings.length && !incoming.plugins.length && !incoming.history.length && !incomingMissing.length) {
     return json({ error: "Backup contains no profiles, settings, plugins, or history" }, 400);
   }
+
+  for (const s of asArray<Settings>(backup.settings)) {
+    if (!s || typeof s !== "object") continue;
+    const raw = s as unknown as Record<string, unknown>;
+    if (raw.rating_sources == null && raw.ratingSources == null) {
+      delete raw.rating_sources;
+      delete raw.ratingSources;
+      continue;
+    }
+    if (typeof raw.rating_sources === "string") {
+      try { raw.rating_sources = JSON.parse(raw.rating_sources); } catch { return json({ error: RATING_SOURCES_ERROR }, 400); }
+    }
+    const checked = settingsRatingSources(raw);
+    if (checked.present && !validRatingSources(checked.value)) return json({ error: RATING_SOURCES_ERROR }, 400);
+  }
+  incoming.settings = asArray<Settings>(backup.settings).map((s) => {
+    if (!s || typeof s !== "object") return s;
+    return mergeSettings({ ...defaultSettings(String(s.user_profile_id ?? "")), ...s }, s);
+  });
 
   for (const p of incoming.profiles) {
     if (!p || typeof p !== "object") return json({ error: "Invalid profile in backup" }, 400);
@@ -103,6 +123,10 @@ export async function POST(req: Request) {
         if (i >= 0) db.history[i] = h;
         else db.history.push(h);
       }
+    }
+    if (mode === "replace") {
+      const retained = new Set(db.profiles.map((p) => String(p.user_profile_id).toUpperCase()));
+      db.profile_secrets = (db.profile_secrets ?? []).filter((s) => retained.has(s.profile_id.toUpperCase()));
     }
     if (mode !== "replace") {
       if (!Array.isArray(db.missing_subtitle_events)) db.missing_subtitle_events = [];

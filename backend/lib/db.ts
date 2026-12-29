@@ -1,4 +1,5 @@
 import { applyWatchStatus } from "./watch-status";
+import { defaultRatingSources } from "./rating-sources";
 import { get, put } from "@vercel/blob";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -47,6 +48,7 @@ export function defaultSettings(userProfileId: string, at = nowIso()): Settings 
     autoplay_next: true,
     binge_watching: true,
     hardware_decoding: true,
+    rating_sources: defaultRatingSources(),
     extra_settings: {},
     updated_at: at,
   };
@@ -107,6 +109,9 @@ function normalizeDb(raw: unknown): Database {
     plugins: Array.isArray(obj.plugins) ? obj.plugins : [],
     history: Array.isArray(obj.history) ? (obj.history as HistoryItem[]).map((h) => (h && typeof h === "object" ? applyWatchStatus(h) : h)) : [],
     missing_subtitle_events: Array.isArray(obj.missing_subtitle_events) ? obj.missing_subtitle_events : [],
+    profile_secrets: Array.isArray(obj.profile_secrets) ? obj.profile_secrets : [],
+    refract_id_map: obj.refract_id_map && typeof obj.refract_id_map === "object" && !Array.isArray(obj.refract_id_map) ? obj.refract_id_map : {},
+    refract_sync: obj.refract_sync && typeof obj.refract_sync === "object" && !Array.isArray(obj.refract_sync) ? obj.refract_sync : {},
   };
 }
 

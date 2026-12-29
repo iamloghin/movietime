@@ -1,6 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import ProfileSecretsPanel from "./profile-secrets-panel";
+import RefractSyncPanel from "./refract-sync-panel";
+import { defaultRatingSources, RATING_SOURCE_LABELS } from "../lib/rating-sources";
 
 type Avatar = { kind: "preset"; id: string } | { kind: "image"; data_url: string } | null;
 
@@ -44,6 +47,7 @@ type Settings = {
   autoplay_next: boolean;
   binge_watching: boolean;
   hardware_decoding: boolean;
+  rating_sources?: string[];
   extra_settings: Record<string, unknown>;
 };
 
@@ -1049,6 +1053,10 @@ export default function AdminPanel() {
 
           {tab === "profile" && detail ? subtitleAppearanceCard(detail.settings, true) : null}
 
+          {tab === "profile" && detail ? <ProfileSecretsPanel key={detail.profile.user_profile_id} profileId={detail.profile.user_profile_id} /> : null}
+
+          {tab === "profile" && detail ? <RefractSyncPanel key={"refract-" + detail.profile.user_profile_id} profileId={detail.profile.user_profile_id} /> : null}
+
           {tab === "profile" && detail ? (
             <section className="card torbox-card">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -1194,6 +1202,38 @@ export default function AdminPanel() {
                 <input type="checkbox" checked={detail.settings.hardware_decoding} onChange={(e) => setDetail({ ...detail, settings: { ...detail.settings, hardware_decoding: e.target.checked } })} />
                 Hardware decoding
               </label>
+              <fieldset style={{ marginTop: 18, border: "1px solid #444", borderRadius: 8, padding: 12 }}>
+                <legend>Rating sources</legend>
+                <p style={{ marginTop: 0, opacity: 0.75 }}>Selected ratings appear in this order on posters and Details.</p>
+                {(() => {
+                  const selected = detail.settings.rating_sources ?? defaultRatingSources();
+                  const setSources = (next: string[]) => setDetail({ ...detail, settings: { ...detail.settings, rating_sources: next } });
+                  const move = (index: number, dir: number) => {
+                    const next = [...selected];
+                    const target = index + dir;
+                    if (target < 0 || target >= next.length) return;
+                    [next[index], next[target]] = [next[target], next[index]];
+                    setSources(next);
+                  };
+                  const all = [...selected, ...Object.keys(RATING_SOURCE_LABELS).filter((s) => !selected.includes(s))];
+                  return all.map((source) => {
+                    const index = selected.indexOf(source);
+                    return (
+                      <div key={source} style={{ display: "flex", alignItems: "center", gap: 8, margin: "4px 0" }}>
+                        <label className="toggle" style={{ flex: 1 }}>
+                          <input type="checkbox" checked={index >= 0} onChange={(e) => setSources(e.target.checked ? [...selected, source] : selected.filter((s) => s !== source))} />
+                          {index >= 0 ? (index + 1) + ". " : ""}{RATING_SOURCE_LABELS[source as keyof typeof RATING_SOURCE_LABELS] ?? source}
+                        </label>
+                        {index >= 0 ? <>
+                          <button type="button" className="btn" aria-label={"Move " + source + " up"} disabled={index === 0} onClick={() => move(index, -1)}>↑</button>
+                          <button type="button" className="btn" aria-label={"Move " + source + " down"} disabled={index === selected.length - 1} onClick={() => move(index, 1)}>↓</button>
+                        </> : null}
+                      </div>
+                    );
+                  });
+                })()}
+              </fieldset>
+
               <h3 style={{ marginTop: 18 }}>Subtitle Appearance</h3>
               {subtitlePreview(detail.settings)}
               <div className="grid2">

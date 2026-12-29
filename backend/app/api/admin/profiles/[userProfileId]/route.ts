@@ -1,3 +1,4 @@
+import { parseRefractFlag } from "@/lib/refract-sync";
 import { isAdmin } from "@/lib/auth";
 import { canonicalId, findProfile, historyFor, nowIso, pluginsFor, readDb, settingsFor, updateDb } from "@/lib/db";
 import { asBool, asString, json, options, pick, readJson } from "@/lib/http";
@@ -5,6 +6,7 @@ import { publicHistory, publicPlugin, publicProfile, publicSettings } from "@/li
 import { applyWatchStatus } from "@/lib/watch-status";
 import { torboxStatus } from "@/lib/torbox-fallback";
 import { validateAvatar, validateDisplayName } from "@/lib/profile-avatar";
+import { RATING_SOURCES_ERROR, settingsRatingSources, validRatingSources } from "@/lib/rating-sources";
 
 export const dynamic = "force-dynamic";
 
@@ -23,7 +25,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ userProfileId: 
   const profile = findProfile(db, userProfileId);
   if (!profile) return json({ error: "Profile not found" }, 404);
   return json({
-    profile: publicProfile(profile),
+    profile: publicProfile(profile, settingsFor(db, profile.user_profile_id), db),
     settings: publicSettings(settingsFor(db, profile.user_profile_id)),
     plugins: pluginsFor(db, profile.user_profile_id).map(publicPlugin),
     history: historyFor(db, profile.user_profile_id).map(publicHistory),
@@ -44,6 +46,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId
   const result = await updateDb((db) => {
     const profile = findProfile(db, userProfileId);
     if (!profile) return null;
+    const ratingSources = settingsRatingSources(body);
+    if (ratingSources.present && !validRatingSources(ratingSources.value)) {
+      return { error: RATING_SOURCES_ERROR, status: 400 };
+    }
+    const refractFlag = parseRefractFlag(body);
+    if (refractFlag.error) return { error: refractFlag.error, status: 400 };
     const name = pick<unknown>(body, "display_name", "displayName");
     const avatar = Object.prototype.hasOwnProperty.call(body, "avatar") ? validateAvatar(body.avatar) : null;
     if (avatar && !avatar.ok) return { error: avatar.error, status: avatar.status };
@@ -54,6 +62,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId
       profile.display_name = checked.value;
     }
     if (avatar && avatar.ok) profile.avatar = avatar.value;
+    if (refractFlag.present) profile.refract_sync_enabled = refractFlag.value;
     const notes = pick<unknown>(body, "notes");
     if (notes !== undefined) profile.notes = asString(notes);
     const active = pick<unknown>(body, "is_active", "isActive");
@@ -61,7 +70,12 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId
     const edits = pick<unknown>(body, "allow_user_plugin_edits", "allowUserPluginEdits");
     if (edits !== undefined) profile.allow_user_plugin_edits = asBool(edits, profile.allow_user_plugin_edits);
     profile.updated_at = nowIso();
-    return publicProfile(profile);
+    const settings = settingsFor(db, profile.user_profile_id);
+    if (ratingSources.present && validRatingSources(ratingSources.value)) {
+      settings.rating_sources = [...ratingSources.value];
+      settings.updated_at = profile.updated_at;
+    }
+    return publicProfile(profile, settings, db);
   });
   if (!result) return json({ error: "Profile not found" }, 404);
   if ("error" in result) return json({ error: result.error }, result.status);
@@ -78,6 +92,8 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ userProfileI
     db.settings = db.settings.filter((p) => p.user_profile_id.toUpperCase() !== id);
     db.plugins = db.plugins.filter((p) => p.user_profile_id.toUpperCase() !== id);
     db.history = db.history.filter((p) => p.user_profile_id.toUpperCase() !== id);
+    db.profile_secrets = (db.profile_secrets ?? []).filter((s) => s.profile_id.toUpperCase() !== id);
+    if (db.refract_sync) delete db.refract_sync[id];
     db.missing_subtitle_events = (db.missing_subtitle_events ?? []).filter((e) => e.user_profile_id.toUpperCase() !== id);
     return db.profiles.length !== before;
   });

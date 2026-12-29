@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS profiles (
   updated_at TEXT NOT NULL,
   last_seen_at TEXT,
   torbox_api_key TEXT,
-  torbox_addon_token TEXT
+  torbox_addon_token TEXT,
+  refract_sync_enabled INTEGER DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS profile_settings (
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS profile_settings (
   autoplay_next INTEGER NOT NULL DEFAULT 1,
   binge_watching INTEGER NOT NULL DEFAULT 1,
   hardware_decoding INTEGER NOT NULL DEFAULT 1,
+  rating_sources TEXT,
   extra_settings TEXT NOT NULL DEFAULT '{}',
   updated_at TEXT NOT NULL
 );
@@ -109,4 +111,37 @@ CREATE TABLE IF NOT EXISTS watch_history (
   explicit_unwatched INTEGER,
   time_watched_ms INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (user_profile_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS profile_secrets (
+  profile_id TEXT NOT NULL REFERENCES profiles(user_profile_id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  ciphertext TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (profile_id, provider)
+);
+
+CREATE TABLE IF NOT EXISTS refract_id_map (
+  map_key TEXT PRIMARY KEY,
+  refract_id TEXT,
+  at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS refract_sync_status (
+  user_profile_id TEXT PRIMARY KEY REFERENCES profiles(user_profile_id) ON DELETE CASCADE,
+  last_run_at TEXT,
+  last_success_at TEXT,
+  last_error_at TEXT,
+  last_error_code TEXT,
+  movies_logged INTEGER NOT NULL DEFAULT 0,
+  movies_duplicate INTEGER NOT NULL DEFAULT 0,
+  episodes_marked INTEGER NOT NULL DEFAULT 0,
+  progress_sent INTEGER NOT NULL DEFAULT 0,
+  unresolved INTEGER NOT NULL DEFAULT 0,
+  failed INTEGER NOT NULL DEFAULT 0,
+  last_backfill_at TEXT,
+  last_backfill TEXT,
+  titles TEXT NOT NULL DEFAULT '{}'
 );

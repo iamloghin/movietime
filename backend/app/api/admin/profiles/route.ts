@@ -26,7 +26,7 @@ export async function GET(req: Request) {
     .slice()
     .sort((a, b) => a.user_profile_id.localeCompare(b.user_profile_id))
     .map((p) => ({
-      ...publicProfile(p),
+      ...publicProfile(p, db.settings.find((s) => s.user_profile_id.toUpperCase() === p.user_profile_id.toUpperCase())),
       plugin_count: pluginsFor(db, p.user_profile_id).length,
       history_count: db.history.filter((h) => h.user_profile_id === p.user_profile_id).length,
     }));

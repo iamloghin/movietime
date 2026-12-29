@@ -1,6 +1,7 @@
 import { isAdmin } from "@/lib/auth";
 import { findProfile, settingsFor, updateDb } from "@/lib/db";
 import { json, options, readJson } from "@/lib/http";
+import { RATING_SOURCES_ERROR, settingsRatingSources, validRatingSources } from "@/lib/rating-sources";
 import { mergeSettings } from "@/lib/mutate";
 import { publicSettings } from "@/lib/serialize";
 
@@ -12,6 +13,10 @@ export async function PUT(req: Request, ctx: { params: Promise<{ userProfileId: 
   const { userProfileId } = await ctx.params;
   let body: unknown = {};
   try { body = await readJson(req); } catch { return json({ error: "Invalid JSON" }, 400); }
+  const ratingSources = settingsRatingSources(body);
+  if (ratingSources.present && !validRatingSources(ratingSources.value)) {
+    return json({ error: RATING_SOURCES_ERROR }, 400);
+  }
   const result = await updateDb((db) => {
     const profile = findProfile(db, userProfileId);
     if (!profile) return null;

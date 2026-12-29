@@ -1,10 +1,26 @@
-import type { HistoryItem, Plugin, Profile, Settings } from "./types";
+import type { Database, HistoryItem, Plugin, Profile, Settings } from "./types";
 import { sanitizeExtra, sanitizeHost, sanitizeUrlField } from "./telemetry";
 import { deriveWatchStatus } from "./watch-status";
 import { publicAvatar } from "./profile-avatar";
+import { publicRatingSources } from "./rating-sources";
 
-export function publicProfile(p: Profile) {
+export function publicProfile(p: Profile, settings?: Settings | null, db?: Database | null) {
+  const refractKeySaved = db
+    ? (db.profile_secrets ?? []).some((s) => s.profile_id.toUpperCase() === p.user_profile_id.toUpperCase() && s.provider === "refract")
+    : undefined;
+  const refractExplicit = typeof p.refract_sync_enabled === "boolean" ? p.refract_sync_enabled : null;
+  const refractFields = db
+    ? {
+        refract_sync_enabled: refractExplicit ?? !!refractKeySaved,
+        refractSyncEnabled: refractExplicit ?? !!refractKeySaved,
+        refract_key_saved: !!refractKeySaved,
+      }
+    : {};
+  const ratingSources = publicRatingSources(settings?.rating_sources);
   return {
+    ...refractFields,
+    rating_sources: ratingSources,
+    ratingSources: [...ratingSources],
     user_profile_id: p.user_profile_id,
     userProfileId: p.user_profile_id,
     display_name: p.display_name,
@@ -61,6 +77,8 @@ export function publicSettings(s: Settings) {
     binge_watching: s.binge_watching,
     bingeWatching: s.binge_watching,
     hardware_decoding: s.hardware_decoding,
+    rating_sources: publicRatingSources(s.rating_sources),
+    ratingSources: publicRatingSources(s.rating_sources),
     hardwareDecoding: s.hardware_decoding,
     extra_settings: s.extra_settings ?? {},
     extraSettings: s.extra_settings ?? {},

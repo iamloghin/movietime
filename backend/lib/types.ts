@@ -14,6 +14,8 @@ export type Profile = {
   torbox_api_key?: string | null;
   /** Opaque per-profile token used in the torbox-fallback addon URL (not the API key). */
   torbox_addon_token?: string | null;
+  /** Refract auto-sync toggle. Undefined/null = default (on when a Refract key is saved). */
+  refract_sync_enabled?: boolean | null;
 };
 
 export type Settings = {
@@ -35,6 +37,7 @@ export type Settings = {
   autoplay_next: boolean;
   binge_watching: boolean;
   hardware_decoding: boolean;
+  rating_sources?: string[];
   extra_settings: Record<string, unknown>;
   updated_at: string;
 };
@@ -114,11 +117,61 @@ export type MissingSubtitleEvent = {
   created_at: string;
 };
 
+export type ProfileSecret = {
+  profile_id: string;
+  provider: import("./secret-providers").SecretProvider;
+  ciphertext: string;
+  iv: string;
+  tag: string;
+  updated_at: string;
+};
+
 export type Database = {
+  profile_secrets?: ProfileSecret[];
   version: 1;
   profiles: Profile[];
   settings: Settings[];
   plugins: Plugin[];
   history: HistoryItem[];
   missing_subtitle_events: MissingSubtitleEvent[];
+  /** IMDb -> Refract id cache (shared; public catalogue ids, no secrets). */
+  refract_id_map?: Record<string, { refract_id: string | null; at: string }>;
+  /** Per-profile Refract sync state, keyed by upper-case profile id. */
+  refract_sync?: Record<string, RefractProfileState>;
+};
+
+export type RefractTitleState = {
+  completed_marker?: string;
+  synced_at?: string;
+  last_progress_at?: string;
+  last_progress_offset?: number;
+};
+
+export type RefractBackfillSummary = {
+  candidates: number;
+  sent: number;
+  already_present: number;
+  unresolved: number;
+  failed: number;
+  unresolved_titles: string[];
+};
+
+export type RefractSyncStatus = {
+  last_run_at: string | null;
+  last_success_at: string | null;
+  last_error_at: string | null;
+  last_error_code: string | null;
+  movies_logged: number;
+  movies_duplicate: number;
+  episodes_marked: number;
+  progress_sent: number;
+  unresolved: number;
+  failed: number;
+  last_backfill_at: string | null;
+  last_backfill: RefractBackfillSummary | null;
+};
+
+export type RefractProfileState = {
+  status: RefractSyncStatus;
+  titles: Record<string, RefractTitleState>;
 };

@@ -18,7 +18,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ userProfileId:
     (db, profile) => {
       const settings = settingsFor(db, profile.user_profile_id);
       return json({
-        profile: publicProfile(profile),
+        profile: publicProfile(profile, settings, db),
         settings: publicSettings(settings),
         plugins: pluginsFor(db, profile.user_profile_id, true).map(publicPlugin),
         history: historyFor(db, profile.user_profile_id).map(publicHistory),
