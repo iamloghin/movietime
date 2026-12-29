@@ -329,7 +329,7 @@ static void load(const Item *it, int openStreams) { cine_prefetch_cancel(); D.ge
 static void enter(const void *params) {
   const DetailParams *p = params; bg_clear(); timer_start(&D.in, 0.35f);
   if (p) { /* a title opened: from a tab, a new history; from a title (Similar), one more step */
-    if (phonePrevScr == SCR_HOME || phonePrevScr == SCR_DISC || phonePrevScr == SCR_LIB) nh = 0;
+    if (phonePrevScr == SCR_HOME || phonePrevScr == SCR_DISC || phonePrevScr == SCR_EXPLORE || phonePrevScr == SCR_LIB) nh = 0;
     if (nh > 0) { H[nh - 1].pos = D.v.pos; H[nh - 1].tab = D.tab; }
     if (nh == 12) { memmove(H, H + 1, 11 * sizeof *H); nh = 11; }
     H[nh].it = p->it; H[nh].pos = 0; H[nh].tab = 0; nh++; D.p = *p; load(&p->it, p->openStreams); }

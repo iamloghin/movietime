@@ -1465,7 +1465,12 @@ static void filt_draw(Board *b, Row *r, int ri, float y, float rowA, int active)
     chev_draw(ax + 9, ay + 9, ease_apply(EASE_CSS_EASEOUT, rk), rtl, tc); /* its chevron turns over as its choices open and close */
     hit_add(px, cy, w[i], h, filt_chip_focus, NULL, ri, i); }
   FL.hx = hx; FL.hw = hw;
-  gfx_opacity_pop();
+  if (FL.year && ri == b->n-1 && !FL.open) {
+    const char *status = DS.more || DS.paging || (!DS.has[0] && DS.askAt)
+      ? T("Loading") : disc_label("No matches in the loaded catalog","Niciun rezultat în catalogul încărcat");
+    text_draw(status,SB_W/2,cy+h+36,25,600,WHITE_A(190),0,SB_W-96,ALIGN_CENTER);
+  }
+    gfx_opacity_pop();
 }
 /* the list under a pill: its choices, the one in use ticked; Up / Down, OK chooses, Back closes */
 static void filt_open(int which) {
