@@ -3,13 +3,16 @@
 #define SB_PERSON_H
 #include "core/stremio.h"
 
-#define PERSON_CRED 24
+#define PERSON_CRED 60
 #define PERSON_BIO 1200
+#define PERSON_TITLES 96
 
 typedef struct {
   Item it;
   char character[96];
   char job[64];
+  double popularity;
+  int year;
 } PersonCredit;
 
 typedef struct {
@@ -28,4 +31,6 @@ typedef struct {
 
 int person_id_ok(const char *id);
 int person_parse(const char *json, PersonPage *out);
+/* acting, directing, writing and creator credits, one title each, most popular first */
+int person_merge(const PersonPage *p, Item *out, int max);
 #endif

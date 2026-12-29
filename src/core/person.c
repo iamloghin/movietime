@@ -39,6 +39,8 @@ static int take_credits(const cJSON *arr, PersonCredit *out, int max) {
     copy(d->it.poster, sizeof d->it.poster, js_str(c, "poster", ""));
     if (!d->it.poster[0]) snprintf(d->it.poster, sizeof d->it.poster, "https://images.metahub.space/poster/small/%s/img", id);
     int year = (int)js_numstr(c, "year", 0);
+    d->year = year;
+    d->popularity = js_numstr(c, "popularity", 0);
     if (year > 0) snprintf(d->it.metaLine, sizeof d->it.metaLine, "%d", year);
     copy(d->character, sizeof d->character, js_str(c, "character", ""));
     copy(d->job, sizeof d->job, js_str(c, "job", ""));
@@ -76,4 +78,36 @@ int person_parse(const char *json, PersonPage *out) {
   }
   cJSON_Delete(j);
   return out->name[0] || out->id[0] || out->imdb[0];
+}
+
+static int cred_before(const PersonCredit *a, const PersonCredit *b) {
+  if (a->popularity != b->popularity) return a->popularity > b->popularity;
+  if (a->year != b->year) return a->year > b->year;
+  return strcmp(a->it.name, b->it.name) < 0;
+}
+
+int person_merge(const PersonPage *p, Item *out, int max) {
+  if (!p || !out || max < 1) return 0;
+  PersonCredit *all = calloc(PERSON_CRED * 4, sizeof *all);
+  if (!all) return 0;
+  int n = 0;
+  const PersonCredit *src[4] = { p->acting, p->directing, p->writing, p->creator };
+  int ns[4] = { p->nActing, p->nDirecting, p->nWriting, p->nCreator };
+  for (int s = 0; s < 4; s++) for (int i = 0; i < ns[s] && n < PERSON_CRED * 4; i++) {
+    const PersonCredit *c = &src[s][i];
+    if (!c->it.id[0]) continue;
+    int dup = -1;
+    for (int k = 0; k < n; k++) if (!strcmp(all[k].it.id, c->it.id)) { dup = k; break; }
+    if (dup >= 0) { if (c->popularity > all[dup].popularity) all[dup].popularity = c->popularity; continue; }
+    all[n++] = *c;
+  }
+  for (int i = 1; i < n; i++) {
+    PersonCredit t = all[i]; int j = i;
+    while (j > 0 && cred_before(&t, &all[j - 1])) { all[j] = all[j - 1]; j--; }
+    all[j] = t;
+  }
+  if (n > max) n = max;
+  for (int i = 0; i < n; i++) out[i] = all[i].it;
+  free(all);
+  return n;
 }
