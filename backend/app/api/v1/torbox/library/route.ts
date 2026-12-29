@@ -1,5 +1,5 @@
 import { readDb } from "@/lib/db";
-import { findProfileByAddonToken, listAllTorboxItems, requestTorboxLink, torboxStatus, type TorboxKind } from "@/lib/torbox-fallback";
+import { findProfileByAddonToken, listAllTorboxItems, resolveTorboxLink, torboxStatus, type TorboxKind } from "@/lib/torbox-fallback";
 import { libraryVideos } from "@/lib/torbox-library";
 
 function reply(body: object, status = 200) {
@@ -18,16 +18,24 @@ export async function POST(req: Request) {
   const data = await req.json().catch(() => null);
   if (!data || typeof data !== "object") return reply({}, 400);
   const result = await listAllTorboxItems(profile.torbox_api_key);
-  if (!result.ok) return reply({}, 502);
+  if (!result.ok) {
+    console.warn("torbox.library", { stage: "list", status: result.status });
+    return reply({ error: "list_unavailable" }, 502);
+  }
   const videos = libraryVideos(result.items);
   if ("play" in data) {
     const video = videos.find(v => v.id === data.play);
     if (!video) return reply({}, 404);
     const [kind, item, file] = video.id.split(":");
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
-    const url = await requestTorboxLink(kind as TorboxKind, profile.torbox_api_key, Number(item), Number(file), ip);
-    if (!url || !url.startsWith("https://") || url.includes(profile.torbox_api_key)) return reply({}, 502);
-    return reply({ url });
+    const link = await resolveTorboxLink(kind as TorboxKind, profile.torbox_api_key, Number(item), Number(file), ip);
+    if (!link.ok) {
+      // Only bounded diagnostics. Never log IDs, request URLs, upstream bodies or exceptions.
+      console.warn("torbox.library", { stage: "requestdl", kind, status: link.status, reason: link.reason });
+      const status = link.status === 429 ? 429 : link.status === 404 ? 404 : link.reason === "timeout" ? 504 : 502;
+      return reply({ error: link.reason }, status);
+    }
+    return reply({ url: link.url });
   }
   const offset = data.offset ?? 0;
   if (!Number.isSafeInteger(offset) || offset < 0) return reply({}, 400);

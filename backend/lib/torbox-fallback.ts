@@ -335,6 +335,55 @@ export async function listAllTorboxItems(apiKey: string): Promise<{ ok: boolean;
   return { ok: true, status: 200, items };
 }
 
+type LinkFailure = "timeout" | "network" | "upstream" | "invalid_link";
+type LinkResult = { ok: true; url: string } | { ok: false; reason: LinkFailure; status: number };
+
+// Request a single file, never a zip. Capture the documented 307 at the API
+// boundary: following it would fetch the actual video on the backend.
+export async function resolveTorboxLink(
+  kind: TorboxKind, apiKey: string, itemId: number, fileId: number, userIp?: string | null,
+): Promise<LinkResult> {
+  const path = kind === "torrent" ? "torrents" : kind;
+  const idParam = kind === "torrent" ? "torrent_id" : kind === "webdl" ? "web_id" : "usenet_id";
+  const params = new URLSearchParams({
+    token: apiKey, [idParam]: String(itemId), file_id: String(fileId), redirect: "true",
+  });
+  if (userIp && /^\d{1,3}(\.\d{1,3}){3}$/.test(userIp)) params.set("user_ip", userIp);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TORBOX_TIMEOUT_MS);
+  let status = 0;
+  try {
+    const response = await fetch(`${TORBOX_API}/${path}/requestdl?${params}`, {
+      method: "GET", redirect: "manual", cache: "no-store", signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    status = response.status;
+    let link: unknown;
+    if (status === 307 || status === 302 || status === 303) {
+      link = response.headers.get("location");
+    } else if (status === 200 && response.headers.get("content-type")?.toLowerCase().includes("json")) {
+      const body = await response.json().catch(() => null);
+      if (body?.success !== false) link = body?.data;
+    }
+    if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+    if (typeof link !== "string" || !link) return { ok: false, reason: "upstream", status };
+    // No permanent API URLs, credentials or raw query tokens in client responses.
+    const invalid = { ok: false, reason: "invalid_link", status } as const;
+    let url: URL;
+    try { url = new URL(link); } catch { return invalid; }
+    if (url.protocol !== "https:" || url.username || url.password || url.hostname === "api.torbox.app" ||
+        link.includes(apiKey) || link.includes(encodeURIComponent(apiKey))) return invalid;
+    try {
+      if (decodeURIComponent(link).includes(apiKey)) return invalid;
+    } catch { return invalid; }
+    return { ok: true, url: url.href };
+  } catch {
+    return { ok: false, reason: controller.signal.aborted ? "timeout" : "network", status };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function requestTorboxLink(
   kind: TorboxKind,
   apiKey: string,

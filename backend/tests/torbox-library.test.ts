@@ -33,8 +33,10 @@ test("Discover checks profile and consent, pages files and resolves only listed 
     method:"POST", headers:{authorization:"Bearer "+key,"x-movietime-profile":id},body:JSON.stringify(body)
   }));
   let links=0;
-  t.mock.method(globalThis,"fetch",async (url:string)=>{
-    if (url.includes("requestdl")) { links++; return Response.json({data:"https://example.invalid/movie"}); }
+  const requests: Array<[URL,RequestInit]> = [];
+  let answer=()=>Response.json({data:"https://example.invalid/movie"});
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    if (url.includes("requestdl")) { links++; requests.push([new URL(url),init]); return answer(); }
     return Response.json({data:url.includes("/webdl/")?[{id:9,name:"Home",download_finished:true,
       files:Array.from({length:42},(_,id)=>({id,name:id+".mp4"}))}]:[]});
   });
@@ -52,7 +54,52 @@ test("Discover checks profile and consent, pages files and resolves only listed 
   assert.equal(links,0);
   assert.equal((await (await post({play:"webdl:9:0"})).json()).url,"https://example.invalid/movie");
   assert.equal(links,1);
+  const [target,init]=requests[0];
+  assert.equal(target.pathname,"/v1/api/webdl/requestdl");
+  assert.equal(target.searchParams.get("web_id"),"9");
+  assert.equal(target.searchParams.get("file_id"),"0");
+  assert.equal(target.searchParams.get("redirect"),"true");
+  assert.equal(target.searchParams.has("zip_link"),false);
+  assert.equal(init.redirect,"manual");
+  const cdn="https://example.invalid/clip.mp4?signature=mock%2Bvalue";
+  answer=()=>new Response(null,{status:307,headers:{Location:cdn}});
+  const video=await post({play:"webdl:9:0"});
+  assert.equal(video.status,200);
+  assert.equal(video.headers.get("cache-control"),"private, no-store");
+  assert.deepEqual(await video.json(),{url:cdn});
+  const warnings:unknown[]=[];
+  t.mock.method(console,"warn",(...args:unknown[])=>warnings.push(args));
+  for (const location of ["http://example.invalid/file","https://example.invalid/test-only",
+    "https://example.invalid/test%2Donly","https://api.torbox.app/v1/api/webdl/requestdl","not-a-url"]) {
+    answer=()=>new Response(null,{status:307,headers:{Location:location}});
+    const bad=await post({play:"webdl:9:0"});
+    assert.equal(bad.status,502);
+    assert.deepEqual(await bad.json(),{error:"invalid_link"});
+  }
+  answer=()=>Response.json({detail:"private upstream body"},{status:429});
+  assert.equal((await post({play:"webdl:9:0"})).status,429);
+  assert.doesNotMatch(JSON.stringify(warnings),/test-only|https:|private upstream body|webdl:9/);
   plugin.enabled=false;
   await save();
   assert.equal((await post({play:"webdl:9:0"})).status,403);
+});
+
+test("TorBox download contracts use per-kind identifiers without following CDN redirects", async t=>{
+  const {resolveTorboxLink}=await import("../lib/torbox-fallback");
+  const calls: URL[]=[];
+  t.mock.method(globalThis,"fetch",async (url:string)=>{
+    calls.push(new URL(url));
+    return new Response(null,{status:307,headers:{Location:"https://example.invalid/video"}});
+  });
+  for (const [kind,path,param] of [["torrent","torrents","torrent_id"],["usenet","usenet","usenet_id"],["webdl","webdl","web_id"]] as const) {
+    const r=await resolveTorboxLink(kind,"mock-token",15,0);
+    assert.equal(r.ok,true);
+    const u=calls.pop()!;
+    assert.equal(u.origin,"https://api.torbox.app");
+    assert.equal(u.pathname,"/v1/api/"+path+"/requestdl");
+    assert.equal(u.searchParams.get(param),"15");
+    assert.equal(u.searchParams.get("file_id"),"0");
+    assert.equal(u.searchParams.get("token"),"mock-token");
+    assert.equal(calls.length,0);
+  }
 });
