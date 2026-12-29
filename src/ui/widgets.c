@@ -146,7 +146,7 @@ static const AtlasSlot *ph_strip_slot(void) {
 /* where the lights are now: the screen x where a tile starts (tiles repeat every PH_P) */
 static float ph_phase(void) { return fmodf((float)fmod(app_now() * PH_SPEED, PH_P), PH_P); }
 /* the surface breathes very slightly, once per light passing */
-static float ph_breath(void) { float p = (float)fmod(app_now() * PH_SPEED / PH_P, 1.0); return 0.5f - 0.5f * cosf(p * 6.2832f); }
+static float ph_breath(void) { extern int anim_reduce; if (anim_reduce) return 0.5f; float p = (float)fmod(app_now() * PH_SPEED / PH_P, 1.0); return 0.5f - 0.5f * cosf(p * 6.2832f); }
 /* a screen x in the light's own frame (mirrored layouts: the lights drift the other way) */
 static float ph_lx(float X, int rtl) { return rtl ? SB_W - X : X; }
 /* the light over one rectangle of a placeholder (layout units), uv taken at its screen position, cut at the tiles' seams */
@@ -181,6 +181,7 @@ void ph_box(float x, float y, float w, float h, float r) {
   float br = ph_breath() * 0.012f, top = 0.062f + br, bot = 0.014f + br;
   gfx_rrect_v(x, y, w, h, r, col_mix(PH_SURF, 0xffffffffu, top), col_mix(PH_SURF, 0xffffffffu, bot));
   if (w > 8 && h > 8) gfx_ring(x, y, w, h, r, 1, WHITE_A(12 + (int)(6 * ph_breath()))); /* the glass's thin lit edge (edges only: little to fill) */
+  extern int anim_reduce; if (anim_reduce) return; /* a still placeholder: no travelling light */
   float ph = ph_phase(); int rtl = app_rtl();
   const AtlasSlot *s = ph_strip_slot(); if (!s) return; GLuint tex = atlas_tex(s->page);
   float scl = gfx_scale(); int R = (int)(r * scl + 0.5f); float rq = R / scl; /* the radius the nine-slice corners are drawn at */

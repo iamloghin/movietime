@@ -11,6 +11,7 @@
 #include "ui/icon.h"
 #include "ui/widgets.h"
 #include "core/cinema.h"
+#include "core/anim.h"
 #include "core/subpref.h"
 #include "core/json.h"
 #include "core/i18n.h"
@@ -44,9 +45,10 @@ void top_bar(const char *title, int back, float scrolled) { char face[600]; snpr
    the ones after it slide into its place; the removal itself is done once it has gone (no jump) */
 static struct { char id[SB_ID]; double at; int scope; Item it; int act; } LV[8]; /* scope 1: the Library's grid, 2: Continue Watching; act: what to do once gone */
 #define LEAVE_S 0.34
+static float leave_s(void) { return anim_reduce ? 0.04f : LEAVE_S; }
 void ph_leave(const Item *it, int scope, int act) { int f = 0; for (int i = 0; i < 8; i++) if (!LV[i].id[0] || app_now() - LV[i].at > 2) { f = i; break; } snprintf(LV[f].id, sizeof LV[f].id, "%s", it->id); LV[f].at = app_now(); LV[f].scope = scope; LV[f].it = *it; LV[f].act = act; }
-static float leave_k(const Item *it, int scope) { for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].scope == scope && !strcmp(LV[i].id, it->id)) { float k = (float)((app_now() - LV[i].at) / LEAVE_S); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * k * (3 - 2 * k); } return 0; }
-void ph_leave_tick(void) { extern void ph_leave_done(const Item *it, int act); for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].act && app_now() - LV[i].at >= LEAVE_S) { int a = LV[i].act; LV[i].act = 0; ph_leave_done(&LV[i].it, a); }
+static float leave_k(const Item *it, int scope) { for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].scope == scope && !strcmp(LV[i].id, it->id)) { float k = (float)((app_now() - LV[i].at) / leave_s()); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * k * (3 - 2 * k); } return 0; }
+void ph_leave_tick(void) { extern void ph_leave_done(const Item *it, int act); for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].act && app_now() - LV[i].at >= leave_s()) { int a = LV[i].act; LV[i].act = 0; ph_leave_done(&LV[i].it, a); }
   for (int i = 0; i < 8; i++) if (LV[i].id[0] && app_now() - LV[i].at > 1.5) LV[i].id[0] = 0; } /* (kept a moment after: the list rebuilt without it, no jump back) */
 void card_at(const Item *it, float x, float y, float w, float h, int wide, int label, unsigned long long key, int pressed) {
   if (x > SB_W || x + w < 0 || y > SB_H || y + h < 0) return;
@@ -67,7 +69,7 @@ void card_at(const Item *it, float x, float y, float w, float h, int wide, int l
    it gliding up; a new one opens, the rows under it making room; *k is its own (kept by the caller, -1 at first) */
 float row_draw_k(const char *title, const ItemList *l, int wide, float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx, float *k) {
   int n = l ? l->n : 0, alive = 0; for (int i = 0; i < n; i++) if (!((l->items[i].cw || l->items[i].airAt > 0) && leave_k(&l->items[i], 2) > 0)) { alive = 1; break; }
-  float want = alive ? 1 : 0, full = (wide ? WIDE_CH : POSTER_H) + 52 + 36; if (*k < 0) *k = want; else { *k += (want - *k) * fminf(1, phDt * 7); if (fabsf(*k - want) < 0.003f) *k = want; }
+  float want = alive ? 1 : 0, full = (wide ? WIDE_CH : POSTER_H) + 52 + 36; if (*k < 0 || anim_reduce) *k = want; else { *k += (want - *k) * fminf(1, phDt * 7); if (fabsf(*k - want) < 0.003f) *k = want; }
   if (*k <= 0.001f) return 0; float e = *k * *k * (3 - 2 * *k);
   if (!n) return full * e; /* (gone: only its room, closing) */
   if (e >= 0.999f) return row_draw(title, l, wide, y, s, rowIdx, focus, focusedIdx);

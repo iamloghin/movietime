@@ -94,6 +94,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc) {
 static int vsyncOn __attribute__((unused));   /* SB_VSYNC=1: let the driver wait for the screen instead of pacing ourselves */
 #include "core/net.h"
 #include "core/store.h"
+#include "core/anim.h"
 #include "core/i18n.h"
 #include "core/stremio.h"
 #include "screens/board.h"
@@ -277,11 +278,12 @@ int main(int argc, char **argv) {
 #endif
   gl_config(getenv("SB_GLCFG") ? atoi(getenv("SB_GLCFG")) : 0); /* 0 RGBA8, 1 RGB8 (no alpha), 2 RGB565: which surface the compositor takes without a copy */
   store_init(plat_data_dir()); /* before the window: the drawing size is a setting */
+  anim_set_reduce(store_bool("reduceAnim", 1));
   if (getenv("SB_SP_SELFTEST")) { extern int sp_selftest(void); exit(sp_selftest() ? 0 : 3); } /* development: the seek previews' file rules (core/seekprev.c) */
   { extern void profiles_account_enter(const char *); extern const char *sb_user_id(void); sb_profiles_init(); { extern void p2p_server_init(void); p2p_server_init(); } profiles_account_enter(sb_user_id());
     { const char *pa = getenv("SB_PROF_ADD"); extern int profiles_add(const char *, unsigned, int, char *, size_t); char pid[12]; if (pa && *pa && sb_user_id() && profiles_add(pa, 0x7f3a9c21u, 3, pid, sizeof pid)) fprintf(stderr, "[profiles] development: a profile added (%s)\n", pid); } } /* (SB_PROF_ADD=Name: a test profile, for the account carrier's test) */ /* the person last in use (with one profile: nothing at all) */
   { extern void crashrep_start(void); crashrep_start(); } /* (a refused report dropped; one from a crash at start sent now, before the window) */
-  { extern void supportcard_start(int autoReload); supportcard_start(argc > 1 && argv[1] && strstr(argv[1], "autoReload") != NULL); } /* (a real start counted for the support card; the TV relaunching it on its own is not one) */
+  int supportReload = argc > 1 && argv[1] && strstr(argv[1], "autoReload") != NULL; /* counted after the first frame */
   int memMb = plat_mem_total_mb();
   int w, h; Uint32 flags; plat_window_size(&w, &h, &flags);
   { /* always the TV's own resolution (a saved "uiRes" from older versions is ignored); SB_RES=720 draws at 1280x720
@@ -336,13 +338,12 @@ int main(int argc, char **argv) {
 #endif
   /* data + the services */
   crashrep_stage("network"); char p[1100]; snprintf(p, sizeof p, "%s/cacert.pem", plat_asset_dir()); net_init(p);
-#ifdef SB_WEBOS
-  cache_prune_start(40); /* the app partition is small and shared with every app's install */
-#else
-  cache_prune_start(400);
-#endif
   snprintf(p, sizeof p, "%s/cache", store_data_dir()); img_init(p); img_set_draw_scale(gfx_scale());
+#ifdef SB_PHONE
+  if (memMb > 0) img_set_budget_mb(memMb < 1200 ? 32 : memMb < 3000 ? 64 : 96); /* phone posters are decoded to the card size; a smaller budget lets unused pictures go sooner */
+#else
   if (memMb > 0) img_set_budget_mb(memMb < 1200 ? 40 : memMb < 3000 ? 128 : 192); /* pictures under the RAM the TV has (the shared atlas, backdrop and text add ~20 MB) */
+#endif
   i18n_init(plat_asset_dir(), getenv("SB_LANG") ? getenv("SB_LANG") : store_get("uiLang", "auto")); /* SB_LANG=ar: development */
   crashrep_stage("fonts"); if (!text_init(plat_asset_dir(), gfx_scale())) return 1;
   if (getenv("SB_WHOS_FIT")) { extern int whos_fit_check(const char *assetDir); int bad = whos_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the words of the profiles pages in every language) */
@@ -375,6 +376,14 @@ int main(int argc, char **argv) {
   static int inBg; /* the app out of sight: no drawing, a few looks a second at what downloads */
   SDL_AddEventWatch(bg_watch, NULL); /* (going behind: the watchdog told at once, before a system that stops the loop does) */
   while (!app_quitting()) {
+    { static int late; if (!late && frame >= 1) { late = 1; /* after the first frame: cache trim and the support card are not needed to show Home */
+        extern void supportcard_start(int autoReload); supportcard_start(supportReload);
+#ifdef SB_WEBOS
+        cache_prune_start(40);
+#else
+        cache_prune_start(400);
+#endif
+      } }
 #if defined(__ANDROID__)
     { extern volatile unsigned applog_beat; extern volatile int applog_away; applog_beat++; applog_away = inBg; } /* (the freeze watchdog's: the loop turns) */
     { static int tf = -1; if (tf < 0) tf = getenv("SB_TEST_FREEZE") != NULL; if (tf == 1 && frame == 400) { tf = 2; fprintf(stderr, "[test] the main loop stops for 7 s\n"); sleep(7); } } /* (development: proves the freeze watchdog) */

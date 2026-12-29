@@ -18,6 +18,7 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "core/i18n.h"
 #include "core/json.h"
 #include "core/store.h"
+#include "core/anim.h"
 #include "core/subpref.h"
 #include "core/update.h"
 #include "core/logseal.h"
@@ -105,7 +106,8 @@ static void nav_row(float y, const char *icon, uint32_t tint, const char *label,
 /* a switch: the key holds "true" / "false" */
 static const char *swKeys[16]; static int nsw;
 static void sw_act(int i, int b) { (void)b; const char *k = swKeys[i]; int def = strcmp(k, "nerdStats") != 0 && strcmp(k, "dlWifi") != 0 && strcmp(k, "seekPreviewsTorrent") != 0 && strcmp(k, "subsOnlyPref") != 0; /* (the ones off unless switched on) */ store_set(k, store_bool(k, def) ? "false" : "true"); if (!strcmp(k, "accent")) accent_apply(); if (!strcmp(k, "dlHdr")) store_set("dlQuality", "custom");
-  if (!strcmp(k, "traktRows") || !strcmp(k, "traktMarks") || !strcmp(k, "traktCw")) board_invalidate(); } /* (Trakt's rows, marks and pauses come and go on Home) */
+  if (!strcmp(k, "traktRows") || !strcmp(k, "traktMarks") || !strcmp(k, "traktCw")) board_invalidate(); /* (Trakt's rows, marks and pauses come and go on Home) */
+  if (!strcmp(k, "reduceAnim")) anim_set_reduce(store_bool("reduceAnim", 1)); }
 static void sw_row(float y, const char *label, const char *sub, const char *key, int def) { rres = 124; row_base(y, NULL, 0, label, sub, RH); switch_draw(gx + gw - 26 - 82, y + RH / 2 - 23, store_bool(key, def)); if (nsw < 16) { swKeys[nsw] = key; hit_act(gx, y, gw, RH, sw_act, nsw, 0); nsw++; } }
 /* a choice among options: a sheet */
 static const char *chKeys[16]; static const Opt *chOpts[16]; static int chN[16], nch;
@@ -665,9 +667,10 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
     case P_PROF: title = T("Profiles"); y = prof_page(y); break;
     case P_ROWS: title = T("Arrange rows"); y = rows_page(y); break;
-    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 1); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y = grp_end(); grp(y, 2);
+    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 1); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y = grp_end(); grp(y, 3);
       ch_row(y, T("Accent colour"), NULL, "accent", ACCENTS, N(ACCENTS), "logo"); y += RH;
-      ch_row(y, T("Spoilers"), NULL, "spoilers", SPOILO, N(SPOILO), "off"); y = grp_end();
+      ch_row(y, T("Spoilers"), NULL, "spoilers", SPOILO, N(SPOILO), "off"); y += RH;
+      sw_row(y, T("Reduce animations"), T("Shorter transitions and fades"), "reduceAnim", 1); y = grp_end();
       { /* the colours: the two that follow the title (its logo, its artwork), then the twenty-eight (graphite last), in a centred grid of fives; held, a bubble of glass lifts over the colour under the finger and follows it across, picking as it goes */
         int cols = 5; float d = (SB_W - 2 * PAD - 52 - (cols - 1) * 16) / cols; if (d > 70) d = 70; int total = 30, rowsN = (total + cols - 1) / cols; float h = 26 * 2 + rowsN * d + (rowsN - 1) * 16 + 30; grp_h(y, h);
         const char *cur = store_get("accent", "logo");

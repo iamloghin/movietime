@@ -345,6 +345,32 @@ typedef struct CJob {
   struct CJob *next;
 } CJob;
 static CJob *cjobs; static unsigned nextCTok = 1;
+/* successful lookups kept for 6 hours so opening the same title again does not repeat the Cinemagia pages */
+#define CINE_KEEP 8
+#define CINE_TTL 21600.0
+static struct { char key[320]; double at; int kind, ok, nclips; Trailer out; CineClip clips[CINE_MAX]; } cineKeep[CINE_KEEP];
+static int cineKeepN;
+static void cine_key(char *out, size_t cap, int kind, const char *name, int year, const char *imdb, int lq) {
+  snprintf(out, cap, "%d|%d|%s|%d|%s", kind, lq, imdb && imdb[0] ? imdb : "-", year, name ? name : "");
+}
+static int cine_keep_get(const char *key, int kind, Trailer *out, CineClip *clips, int *nclips) {
+  double t = now_s();
+  for (int i = 0; i < cineKeepN; i++) if (cineKeep[i].ok && cineKeep[i].kind == kind && !strcmp(cineKeep[i].key, key) && t - cineKeep[i].at < CINE_TTL) {
+    if (out) *out = cineKeep[i].out;
+    if (clips && nclips) { *nclips = cineKeep[i].nclips; memcpy(clips, cineKeep[i].clips, sizeof cineKeep[i].clips); }
+    return 1;
+  }
+  return 0;
+}
+static void cine_keep_put(const CJob *j) {
+  if (!j->ok) return;
+  char key[320]; cine_key(key, sizeof key, j->kind, j->name, j->year, j->imdb, j->lq);
+  int slot = cineKeepN < CINE_KEEP ? cineKeepN++ : 0; double oldest = cineKeep[0].at;
+  if (cineKeepN == CINE_KEEP) for (int i = 1; i < CINE_KEEP; i++) if (cineKeep[i].at < oldest) { oldest = cineKeep[i].at; slot = i; }
+  snprintf(cineKeep[slot].key, sizeof cineKeep[slot].key, "%s", key);
+  cineKeep[slot].at = now_s(); cineKeep[slot].kind = j->kind; cineKeep[slot].ok = 1;
+  cineKeep[slot].out = j->out; cineKeep[slot].nclips = j->nclips; memcpy(cineKeep[slot].clips, j->clips, sizeof j->clips);
+}
 static void c_unref(CJob *j) {
   if (--j->refs > 0) return;
   for (CJob **pp = &cjobs; *pp; pp = &(*pp)->next) if (*pp == j) { *pp = j->next; break; }
@@ -352,6 +378,7 @@ static void c_unref(CJob *j) {
 }
 static void c_finish(CJob *j, int ok, const char *err) {
   if (j->sent) return; j->sent = 1; j->ok = ok; cpy(j->err, sizeof j->err, err ? err : ""); j->deliver = 1;
+  if (ok && (j->kind == 0 || j->kind == 1)) cine_keep_put(j);
   j->refs++; /* held until cine_tick delivers, as trailer send() does */
   if (j->kind == 1) fprintf(stderr, "[cine] %s: list %s %d\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "ok" : "miss", ok ? j->nclips : 0);
   else fprintf(stderr, "[cine] %s: %s %s\n", j->imdb[0] ? j->imdb : (j->name[0] ? j->name : "?"), ok ? "found" : "miss", ok ? j->out.url : j->err);
@@ -447,6 +474,8 @@ static unsigned cine_start_lookup(const char *name, int year, const char *imdb, 
   j->deadline = now_s() + 16; j->next = cjobs; cjobs = j;
   fprintf(stderr, "[cine] %s \"%s\" year %d imdb %s lang %s\n", kind == 1 ? "list" : "lookup", j->name, year, j->imdb[0] ? j->imdb : "-", i18n_lang());
   if (!name || !name[0]) { c_finish(j, 0, "unavailable"); unsigned tok = j->tok; c_unref(j); return tok; }
+  { char key[320]; cine_key(key, sizeof key, kind, name, year, imdb, j->lq);
+    if (cine_keep_get(key, kind, &j->out, j->clips, &j->nclips)) { fprintf(stderr, "[cine] cache hit %s\n", key); c_finish(j, 1, NULL); unsigned tok = j->tok; c_unref(j); return tok; } }
   char enc[400], url[560]; urlenc(name, enc, sizeof enc);
   snprintf(url, sizeof url, "https://www.cinemagia.ro/dispatcher.php?controller=HeaderAutocomplete&q=%s", enc);
   cine_get(url, on_search, j);

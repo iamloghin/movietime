@@ -373,7 +373,7 @@ static int shape_new(const char *kept, const char *txt) { return kept && txt && 
 static void *cat_job_run(void *a) { plat_thread_background(5); CatJob *k = a; cat_work(k); net_file("", on_cat_job, k); return NULL; } /* (net_file of nothing: answered on the drawing thread next frame) */
 static void on_catalog(int st, const unsigned char *b, size_t len, void *ud) {
   CatReq *r = ud;
-  if (r->n > CAT_BIG) { CatJob *k = calloc(1, sizeof *k); k->r = r; k->st = st; k->j = st >= 200 && st < 300 ? net_json(b) : NULL; pthread_t t;
+  if (r->n > 0) { CatJob *k = calloc(1, sizeof *k); k->r = r; k->st = st; k->j = st >= 200 && st < 300 ? net_json(b) : NULL; pthread_t t; /* every list, not only the big ones: items and the slim copy stay off the drawing thread */
     if (pthread_create(&t, NULL, cat_job_run, k) == 0) { pthread_detach(t); return; }
     cat_work(k); on_cat_job(0, NULL, 0, k); return; } /* (no thread: here, as before) */
   Uint32 tq0 = SDL_GetTicks(); cJSON *j = st >= 200 && st < 300 ? net_json(b) : NULL; const cJSON *metas = js_arr(j, "metas"); /* (any 2xx, as the official apps) */
@@ -431,7 +431,7 @@ static void *cat_cached_run(void *a) { plat_thread_background(5); CatJob *k = a;
   net_file("", on_cat_cached, k); return NULL; }
 void sb_catalog_url(const char *url, const char *type, int n, void (*cb)(ItemList *, int, void *), void *ud) {
   CatReq *r = calloc(1, sizeof *r); copy_str(r->url, sizeof r->url, url); copy_str(r->type, sizeof r->type, type); snprintf(r->key, sizeof r->key, "cat:%s", url); r->n = n; r->cb = cb; r->ud = ud;
-  if (n > CAT_BIG) { CatJob *k = calloc(1, sizeof *k); k->r = r; pthread_t t; if (pthread_create(&t, NULL, cat_cached_run, k) == 0) { pthread_detach(t); return; } free(k); } /* (a big list: its kept copy read on its own thread) */
+  if (n > 0) { CatJob *k = calloc(1, sizeof *k); k->r = r; pthread_t t; if (pthread_create(&t, NULL, cat_cached_run, k) == 0) { pthread_detach(t); return; } free(k); } /* kept copy read and parsed off the drawing thread */
   size_t cl; unsigned char *t = cache_read(r->key, 0, &cl);
   if (t) { cJSON *c = cJSON_Parse((const char *)t); if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) { r->cachedJson = (char *)t; cb(list_from_metas(c, type, n), 1, ud); } else free(t); cJSON_Delete(c); }
   /* the addon's own cacheMaxAge: a copy younger than that is the answer (no request) */

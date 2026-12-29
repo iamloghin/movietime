@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include "core/anim.h"
 
 /* The start screen, quiet: on the page's own dark, the app's two glows drifting out from the middle to their corners
    as it fades in, and the mark: the circle settling from 0.96, then the play, then
@@ -37,7 +38,7 @@ void splash_tick(float dt) {
   if (!on) return;
   if (gone) { if (timer_tick(&out, dt) >= 1 && !out.on) on = 0; return; }
   double el = app_now() - t0;
-  if (el < MIN_UP || (waitHome && el < cap && (!board_home_ready() || (signedAt > 0 && !welcome_ready())))) return; /* (signed in: the guide's pictures in too) */
+  { double minUp = anim_reduce ? 0.12 : MIN_UP; if (el < minUp || (waitHome && el < cap && (!board_home_ready() || (signedAt > 0 && !welcome_ready())))) return; } /* (signed in: the guide's pictures in too) */
   splash_end();
 }
 /* the mark, drawn (no tile): the circle in its violet, the rounded play in white, ORIGIN spaced out under it */
@@ -47,12 +48,12 @@ void splash_draw(void) {
   float t = (float)(app_now() - t0), cx = SB_W / 2, cy = SB_H / 2 - 40, R = 118;
   gfx_rect(0, 0, SB_W, SB_H, PAGE);
   if (signedAt > 0) { login_backdrop_draw(); login_loading_draw(signedAt, 1); gfx_opacity_pop(); return; } /* right after signing in: the same loading carries on, no mark */
-  { float g = ease_apply(EASE_IN_OUT, t / 1.1f), sp = 1 + 0.9f * (1 - ease_apply(EASE_OUT, t / 1.6f)); /* the glows: from the middle out round their corners as the screen comes, then drifting round them */
+  if (!anim_reduce) { float g = ease_apply(EASE_IN_OUT, t / 1.1f), sp = 1 + 0.9f * (1 - ease_apply(EASE_OUT, t / 1.6f)); /* the glows: from the middle out round their corners as the screen comes, then drifting round them */
     orbs_step(&orbs, app_dt() * 2.2f, 0, sp, 2.2f); orbs_draw_col(&orbs, g, 0xb08cff, 0x7a4cf0); } /* (always the mark's purple, whatever the accent; their drift twice as quick here, the screen is short) */
   float k = ease_apply(EASE_OUT, (t - 0.05f) / 0.7f), kp = ease_apply(EASE_OUT, (t - 0.3f) / 0.5f), kt = ease_apply(EASE_OUT, (t - 0.45f) / 0.7f);
   float s = 0.96f + 0.04f * k;
 #ifdef SB_PHONE
-  { float m = ease_apply(EASE_IN_OUT, (t - 0.05f) / 0.55f); k = 1; kp = 1; s = 1; cy = SB_H / 2 - 40 * m; } /* a phone: Android's start card already showed the mark in the middle; it is there from the first frame and rises into place */
+  { float m = anim_reduce ? 1.f : ease_apply(EASE_IN_OUT, (t - 0.05f) / 0.55f); k = 1; kp = 1; s = 1; cy = SB_H / 2 - 40 * m; } /* a phone: Android's start card already showed the mark in the middle; it is there from the first frame and rises into place */
 #endif
   if (gone) { s = outS + (1.05f - outS) * lv; } else outS = s;
   gfx_scale_push(s, s, cx, cy);

@@ -29,32 +29,41 @@ float ph_live_row(float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx); 
 #include "core/movietime_json.h"
 #include "core/stremio.h"
 #define MAXR 128 /* every catalog its row, as the TV's board (40 left the rest of an account with many addons out) */
-typedef struct { CatalogDef def; ItemList list; int got; Scroll s; int retries; double retryAt; int skipAt, skipAlt, more, paging; double pageAt; } HRow; /* skipAt..pageAt: the catalog's further pages, asked as the row is scrolled near its end (as the TVs') */ /* retryAt: no answer, asked again then (8, 20, 45 s) */
+typedef struct { CatalogDef def; ItemList list; int got, asked; Scroll s; int retries; double retryAt; int skipAt, skipAlt, more, paging; double pageAt; } HRow; /* skipAt..pageAt: the catalog's further pages, asked as the row is scrolled near its end (as the TVs') */ /* retryAt: no answer, asked again then (8, 20, 45 s) */
 typedef struct { HRow rows[MAXR]; int n; ItemList cw, up; Scroll cws, ups, v; unsigned lib, gen; int filter, fr, fi; float lastY[MAXR + 2]; int heroRow; Timer1 in; Timer1 sw; int swDir; double loadAt; int waitTold; int ord[MAXR + 4], nord; unsigned ordKey; } Board; /* ord: the rows in the person's order (-2 Continue Watching, -5 Live TV, -4 Upcoming, i a catalog's row), hidden ones out */
 static Board B[2]; /* Home, Discover */
 static ItemList cinema; static Scroll cinemaS; static int cinemaAsk; static unsigned cinemaGen;
 static void cinema_clear(void) { itemlist_clear(&cinema); }
-static void on_cinema(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; if ((unsigned)(uintptr_t)ud != cinemaGen) return;
-  cinemaAsk = 0; cinema_clear();
-  if (st != 200 || !body) return;
-  cJSON *j = net_json(body); const cJSON *metas = mt_cinema_metas(j), *m;
+static int cinema_fill(const unsigned char *body) {
+  if (!body) return 0;
+  cJSON *j = net_json(body); const cJSON *metas = mt_cinema_metas(j), *m; int added = 0;
   if (metas) {
     int n = cJSON_GetArraySize(metas); if (n > 80) n = 80;
-    cinema.items = calloc((size_t)(n ? n : 1), sizeof(Item));
-    if (cinema.items) cJSON_ArrayForEach(m, metas) {
-      if (cinema.n >= n) break;
+    Item *items = calloc((size_t)(n ? n : 1), sizeof(Item)); int count = 0;
+    if (items) cJSON_ArrayForEach(m, metas) {
+      if (count >= n) break;
       const char *ty = js_str(m, "type", "movie");
       if (ty[0] && strcmp(ty, "movie")) continue;
-      sb_fill_item(&cinema.items[cinema.n], m, "movie");
-      if (!cinema.items[cinema.n].type[0]) snprintf(cinema.items[cinema.n].type, sizeof cinema.items[cinema.n].type, "movie");
-      if (cinema.items[cinema.n].id[0]) cinema.n++;
+      sb_fill_item(&items[count], m, "movie");
+      if (!items[count].type[0]) snprintf(items[count].type, sizeof items[count].type, "movie");
+      if (items[count].id[0]) count++;
     }
+    if (count > 0) { cinema_clear(); cinema.items = items; cinema.n = count; added = count; }
+    else free(items);
   }
   net_json_free(j);
+  return added;
+}
+static void on_cinema(int st, const unsigned char *body, size_t len, void *ud) {
+  if ((unsigned)(uintptr_t)ud != cinemaGen) return;
+  cinemaAsk = 0;
+  if (st != 200 || !body) return; /* a failed refresh keeps the row already shown */
+  if (cinema_fill(body) > 0) cache_write("mt:in-cinema", body, len);
+  else cinema_clear(); /* an empty answer hides the row */
 }
 static void cinema_ask(void) {
   if (cinemaAsk) return;
+  if (!cinema.n) { size_t len = 0; unsigned char *kept = cache_read("mt:in-cinema", 1800, &len); if (kept) { cinema_fill(kept); free(kept); } }
   cinemaAsk = 1; cinemaGen++;
   char url[240]; snprintf(url, sizeof url, "%s/api/v1/catalog/in-cinema", mt_base_url());
   net_get(url, on_cinema, (void *)(uintptr_t)cinemaGen);
@@ -197,7 +206,8 @@ static void load(Board *b, int disc) { adSig = sb_addons_sig();
   static CatalogDef defs[MAXR]; int n = disc ? /* (static: 128 of them, each with its addon's whole address, too big for the stack) */ sb_disc_defs(defs, MAXR) : sb_home_defs(defs, MAXR);
   live_refresh(0); if (live_catalogs() > 0) { int k = 0; for (int i = 0; i < n; i++) if (!live_type(defs[i].type)) defs[k++] = defs[i]; n = k; } /* the live catalogs: in the Live TV row's All channels, not as rows of posters */
   for (int i = 0; i < b->n; i++) itemlist_clear(&b->rows[i].list); memset(b->rows, 0, sizeof b->rows); b->n = n; b->gen++;
-  for (int i = 0; i < n; i++) { b->rows[i].def = defs[i]; b->rows[i].retries = 0; b->rows[i].retryAt = 0; sb_catalog(&b->rows[i].def, got_row, (void *)(uintptr_t)((disc << 24) | (i << 8) | (b->gen & 255))); }
+  for (int i = 0; i < n; i++) { b->rows[i].def = defs[i]; b->rows[i].retries = 0; b->rows[i].retryAt = 0; b->rows[i].asked = 0;
+    if (i < 4) { b->rows[i].asked = 1; sb_catalog(&b->rows[i].def, got_row, (void *)(uintptr_t)((disc << 24) | (i << 8) | (b->gen & 255))); } } /* the rows below the first screen wait: asked a few at a time */
   lib_rows(b); home_order(b); if (!disc) cinema_ask(); b->fr = -1; (void)disc; F.n = 0; b->loadAt = app_now(); b->waitTold = 0; fprintf(stderr, "[home] %d rows asked\n", n);
 }
 static const Item *hero_item(Board *b) { for (int i = 0; i < b->n; i++) if (!mt_foryou_title(b->rows[i].def.title) && b->rows[i].list.n > 0 && (b->filter == 0 || !strcmp(b->rows[i].def.type, b->filter == 1 ? "series" : "movie"))) { b->heroRow = i; return &b->rows[i].list.items[0]; } return NULL; }
@@ -217,7 +227,7 @@ static void cats_act(int a, int b2) { (void)a; (void)b2; Board *b = me(); const 
 
 static void enter(const void *params) { (void)params; Board *b = me(); bg_clear(); if (!b->n || b->lib != lib_version() || (adSig && sb_addons_sig() != adSig)) load(b, 0); /* (made with other addons on: a switch or a toggle while away, its catalogs asked again) */ else { lib_rows(b); if (!cinema.n) cinema_ask(); } { extern int app_entered_by_swipe; if (app_entered_by_swipe) b->in.on = 0; else timer_start(&b->in, 0.4f); } } /* swiped back to: already in place */
 static void leave(void) {}
-static void tick(float dt) { (void)dt; { double now = app_now(); static double cinemaRetry; if (!cinema.n && !cinemaAsk && now - cinemaRetry > 20) { cinemaRetry = now; cinema_ask(); } for (int k = 0; k < 2; k++) { Board *bb = &B[k]; for (int i = 0; i < bb->n; i++) { HRow *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt) { r->retryAt = 0; sb_catalog(&r->def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } } } } Board *b = me(); if (!b->waitTold && b->loadAt > 0 && app_now() - b->loadAt > 30) { b->waitTold = 1; int w = 0; char names[400] = ""; size_t k = 0; for (int i = 0; i < b->n; i++) if (!b->rows[i].got) { w++; if (k + 60 < sizeof names) k += (size_t)snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", b->rows[i].def.title); } if (w) fprintf(stderr, "[home] after 30 s, %d of %d rows still unanswered: %s\n", w, b->n, names); } /* (a row that never answers: which) */ timer_tick(&b->sw, dt); if (b->lib != lib_version()) lib_rows(b); timer_tick(&b->in, dt); }
+static void tick(float dt) { (void)dt; { double now = app_now(); static double cinemaRetry; if (!cinema.n && !cinemaAsk && now - cinemaRetry > 20) { cinemaRetry = now; cinema_ask(); } for (int k = 0; k < 2; k++) { Board *bb = &B[k]; int askedNow = 0; static double moreAt[2]; for (int i = 0; i < bb->n; i++) { HRow *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt) { r->retryAt = 0; r->asked = 1; sb_catalog(&r->def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } else if (!r->asked && askedNow < 2 && now >= moreAt[k]) { r->asked = 1; askedNow++; sb_catalog(&r->def, got_row, (void *)(uintptr_t)((k << 24) | (i << 8) | (bb->gen & 255))); } } if (askedNow) moreAt[k] = now + 0.12; } } Board *b = me(); if (!b->waitTold && b->loadAt > 0 && app_now() - b->loadAt > 30) { b->waitTold = 1; int w = 0; char names[400] = ""; size_t k = 0; for (int i = 0; i < b->n; i++) if (!b->rows[i].got) { w++; if (k + 60 < sizeof names) k += (size_t)snprintf(names + k, sizeof names - k, "%s%s", k ? ", " : "", b->rows[i].def.title); } if (w) fprintf(stderr, "[home] after 30 s, %d of %d rows still unanswered: %s\n", w, b->n, names); } /* (a row that never answers: which) */ timer_tick(&b->sw, dt); if (b->lib != lib_version()) lib_rows(b); timer_tick(&b->in, dt); }
 static void face_act(int a, int b) { (void)a; (void)b; pplat_haptic_k(HK_TICK, 0.5f); whos_open(0); }
 static void draw(void) {
   Board *b = me(); int disc = 1; float in = ease_apply(EASE_OUT, timer_x(&b->in));

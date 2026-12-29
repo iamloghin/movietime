@@ -21,7 +21,7 @@ static void send_json(const char *method, const char *path, cJSON *body);
 static void push_history(void);
 
 static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy, historyFlight;
-static Uint32 settingsAt, historyAt, pluginsAt;
+static Uint32 settingsAt, historyAt, pluginsAt, bootOkAt;
 static char baseBuf[260];
 
 static const char *const PREF_KEYS[] = {
@@ -157,6 +157,7 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   store_flush();
   net_json_free(j);
   settingsDirty = historyDirty = pluginsDirty = 0;
+  bootOkAt = SDL_GetTicks();
   finish(x, 1, NULL);
 }
 
@@ -201,6 +202,8 @@ static void push_history(void) {
 void mt_refresh(MtCb cb, void *ud) {
   if (!mt_active()) { if (cb) cb(0, mt_status_message(404), ud); return; }
   push_history(); /* Sync Now, launch and resume: local history and its telemetry go up first */
+  /* a background refresh (launch, resume) reuses a bootstrap from the last 90 s; Sync Now passes a callback and always asks */
+  if (!cb && bootOkAt && SDL_GetTicks() - bootOkAt < 90000) return;
   boot_get(mt_profile_id(), 0, cb, ud);
 }
 
@@ -213,6 +216,7 @@ void mt_sign_out(void) {
   store_remove("addons");
   applying = 0;
   settingsDirty = historyDirty = pluginsDirty = 0;
+  bootOkAt = 0;
   lib_invalidate();
   store_flush();
 }
