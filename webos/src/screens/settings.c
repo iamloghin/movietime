@@ -36,10 +36,8 @@
 #include <string.h>
 #include <time.h>
 #include "core/hit.h"
-#include "core/tmdb.h"
 #include "core/trakt.h"
 #include "core/movietime.h"
-#include "core/ratings.h"
 #include "ui/mtavatar.h"
 #include "ui/osk.h"
 #include "core/prefsubs.h"
@@ -54,7 +52,6 @@
 #include <SDL2/SDL.h>
 #include <ctype.h>
 #define LOOK_H 300.0f
-#define KEYS_H 446.0f
 #define ACCT_H 150.0f
 #define TRAKT_H 250.0f      /* not connected: what it brings and the way in */
 #define TRAKT_HC 144.0f     /* connected: who, since when, what was watched (its switch and Disconnect are the rows under it) */
@@ -107,7 +104,7 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
 static Setting mtProfS[3]; /* MovieTime profile: id, display name, avatar */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10], rateS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, traktS[6], addonS[40], acctS[1], supS[10];
 static struct { int edit; char name[160]; Osk osk; int avSel; int nameBtn; unsigned seen; char seenName[160]; } MT; /* nameBtn: 0 field, 1 Save, 2 Cancel */
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
@@ -160,26 +157,11 @@ static int addon_opts(void) {
     else snprintf(s->ds, sizeof s->ds, "%s", T("Off on this TV only")); } /* (one profile: it stays this TV's choice) */
   return n;
 }
-/* the user's own keys, added from the phone: TMDB (titles and descriptions in the app's language, its reviews) and
-   Trakt (ratings, their spread, people's comments); Language points here */
-static int tmdbOn, traktOn;
-/* Language's page is the list itself: every language a row in its own words (Auto with the TV's), the one in use
-   ticked, OK on one switches to it (the app redrawn in it, in the same place); Titles and descriptions last when the
-   build has no TMDB key of its own */
 static int lang_opts(void) {
-  tmdbOn = tmdb_has_key(); int n = 0;
+  int n = 0;
   for (int i = 0; i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v);
     if (!strcmp(langOpt.opts[i].v, "auto")) snprintf(lb, sizeof lb, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); else snprintf(lb, sizeof lb, "%s", langOpt.opts[i].lb);
     set_act(s, k, lb, ""); s->raw = 1; }
-  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
-  return n;
-}
-static int keys_opts(void) {
-  int n = 0; tmdbOn = tmdb_has_key(); traktOn = trakt_has_key();
-  if (!tmdb_builtin()) set_act(&keyS[n++], "__tmdb", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB. OK to change the key" : "Only in English. OK to add a TMDB key from your phone");
-  if (tmdbOn && !tmdb_builtin()) set_act(&keyS[n++], "__tmdbOff", "Remove the TMDB key", "Titles and descriptions go back to English");
-  if (!trakt_builtin()) set_act(&keyS[n++], "__trakt", "Ratings and reviews", traktOn ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id" : "OK to add a Trakt client id from your phone");
-  if (traktOn && !trakt_builtin()) set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
   return n;
 }
 /* Trakt: connect this TV with a code, then a switch for what you watch and a way out */
@@ -187,7 +169,7 @@ static int keys_opts(void) {
 static int trakt_st(void) { return getenv("SB_TRAKT_DEMO") ? TRAKT_LINKED : scrobble_state(); } /* (SB_TRAKT_DEMO, development: the page as connected, with sample figures, for a picture of it) */
 static int trakt_opts(void) {
   int n = 0, st = trakt_st();
-  if (!trakt_client_id()[0] && st != TRAKT_LINKED) return 0; /* (no client id: the card says so, and OK adds one) */
+  if (!trakt_client_id()[0] && st != TRAKT_LINKED) return 0;
   if (st == TRAKT_LINKED) { set_s(&traktS[n++], "traktScrobble", "Track what you watch on Trakt", "", OO, 2, "true");
     set_s(&traktS[n++], "traktMarks", "Watched marks from Trakt", "What you watched anywhere shows as watched here. Marking by hand adds it to Trakt", OO, 2, "true");
     set_s(&traktS[n++], "traktCw", "Continue Watching from Trakt", "What you paused in other apps, to carry on here", OO, 2, "true");
@@ -210,9 +192,6 @@ static void trakt_code_ready(int ok, void *ud) {
   o.doneTitle = T("Connected to Trakt"); o.doneSub = NULL; o.doneHold = 1.8f; o.onClose = trakt_card_closed;
   qrcard_show(&o);
 }
-static void relang(void) { for (int i = 0; i < ncat; i++) if (cats[i].opts == langS) { cats[i].n = lang_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } for (int i = 0; i < ncat; i++) if (cats[i].opts == keyS) { cats[i].n = keys_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } S.dirty = 1; }
-static void on_tmdb_card(int on, void *ud) { (void)ud; if (on == tmdbOn) return; relang(); if (on) toast(T("Titles and descriptions in your language"), 2000, NULL); }
-static void on_trakt_card(int on, void *ud) { (void)ud; if (on == traktOn) return; relang(); if (on) toast(T("Ratings and comments now come from Trakt too"), 2000, NULL); }
 /* About: the update rows (as the update stands now), Share logs, and the upstream source */
 static void source_card(void);
 static unsigned aboutSeen;
@@ -235,19 +214,6 @@ static int about_opts(void) {
   { Setting *s = &supS[n++]; set_act(s, "__check", "Check for updates", ""); }
   set_act(&supS[n++], "__logs", "Share logs", "");
   { Setting *s = &supS[n++]; set_act(s, "__source", "Based on Stremio (GPL-3.0) · Source code", welcome_github_url()); }
-  return n;
-}
-static int rate_opts(void) {
-  int n = 0;
-  for (int i = 0; i < ratings_source_count() && n < 10; i++) {
-    const char *id = ratings_source_id(i); char k[40]; snprintf(k, sizeof k, "__rate:%s", id);
-    set_act(&rateS[n], k, ratings_source_label(id), "");
-    int on = ratings_pref_has(id), ord = 0;
-    if (on) for (int j = 0; j < ratings_pref_count(); j++) if (!strcmp(ratings_pref_at(j), id)) ord = j + 1;
-    if (on) snprintf(rateS[n].ds, sizeof rateS[n].ds, "%s  ·  %d", T("On"), ord);
-    else snprintf(rateS[n].ds, sizeof rateS[n].ds, "%s", T("Off"));
-    rateS[n].raw = 1; n++;
-  }
   return n;
 }
 /* Cache torrents on USB: a switch for the drive there (kept per drive), greyed with "No drive" when there is none */
@@ -336,11 +302,11 @@ static void build(void) {
     for (int j = 0; j < (int)(sizeof ORDER / sizeof *ORDER) && n < 40; j++) { int have = 0; for (int i = 0; i < i18n_lang_count(); i++) if (!strcmp(i18n_lang_code(i), ORDER[j])) have = 1; if (!have) continue;
       snprintf(s->dynS[n], 64, "%s", ORDER[j]); s->dyn[n].v = s->dynS[n]; s->dyn[n].lb = i18n_lang_name(ORDER[j]); n++; }
     s->opts = s->dyn; s->nopts = n; }
-  int nl = lang_opts(), nk = keys_opts(), na = addon_opts(), nmt = mtprof_opts(), nr = rate_opts();
+  int nl = lang_opts(), na = addon_opts(), nmt = mtprof_opts();
   set_act(&acctS[0], "__logout", "Log out", ""); /* (who it is: the card above it) */
   int nab = about_opts();
   /* grouped by task: what you watch, what the screens look like, account and system; Log out on its own, last */
-  Cat c[NCAT] = {
+  Cat c[] = {
     { "General", "Playback", "set_play", "Best stream, next episode, torrents", NULL, playS, 6, 0 }, /* (the counts: play_layout) */
     { "General", home_rows_only() ? "Arrange rows" : "Home Studio", "pf_edit", "", "hdemo", NULL, 0, 0, 2 }, /* (the tab itself opens it, on Home; its page, the studio playing) */
     { "General", "Player Studio", "ps_picture", "", "pdemo", NULL, 0, 0, 1 }, /* (the tab itself opens it; its page, the studio playing) */
@@ -350,12 +316,10 @@ static void build(void) {
     { "Account and system", "Profile", "set_acct", "Profile ID, display name and avatar", "mtprof", mtProfS, nmt, 0 },
     { "Account and system", "Profiles", "wn_people", "", NULL, profS, prof_opts(), 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
-    { "Account and system", "Surse note", "set_look", "Choose and reorder the scores on posters", NULL, rateS, nr, 0 },
-    { "Account and system", "Keys", "set_keys", "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 },
     { "Account and system", "About", "info", "Updates, logs and source", "about", supS, nab, 0 },
     { "", "Log out", "set_out", "", "acct", acctS, 0, 1 } }; /* (no row of its own: the category itself is the button, the page shows who is signed in) */
   int fullHome = home_edit_available() && !home_rows_only(); /* (Home Studio holds every Appearance setting: no Appearance page) */
-  ncat = 0; for (int i = 0; i < NCAT; i++) if ((c[i].opts != keyS || nk) && (c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && (c[i].opts != profS || !proflock_hide_switchers())) cats[ncat++] = c[i];
+  ncat = 0; for (int i = 0; i < (int)(sizeof c / sizeof c[0]) && ncat < NCAT; i++) if ((c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && (c[i].opts != profS || !proflock_hide_switchers())) cats[ncat++] = c[i];
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
@@ -528,7 +492,7 @@ static void layout(void) {
     S.catY[i] = y; S.catK[i] = k++; y += 64 + ROWGAP; }
   S.catsH = y - ROWGAP;
   /* the shown category's settings: the heading, a preview, then the rows (68 at least, 16 above and below the words) */
-  const Cat *c = &cats[S.shown]; S.prevH = !c->prev ? 0 : !strcmp(c->prev, "pdemo") || !strcmp(c->prev, "hdemo") ? CLW * 9 / 16 + 14 : !strcmp(c->prev, "about") ? about_h() + 14 : !strcmp(c->prev, "look") ? LOOK_H + 6 : !strcmp(c->prev, "keys") ? KEYS_H + 14 : !strcmp(c->prev, "acct") || !strcmp(c->prev, "mtprof") ? ACCT_H + 14 : !strcmp(c->prev, "trakt") ? (trakt_st() == TRAKT_LINKED ? TRAKT_HC : TRAKT_H) + 18 : 210 + 14; /* (the colour's picture sits right on its row) */
+  const Cat *c = &cats[S.shown]; S.prevH = !c->prev ? 0 : !strcmp(c->prev, "pdemo") || !strcmp(c->prev, "hdemo") ? CLW * 9 / 16 + 14 : !strcmp(c->prev, "about") ? about_h() + 14 : !strcmp(c->prev, "look") ? LOOK_H + 6 : !strcmp(c->prev, "acct") || !strcmp(c->prev, "mtprof") ? ACCT_H + 14 : !strcmp(c->prev, "trakt") ? (trakt_st() == TRAKT_LINKED ? TRAKT_HC : TRAKT_H) + 18 : 210 + 14; /* (the colour's picture sits right on its row) */
   y = HEADH + 18 + S.prevH; S.optN = c->n < MAXROWS ? c->n : MAXROWS;
   int same = S.raShown == S.shown;
   static RowA old[MAXROWS]; static float oldY[MAXROWS]; int oldN = S.optN0; memcpy(old, S.ra, sizeof old); memcpy(oldY, S.optY, sizeof oldY);
@@ -683,9 +647,6 @@ static int key(int k) {
   else if (0 && k == K_BACK && lookList && cat->opts == lookS && home_edit_available()) { lookList = 0; play_layout(); S.idx = 1; S.dirty = 1; return 1; } /* (the list: Back to its row) */
   else if (k == K_BACK) { S.zone = 0; return 1; }
   else if ((k == K_LEFT || k == K_RIGHT) && op && op->info) { if (k == K_LEFT) S.zone = 0; else nudge_start(&S.nudge, k); }
-  else if ((k == K_LEFT || k == K_RIGHT) && op && !strncmp(op->k, "__rate:", 7)) {
-    const char *id = op->k + 7; if (ratings_pref_has(id)) ratings_pref_move(id, k == K_RIGHT ? 1 : -1);
-    rate_opts(); S.dirty = 1; return 1; }
   else if (k == K_RIGHT && op && op->action) nudge_start(&S.nudge, k);
   else if ((k == K_LEFT || k == K_RIGHT) && op && !op->action && op->nopts > 0) { /* flick through the values: applied at once */
     if (!strcmp(op->k, "uiLang")) { open_pick(); return 1; } /* a new language restarts the app: choose it in the list */
@@ -696,11 +657,7 @@ static int key(int k) {
   else if (k == K_OK && op) {
     if (op->info) return 1;
     if (op->action && !strncmp(op->k, "__lang:", 7)) { set_val(&langOpt, op->k + 7, 0); return 1; } /* a language: at once */
-    if (op->action) { if (!strcmp(op->k, "__tmdb")) { qrcard_show_tmdb(on_tmdb_card, NULL); return 1; }
-      if (!strcmp(op->k, "__tmdbOff")) { tmdb_key_clear(); relang(); toast(T("Titles and descriptions in English"), 2000, NULL); return 1; }
-      if (!strcmp(op->k, "__trakt")) { qrcard_show_trakt(on_trakt_card, NULL); return 1; }
-      if (!strcmp(op->k, "__traktOff")) { trakt_key_clear(); relang(); toast(T("The Trakt id is gone"), 2000, NULL); return 1; }
-      if (!strcmp(op->k, "__keys")) { settings_open_keys(); return 1; }
+    if (op->action) {
       if (!strcmp(op->k, "__tserver")) { qrcard_show_tserver(ts_closed, NULL); return 1; }
       if (!strncmp(op->k, "__prof:", 7)) { int i = (int)(op - cat->opts); if (i >= 0 && i < PROF_MAX + 2 && pcFd[i] > 0) whos_edit_from(op->k + 7, pcFx[i], pcFy[i], pcFd[i]); else whos_edit(op->k + 7); return 1; }
       if (!strcmp(op->k, "__profAdd")) { whos_edit(NULL); return 1; }
@@ -711,7 +668,6 @@ static int key(int k) {
       if (!strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__logs")) logcard_show(); else if (!strcmp(op->k, "__guide")) welcome_show_guide();
       else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); about_opts(); }
       else if (!strcmp(op->k, "__source")) source_card();
-      else if (!strncmp(op->k, "__rate:", 7)) { ratings_pref_toggle(op->k + 7); rate_opts(); S.dirty = 1; }
       else if (!strcmp(op->k, "__mtName")) { snprintf(MT.name, sizeof MT.name, "%s", mt_display_name()); MT.edit = 1; MT.nameBtn = 0; SDL_StartTextInput(); if (!plat_text_input()) osk_open(&MT.osk); }
       else if (!strcmp(op->k, "__mtAvatar")) { MT.edit = 2; MT.avSel = 0; if (mt_avatar_kind() == MT_AV_PRESET) { for (int i = 0; i < mt_preset_count(); i++) if (!strcmp(mt_preset_id(i), mt_avatar_id())) MT.avSel = i; } }
       else if (!strcmp(op->k, "__logout")) logout(); return 1; } /* (only Log out signs out: a row with no action of its own does nothing) */
@@ -853,19 +809,6 @@ static void pv_draw(int kind, float x, float y, float w, float h, float a, int l
   if (kind == 1) pv_next(x, y, w, h, t + 0.6); /* (the still: the card come in; focused, it counts down from there) */
   else pv_skip(x, y, w, h, t, live);
   gfx_opacity_pop(); }
-/* Language: what a TMDB key brings, at a glance. One film as the app shows it without a key (English) and with
-   one (the app's language; French shows the idea when the app is in English); every few seconds the right card's
-   words sweep from English into the language, an accent line running ahead of them */
-static void tmdb_card(float x, float y, float w, float h, const char *tag, const char *ti, const char *ds, int lit, float a) {
-  int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; float pw = 104, ph = 156, px = rtl ? x + w - 16 - pw : x + 16, tx = rtl ? px - 18 : px + pw + 18, tw = w - pw - 50;
-  gfx_rrect(x, y, w, h, 16, lit ? RGBA(16, 14, 24, 214) : RGBA(16, 14, 24, 170)); gfx_ring(x, y, w, h, 16, lit ? 2 : 1, lit ? col_alpha(ACC, 0.85f) : WHITE_A(36));
-  const char *pu = demo_art("demo3.poster.webp"); GLuint pt = img_get_shaped(pu, (int)pw, (int)ph, 10, 0);
-  if (!ph_picture(pt, px, y + (h - ph) / 2, pw, ph, 10, WHITE_A(lit ? 255 : 150))) ph_box(px, y + (h - ph) / 2, pw, ph, 10);
-  float ty = y + 16; text_draw(tag, tx, ty, 18, 700, lit ? ACC3 : WHITE_A(150), 1.0f, tw, al); ty += text_line_height(18) + 8;
-  gfx_opacity_push(a); int tn = text_draw_wrapped(ti, tx, ty, tw, 2, 24, 800, WHITE_A(lit ? 255 : 190), -0.3f, al, 29); ty += tn * 29 + 2; /* a long title: two lines, the words give one */
-  { char m[64]; snprintf(m, sizeof m, "2001 \xc2\xb7 %s", lit ? T("Animation") : "Animation"); text_draw(m, tx, ty, 20, 600, WHITE_A(lit ? 170 : 120), 0, tw, al); } ty += text_line_height(20) + 8;
-  text_draw_wrapped(ds, tx, ty, tw, tn > 1 ? 2 : 3, 19, 400, WHITE_A(lit ? 215 : 140), 0, al, 25); gfx_opacity_pop();
-}
 /* Log out's page: who is signed in, to read only (Log out under it is the one thing to press): the letter on a clean
    disc, the email, the account (Premium until when, or a Stremio account) and since when, the library and the addons */
 static void figure(const char *v, const char *cap, float x, float y, int al, float vpx) { text_draw(v, x, y, (int)vpx, 800, WHITE_A(250), -0.6f, 0, al); char u[64]; snprintf(u, sizeof u, "%s", cap); text_upper(u, sizeof u); text_draw(u, x, y + text_line_height((int)vpx) + 2, 18, 700, WHITE_A(140), 1.2f, 0, al); }
@@ -907,7 +850,8 @@ static void trakt_hit(int a, int b) { (void)a; (void)b; trakt_go(); }
 static void trakt_hover(int a, int b) { (void)a; (void)b; } /* (the card takes no focus: a pointer over it changes nothing) */
 static void preview_trakt(float x, float y, float w) {
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ar = rtl ? ALIGN_LEFT : ALIGN_RIGHT; scrobble_profile_ask();
-  int st0 = trakt_st(); float kh = st0 == TRAKT_LINKED ? TRAKT_HC : TRAKT_H, kr = 22; int st = st0, hasId = trakt_client_id()[0] != 0; const TraktProfile *tp = scrobble_profile();
+  int st0 = trakt_st(); float kh = st0 == TRAKT_LINKED ? TRAKT_HC : TRAKT_H, kr = 22; int st = st0; const TraktProfile *tp = scrobble_profile();
+  if (st != TRAKT_LINKED && !trakt_client_id()[0]) return;
   static TraktProfile demo = { "moviebuff", "Sam Carter", "2019-03-14", 1, 412, 3210, 1, 1, 136500 }; if (getenv("SB_TRAKT_DEMO")) tp = &demo; /* (development: the connected card, for a picture of it) */
   gfx_rrect(x, y, w, kh, kr, WHITE_A(10)); gfx_rrect_v(x, y, w, kh * 0.6f, kr, WHITE_A(12), WHITE_A(0)); gfx_ring(x, y, w, kh, kr, 1, WHITE_A(26)); /* (the page's own glass) */
   if (st != TRAKT_LINKED) hit_add(x, y, w, kh, trakt_hover, trakt_hit, 0, 0);
@@ -927,7 +871,7 @@ static void preview_trakt(float x, float y, float w) {
       for (int i = 2; i >= 0; i--) { float fwd = fmaxf(text_width(v[i], 38, 800, -0.6f), text_width(cp[i], 18, 700, 1.2f) + 8); figure(v[i], cp[i], fx, fy, ar, 38); fx += rtl ? fwd + 34 : -(fwd + 34); } }
   } else {
     text_draw("Trakt", hx, t1, 30, 800, WHITE_A(255), -0.5f, hw, al);
-    const char *sub = st == TRAKT_RELINK ? T("Trakt signed this TV out. OK shows a new code") : !hasId ? T("Needs a Trakt client id under Keys") : T("OK shows a code for your phone or computer");
+    const char *sub = st == TRAKT_RELINK ? T("Trakt signed this TV out. OK shows a new code") : T("OK shows a code for your phone or computer");
     text_draw(sub, hx, t1 + text_line_height(30) + 4, 21, 600, WHITE_A(160), 0, hw, al);
     const char *bl[2] = { T("Films and episodes show on Trakt as you watch"), T("Ratings and reviews from Trakt") }; float by = ly + D + 24;
     for (int i = 0; i < 2; i++) { float bx = rtl ? x + w - L - 24 : x + L; icon_draw("check", bx, by + 3, 24, ACC3);
@@ -938,35 +882,10 @@ static void preview_trakt(float x, float y, float w) {
     uint32_t cc = WHITE_A(240); float kx = rtl ? ccx + cw - 28 - 30 : ccx + 28; gfx_ring(kx, ccy + ch / 2 - 15, 30, 30, 15, 1.5f, col_alpha(cc, 0.8f)); icon_draw("k_ok", kx + 5, ccy + ch / 2 - 10, 20, cc);
     text_draw(cta, rtl ? kx - 12 : kx + 30 + 12, ccy + ch / 2 - text_line_height(23) / 2.0f, 23, 700, cc, 0, 0, al); }
 }
-/* OK on Trakt's card (not connected): the code to connect; no client id: the card to add one */
+/* OK on Trakt's card (not connected): the code to connect */
 static void trakt_go(void) { if (trakt_st() == TRAKT_LINKED) return;
-  if (!trakt_client_id()[0]) { qrcard_show_trakt(on_trakt_card, NULL); return; }
+  if (!trakt_client_id()[0]) return;
   toast(T("Getting a code from Trakt\xe2\x80\xa6"), 1500, NULL); scrobble_link_start(trakt_code_ready, NULL); }
-static void preview_keys(float x, float y, float w, float h) {
-  float u0, v0, u1, v1, t = (float)app_now(); int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
-  { float asp = 0; GLuint bt = img_get(demo_art("demo3.bg.webp"), 1280, 720, &asp); /* the demo film's own still */
-    if (bt && asp > 0) { img_cover_uv(asp, w / h, 0, &u0, &v0, &u1, &v1); gfx_image(bt, x, y, w, h, 18, WHITE_A(255), u0, v0, u1, v1); } else gfx_rrect(x, y, w, h, 18, RGB(0x1c, 0x1a, 0x24));
-    gfx_rrect(x, y, w, h, 18, col_alpha(PAGE, 0.78f)); }
-  const char *EN_T = "Spirited Away", *EN_D = "A girl wanders into a world of spirits and must work in a bathhouse to save her parents.";
-  int en = !strcmp(i18n_lang(), "en"); const char *LT = en ? "Le Voyage de Chihiro" : T(EN_T), *LD = en ? "Une fillette s\xe2\x80\x99\xc3\xa9gare dans un monde d\xe2\x80\x99" "esprits et doit travailler dans des bains pour sauver ses parents." : T(EN_D);
-  float cw = (w - 28 * 2 - 40) / 2, lx = rtl ? x + w - 28 - cw : x + 28, rx = rtl ? x + 28 : x + w - 28 - cw, ty = y + 22; /* two halves: TMDB, Trakt */
-  for (int k = 0; k < 2; k++) { float cx = k ? rx : lx, tx = rtl ? cx + cw : cx; const char *nm = k ? "Trakt" : "TMDB";
-    float nw = text_width(nm, 18, 700, 1.0f) + 20; gfx_rrect(rtl ? tx - nw : tx, ty, nw, 28, 14, k ? acc_a(0.3f) : RGBA(0x0d, 0x25, 0x3f, 220)); text_draw(nm, rtl ? tx - nw / 2 : tx + nw / 2, ty + 14 - text_line_height(18) / 2.0f, 18, 700, k ? ACC3 : RGB(0x1e, 0xd5, 0xa3), 1.0f, 0, ALIGN_CENTER);
-    text_draw(T(k ? "Ratings and comments" : "Titles in your language, reviews"), rtl ? tx - nw - 14 : tx + nw + 14, ty + 14 - text_line_height(20) / 2.0f, 20, 600, WHITE_A(200), 0, cw - nw - 14, al); }
-  float by = ty + 28 + 14;
-  /* TMDB: the card in English, then the language sweeping in (5 s loop); its review under it */
-  float ph = fmodf(t, 5.0f) / 5.0f, k = ph < 0.18f ? 0 : ph < 0.42f ? ease_apply(EASE_IN_OUT, (ph - 0.18f) / 0.24f) : ph < 0.92f ? 1 : 1 - ease_apply(EASE_IN_OUT, (ph - 0.92f) / 0.08f), ch = 192;
-  if (k < 1) { gfx_clip_push(rtl ? lx : lx + cw * k, by, cw * (1 - k), ch); tmdb_card(lx, by, cw, ch, T("Without a key"), EN_T, EN_D, 0, ph > 0.92f ? 1 - (ph - 0.92f) / 0.08f : 1); gfx_clip_pop(); }
-  if (k > 0) { gfx_clip_push(rtl ? lx + cw * (1 - k) : lx, by, cw * k, ch); tmdb_card(lx, by, cw, ch, T("With your key"), LT, LD, 1, 1); gfx_clip_pop(); }
-  if (k > 0.01f && k < 0.99f) { float sx = rtl ? lx + cw * (1 - k) : lx + cw * k; gfx_rrect(sx - 1.5f, by + 10, 3, ch - 20, 1.5f, ACC); gfx_glow_round(sx - 40, by, 80, ch, col_alpha(ACC, 0.5f), lx, by, cw, ch, 16); } /* the line running ahead */
-  revpanel_draw_comment(lx, by + ch + 12, cw, revpanel_sample(1), 0, revpanel_comment_lines(revpanel_sample(1), cw, 2), 1);
-  /* Trakt: the score with its spread, a comment; the bars grow in as the loop starts */
-  float g = ease_apply(EASE_OUT, fmodf(t, 5.0f) / 0.9f); int d[10]; const int *sd = revpanel_sample_dist(); for (int i = 0; i < 10; i++) d[i] = (int)(sd[i] * (0.05f + 0.95f * g) + 0.5f);
-  float sh = revpanel_draw_score(rx, by + 2, cw, 8.2f, "Trakt", 23140, d, 0);
-  revpanel_draw_comment(rx, by + sh + 14, cw, revpanel_sample(0), 0, revpanel_comment_lines(revpanel_sample(0), cw, 2), 1);
-  { const char *pv = T("Preview"); float tw2 = text_width(pv, 16, 700, 1.2f) + 22, tx2 = rtl ? x + 12 : x + w - 12 - tw2; gfx_rrect(tx2, y + 8, tw2, 26, 13, BLACK_A(130)); gfx_ring(tx2, y + 8, tw2, 26, 13, 1, WHITE_A(50)); text_draw(pv, tx2 + tw2 / 2, y + 21 - text_line_height(16) / 2.0f, 16, 700, WHITE_A(220), 1.2f, 0, ALIGN_CENTER); }
-  gfx_ring(x, y, w, h, 18, 1.5f, WHITE_A(40));
-}
 /* Appearance: the page in the chosen colour (its two glows, a lit row, the player's bar) over a title from Home, and the
    colours to choose from on a glass strip, the ring gliding to the one chosen. "From the logo" and "From the artwork":
    titles from Home in turn, each giving its own colour, a few drops of it flowing from its picture into the page */
@@ -1084,7 +1003,6 @@ static void preview_about(float x, float y, float w) {
 }
 /* a USB notice: Playback, on the USB drive's row (there it is switched on) */
 void settings_open_usb(void) { for (int i = 0; i < ncat; i++) if (cats[i].opts == playS) { int c = S.cat; S.cat = i; S.zone = 1; S.idx = iUsb; if (S.idx >= cats[i].n) S.idx = cats[i].n - 1; show_cat(i, i >= c ? 1 : -1); return; } }
-void settings_open_keys(void) { for (int i = 0; i < ncat; i++) if (cats[i].opts == keyS) { int c = S.cat; S.cat = i; S.zone = 1; S.idx = 0; show_cat(i, i >= c ? 1 : -1); return; } }
 void settings_dev_open(const char *spec) { /* (development: SB_OPEN="settings:<page>[:key=value;...]") */
   char b[300]; snprintf(b, sizeof b, "%s", spec); char *kv = strchr(b, ':'); if (kv) { *kv++ = 0; for (char *t = strtok(kv, ";"); t; t = strtok(NULL, ";")) { char *e = strchr(t, '='); if (e) { *e = 0; store_set(t, e + 1); } } }
   for (int i = 0; i < ncat; i++) if (!strcmp(cats[i].lb, b)) { S.cat = i; S.zone = cats[i].out || cats[i].go ? 0 : 1; S.idx = 0; show_cat(i, 1); return; } }
@@ -1234,7 +1152,7 @@ static void draw(void) {
     { line(T(c->lb), rtl ? clx + CLW - 24 : clx + 24, 0, HEADH, 38, 700, WHITE_A(255), -0.5f, CLW - 48, al);
       float y = HEADH + 18;
       if (c->prev && (!strcmp(c->prev, "pdemo") || !strcmp(c->prev, "hdemo"))) go_preview(c, clx, y, CLW, CLW * 9 / 16);
-      else if (c->prev) { if (!strcmp(c->prev, "about")) preview_about(clx, y, CLW); else if (!strcmp(c->prev, "acct")) preview_acct(clx, y, CLW); else if (!strcmp(c->prev, "mtprof")) preview_mtprof(clx, y, CLW); else if (!strcmp(c->prev, "trakt")) preview_trakt(clx, y, CLW); else if (!strcmp(c->prev, "keys")) preview_keys(clx, y, CLW, KEYS_H); else preview_look(clx, y, CLW, LOOK_H); } }
+      else if (c->prev) { if (!strcmp(c->prev, "about")) preview_about(clx, y, CLW); else if (!strcmp(c->prev, "acct")) preview_acct(clx, y, CLW); else if (!strcmp(c->prev, "mtprof")) preview_mtprof(clx, y, CLW); else if (!strcmp(c->prev, "trakt")) preview_trakt(clx, y, CLW); else preview_look(clx, y, CLW, LOOK_H); } }
     float vis0 = -S.optsY.v - 120, vis1 = -S.optsY.v + CLH + 20;
     for (int i = 0; i < S.optN; i++) { if (S.optY[i] + S.optH[i] < vis0 || S.optY[i] > vis1) continue; /* only what can be seen */
       float ry = S.optY[i] + S.ra[i].dy.v; int f = inZ && i == S.idx && !wnBtn; /* (What's new holding the focus: no row drawn focused, its highlight hidden, so none drawn in its colours) */
