@@ -165,7 +165,7 @@ static void start_plugins(const cJSON *arr, MtCb cb, void *ud) {
   if (plugLoad) { PlugLoad *old = plugLoad; plugLoad = NULL; if (old->addons) cJSON_Delete(old->addons); free(old); }
   PlugLoad *L = calloc(1, sizeof *L);
   L->gen = ++plugGen; L->addons = cJSON_CreateArray(); L->cb = cb; L->ud = ud; plugLoad = L;
-  if (!cJSON_IsArray(arr)) { plugins_finish(L); return; }
+  if (!cJSON_IsArray(arr)) { cJSON_Delete(L->addons); L->addons = NULL; plugins_finish(L); return; }
   const cJSON *p;
   cJSON_ArrayForEach(p, arr) {
     const char *url = js_either(p, "manifest_url", "manifestUrl", NULL);
