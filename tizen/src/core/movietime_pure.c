@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <stddef.h>
 
 int mt_canon_id(const char *raw, char *out, size_t cap) {
   if (!out || cap < 3) return 0;
@@ -143,10 +144,34 @@ int mt_display_name_ok(const char *raw, char *out, size_t cap) {
   return chars >= 1 && chars <= 32;
 }
 
+/* Preset list the picker reads. A later Stremio Origin set is dropped in here as ids and optional image URLs. */
 static const char *const AV_IDS[] = { "fox", "owl", "cat", "robot", "bear", "panda", "frog", "penguin", "rabbit", "dog", "mouse", "koala" };
 static const int AV_FACE[] = { 4, 7, 0, 15, 2, 5, 6, 8, 3, 1, 9, 11 };
+static const char *const AV_URL[] = { "", "", "", "", "", "", "", "", "", "", "", "" };
 int mt_avatar_preset_count(void) { return (int)(sizeof AV_IDS / sizeof AV_IDS[0]); }
 const char *mt_avatar_preset_id(int i) { return i >= 0 && i < mt_avatar_preset_count() ? AV_IDS[i] : ""; }
+const char *mt_avatar_preset_url(int i) { return i >= 0 && i < mt_avatar_preset_count() ? AV_URL[i] : ""; }
+int mt_avatar_preset_known(const char *id) {
+  if (!id || !*id) return 0;
+  for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(AV_IDS[i], id)) return 1;
+  /* a later Origin set may arrive before the picker list is updated: keep a plain preset id */
+  size_t n = strlen(id); if (n < 1 || n > 32) return 0;
+  for (const char *p = id; *p; p++) if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || (*p >= '0' && *p <= '9') || *p == '_' || *p == '-')) return 0;
+  return 1;
+}
+
+int mt_release_cmp(const char *a, const char *b) {
+  int ay = 0, am = 0, ad = 0, an = 0, by = 0, bm = 0, bd = 0, bn = 0;
+  if (a && *a == 'v') a++;
+  if (b && *b == 'v') b++;
+  if (a) sscanf(a, "%d.%d.%d-%d", &ay, &am, &ad, &an);
+  if (b) sscanf(b, "%d.%d.%d-%d", &by, &bm, &bd, &bn);
+  if (ay != by) return ay > by ? 1 : -1;
+  if (am != bm) return am > bm ? 1 : -1;
+  if (ad != bd) return ad > bd ? 1 : -1;
+  if (an != bn) return an > bn ? 1 : -1;
+  return 0;
+}
 int mt_avatar_face(const char *id) {
   if (!id) return -1;
   for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(AV_IDS[i], id)) return AV_FACE[i];

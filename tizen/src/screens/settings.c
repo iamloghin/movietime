@@ -16,6 +16,7 @@
 #include "screens/pstudio.h"
 #include "screens/board.h"
 #include "core/movietime.h"
+#include "core/mtratings.h"
 #include "platform/plat.h"
 #include "core/prevspike.h"
 #include "core/scrobble.h"
@@ -48,6 +49,7 @@
 #include "core/trakt.h"
 #include "screens/revpanel.h"
 #include "ui/qrcard.h"
+#include "ui/qr.h"
 #include "core/update.h"
 #include "screens/logcard.h"
 #include "screens/welcome.h"
@@ -106,11 +108,11 @@ int settings_player_choices(const char *k, const char **v, const char **lb, int 
   for (size_t i = 0; i < sizeof PL / sizeof PL[0]; i++) if (!strcmp(PL[i].k, k)) { int n = PL[i].n < max ? PL[i].n : max; for (int j = 0; j < n; j++) { if (v) v[j] = PL[i].o[j].v; if (lb) lb[j] = PL[i].o[j].lb; } if (def) *def = PL[i].d; return n; }
   if (def) *def = ""; return 0; }
 static int lookList, openLookList; /* Appearance as the plain list (else two rows: Home Studio, All options as a list) */
-#define NCAT 13
+#define NCAT 12
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
 static Setting mtS[3]; /* MovieTime profile: id, display name, avatar */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[1], supS[10];
+static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, keyS[12], traktS[6], addonS[40], acctS[1], supS[10];
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -149,6 +151,7 @@ static int addon_opts(void) {
   int n = 0; cJSON *l = sb_addons(); const cJSON *a;
   set_act(&addonS[n++], "__sync", "Sync addons now", "Fetch your addon list from your account");
   if (l) cJSON_ArrayForEach(a, l) { const cJSON *m = js_obj(a, "manifest"); const char *nm = js_str(m, "name", ""); if (!*nm || n >= 40) continue;
+    if (mt_is_meta_addon(a)) { Setting *s = &addonS[n++]; set_act(s, "__mtMeta", "MovieTime Meta", "System addon"); s->info = 1; s->raw = 1; continue; }
     char key[160], ak[150]; sb_addon_key(a, ak, sizeof ak); snprintf(key, sizeof key, "adOn_%s", ak);
     Setting *s = &addonS[n++]; set_s(s, key, nm, "", OO, 2, "true"); s->raw = 1;
     char ds[200] = ""; const char *ver = js_str(m, "version", ""); if (*ver) snprintf(ds, sizeof ds, "v%s", ver);
@@ -172,16 +175,42 @@ static int lang_opts(void) {
   for (int i = 0; i < langOpt.nopts && n < 42; i++) { Setting *s = &langS[n++]; char k[24], lb[96]; snprintf(k, sizeof k, "__lang:%s", langOpt.opts[i].v);
     if (!strcmp(langOpt.opts[i].v, "auto")) snprintf(lb, sizeof lb, "%s", T1("Auto ({lang})", "lang", i18n_lang_name(i18n_tv_lang()))); else snprintf(lb, sizeof lb, "%s", langOpt.opts[i].lb);
     set_act(s, k, lb, ""); s->raw = 1; }
-  if (!tmdb_builtin()) set_act(&langS[n++], "__keys", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB (under Keys)" : "Only in English. Add a TMDB key under Keys");
   return n;
 }
+static const char *rs_name(const char *id) {
+  return !strcmp(id, "imdb") ? "IMDb" : !strcmp(id, "tomatoes") ? "Rotten Tomatoes" : !strcmp(id, "tomatoesAudience") ? "Audience score"
+    : !strcmp(id, "metacritic") ? "Metacritic" : !strcmp(id, "metacriticUser") ? "Metacritic users" : !strcmp(id, "letterboxd") ? "Letterboxd"
+    : !strcmp(id, "tmdb") ? "TMDB" : !strcmp(id, "trakt") ? "Trakt" : !strcmp(id, "rogerebert") ? "Roger Ebert" : !strcmp(id, "myanimelist") ? "MyAnimeList" : id;
+}
 static int keys_opts(void) {
-  int n = 0; tmdbOn = tmdb_has_key(); traktOn = trakt_has_key();
-  if (!tmdb_builtin()) set_act(&keyS[n++], "__tmdb", "Titles and descriptions", tmdbOn ? "In the app\xe2\x80\x99s language, from TMDB. OK to change the key" : "Only in English. OK to add a TMDB key from your phone");
-  if (tmdbOn && !tmdb_builtin()) set_act(&keyS[n++], "__tmdbOff", "Remove the TMDB key", "Titles and descriptions go back to English");
-  if (!trakt_builtin()) set_act(&keyS[n++], "__trakt", "Ratings and reviews", traktOn ? "The rating, its spread and people\xe2\x80\x99s comments, from Trakt. OK to change the id" : "OK to add a Trakt client id from your phone");
-  if (traktOn && !trakt_builtin()) set_act(&keyS[n++], "__traktOff", "Remove the Trakt id", "Ratings and comments from the other sources alone");
+  static const char *ALL[] = { "imdb", "tomatoes", "tomatoesAudience", "metacritic", "metacriticUser", "letterboxd", "tmdb", "trakt", "rogerebert", "myanimelist" };
+  char on[10][20]; int no = mt_rating_sources(on, 10), n = 0;
+  for (int i = 0; i < no && n < 12; i++) { char k[24], ds[80]; snprintf(k, sizeof k, "__rs:%s", on[i]); snprintf(ds, sizeof ds, "%s · %d", T("On"), i + 1);
+    set_act(&keyS[n], k, rs_name(on[i]), ds); keyS[n].raw = 1; n++; }
+  for (int i = 0; i < 10 && n < 12; i++) { int have = 0; for (int j = 0; j < no; j++) if (!strcmp(on[j], ALL[i])) have = 1; if (have) continue;
+    char k[24]; snprintf(k, sizeof k, "__rs:%s", ALL[i]); set_act(&keyS[n], k, rs_name(ALL[i]), T("Off")); keyS[n].raw = 1; n++; }
   return n;
+}
+static void rs_save(char ids[][20], int n) {
+  const char *p[10]; for (int i = 0; i < n && i < 10; i++) p[i] = ids[i];
+  mt_set_rating_sources(p, n, NULL, NULL);
+  int ac = cat_of(keyS); if (ac >= 0) cats[ac].n = keys_opts(); S.dirty = 1;
+}
+static int rs_key(Setting *op, int k) {
+  if (!op || strncmp(op->k, "__rs:", 5)) return 0;
+  const char *id = op->k + 5; char on[10][20]; int no = mt_rating_sources(on, 10), at = -1;
+  for (int i = 0; i < no; i++) if (!strcmp(on[i], id)) at = i;
+  if (k == K_OK) {
+    if (at >= 0) { if (no <= 1) return 1; for (int i = at; i < no - 1; i++) memcpy(on[i], on[i + 1], 20); no--; }
+    else if (no < 10) snprintf(on[no++], 20, "%s", id);
+    rs_save(on, no); return 1;
+  }
+  if ((k == K_LEFT || k == K_RIGHT) && at >= 0) {
+    int to = at + (k == K_RIGHT ? 1 : -1); if (to < 0 || to >= no) return 1;
+    char tmp[20]; memcpy(tmp, on[at], 20); memcpy(on[at], on[to], 20); memcpy(on[to], tmp, 20);
+    rs_save(on, no); S.idx = to; return 1;
+  }
+  return 0;
 }
 /* Trakt: connect this TV with a code, then a switch for what you watch and a way out */
 /* Trakt, at the end of Playback: one row to connect (OK: its code on a card); connected, a switch and Disconnect under it */
@@ -251,8 +280,8 @@ static void name_save(void) {
   PE.busy = 1; mt_set_display_name(clean, on_prof_saved, NULL);
 }
 static void name_open(void) {
-  PE.mode = 1; PE.busy = 0; snprintf(PE.name, sizeof PE.name, "%s", mt_display_name());
-  if (plat_text_input()) SDL_StartTextInput(); else osk_open(&PE.osk);
+  PE.mode = 1; PE.busy = 0; PE.pick = 0; snprintf(PE.name, sizeof PE.name, "%s", mt_display_name());
+  SDL_StartTextInput(); if (!plat_text_input()) osk_open(&PE.osk);
 }
 static void avatar_open(void) {
   PE.mode = 2; PE.busy = 0; PE.pick = 0;
@@ -267,14 +296,16 @@ static void avatar_apply(void) {
 static int pe_key(int k) {
   if (PE.mode == 1) {
     if (PE.busy) return 1;
-    if (!plat_text_input() && PE.osk.open) {
+    if (!plat_text_input() && PE.osk.open && !plat_ime_up()) {
       if (k == K_BACK && !PE.name[0]) { name_stop(); return 1; }
       if (k == K_OK && PE.osk.r < 4 && name_chars(PE.name) >= 32) { nudge_start(&PE.osk.nudge, K_RIGHT); return 1; }
       int r = osk_key(&PE.osk, k, PE.name, sizeof PE.name);
       if (r == 2) { if (k == K_OK) name_save(); else name_stop(); }
       return 1;
     }
-    if (k == K_OK) { name_save(); return 1; }
+    if (k == K_DOWN) { PE.pick = 0; return 1; }
+    if (k == K_LEFT || k == K_RIGHT) { PE.pick = PE.pick ? 0 : 1; return 1; }
+    if (k == K_OK) { if (PE.pick == 1) name_stop(); else name_save(); return 1; }
     if (k == K_BACK) { size_t n = strlen(PE.name); if (n) { n--; while (n && ((unsigned char)PE.name[n] & 0xc0) == 0x80) n--; PE.name[n] = 0; } else name_stop(); return 1; }
     return 1;
   }
@@ -312,10 +343,14 @@ static void pe_draw(void) {
   if (!PE.mode) return;
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A(170));
   if (PE.mode == 1) {
-    text_draw(T("Display name"), SB_W / 2, 120, 36, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
-    gfx_rrect(SB_W / 2 - 360, 180, 720, 72, 16, WHITE_A(18));
-    text_draw(PE.name[0] ? PE.name : T("Display name"), SB_W / 2, 198, 32, 600, WHITE_A(PE.name[0] ? 255 : 120), 0, 680, ALIGN_CENTER);
-    if (PE.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&PE.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 48, kw); }
+    text_draw(T("Display name"), SB_W / 2, 88, 36, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    gfx_rrect(SB_W / 2 - 360, 148, 720, 72, 16, WHITE_A(18));
+    text_draw(PE.name[0] ? PE.name : T("Display name"), SB_W / 2, 166, 32, 600, WHITE_A(PE.name[0] ? 255 : 120), 0, 680, ALIGN_CENTER);
+    { const char *lb[2] = { T("Save"), T("Cancel") };
+      for (int i = 0; i < 2; i++) { float bw = 220, bh = 60, bx = SB_W / 2 + (i ? 16 : -bw - 16), by = 240;
+        if (PE.pick == i) lglass_accent(bx, by, bw, bh, bh / 2, 1); else { gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A(18)); gfx_ring(bx, by, bw, bh, bh / 2, 1, WHITE_A(40)); }
+        text_draw(lb[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, PE.pick == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER); } }
+    if (PE.osk.a.v > 0.001f && !plat_ime_up()) { float kw = 10 * 76 + 9 * 8; osk_draw(&PE.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 48, kw); }
   } else {
     text_draw(T("Avatar"), SB_W / 2, 80, 36, 700, WHITE_A(255), 0, 0, ALIGN_CENTER);
     int n = mt_avatar_preset_count(), cols = 4; float cell = 150, gap = 28;
@@ -323,7 +358,9 @@ static void pe_draw(void) {
     for (int i = 0; i < n; i++) {
       int col = i % cols, row = i / cols; float x = x0 + col * (cell + gap), y = y0 + row * (cell + gap);
       int on = PE.pick == i; if (on) gfx_ring(x - 6, y - 6, cell + 12, cell + 12, (cell + 12) / 2, 3, ACC);
-      face_draw((unsigned)mt_avatar_face(mt_avatar_preset_id(i)), i % FACE_PALETTES, x + cell / 2, y + cell / 2, cell - 16, NULL, 1);
+      { const char *url = mt_avatar_preset_url(i); GLuint t = url && *url ? img_get_shaped(url, (int)(cell - 16), (int)(cell - 16), (cell - 16) / 2, 1) : 0;
+        if (t) gfx_image(t, x + 8, y + 8, cell - 16, cell - 16, 0, WHITE_A(255), 0, 0, 1, 1);
+        else face_draw((unsigned)mt_avatar_face(mt_avatar_preset_id(i)), i % FACE_PALETTES, x + cell / 2, y + cell / 2, cell - 16, NULL, 1); }
     }
     float ry = y0 + 3 * (cell + gap) + 8, rw = 420, rx = SB_W / 2 - rw / 2;
     gfx_rrect(rx, ry, rw, 64, 16, PE.pick >= n ? acc_a(0.35f) : WHITE_A(16));
@@ -338,14 +375,9 @@ static int prof_opts(void) { int n = 0;
   return n; }
 static int about_opts(void) {
   int n = 0; const char *av = update_avail(); int st = update_state(); aboutSeen = update_serial();
-  /* the rows say what they do and no more (an install says how it goes, while it goes) */
-  if (av) { Setting *s = &supS[n++]; set_act(s, "__upd", st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()); s->raw = 1; }
-  { Setting *s = &supS[n++]; set_act(s, "__check", T("Check for updates"), ""); s->raw = 1; } /* (its answer comes as a toast) */
-  set_act(&supS[n++], "__logs", "Report a bug / Share logs", "");
-  { extern int crashrep_available(void); if (crashrep_available()) { extern int crashrep_summaries_built(void); int sm = crashrep_summaries_built(); set_s(&supS[n++], "crashReports", sm ? "Send crash and device reports" : "Send crash reports", "", OO, 2, sm ? "true" : "false"); } /* (one switch for both: the owner, 2026-12-01) */ } /* (only a crash: sealed, kept 30 days; core/crashrep.c. Help improve playback: a short summary after a film, no title or address: crashrep_film_end. Both on by default, the owner 2026-12-01) */
-  set_act(&supS[n++], "__discord", "Join our Discord", ""); /* Discord's mark beside it; OK: a card with its code */
-  set_act(&supS[n++], "__source", "Source code", SOURCE_URL); /* upstream source and credits */
-  set_s(&supS[n++], "nerdStats", "Stats for nerds", "", OO, 2, "false"); /* under it: the list scrolls to it */
+  { Setting *s = &supS[n++]; set_act(s, "__check", T("Check for updates"), av ? av : st == UPD_CHECKING ? T("Checking for updates…") : ""); s->raw = 1; }
+  set_act(&supS[n++], "__logs", "Share logs", "");
+  set_act(&supS[n++], "__source", "Based on Stremio (GPL-3.0) · Source code", SOURCE_URL);
   return n;
 }
 /* Cache torrents on USB: a switch for the drive there (kept per drive), greyed with "No drive" when there is none */
@@ -451,12 +483,11 @@ static void build(void) {
     { "Account and system", "Profile", "set_acct", "Name, avatar and profile ID", "mtprof", mtS, mt_opts(), 0 },
     { "Account and system", "Profiles", "wn_people", "", NULL, profS, prof_opts(), 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
-    { "Account and system", "Trakt", "set_trakt", "Track what you watch", "trakt", traktS, 1, 0 },
-    { "Account and system", "Keys", "set_keys", "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 },
-    { "Account and system", "About", "info", "Version, updates, logs and source", "about", supS, nab, 0 },
+    { "Account and system", "Rating sources", "set_keys", "Choose and reorder the scores on posters", NULL, keyS, nk, 0 },
+    { "Account and system", "About", "info", "Updates, logs and source", "about", supS, nab, 0 },
     { "", "Disconnect", "set_out", "", "acct", acctS, 0, 1 } }; /* (no row of its own: the category itself is the button, the page shows who is signed in) */
   int fullHome = home_edit_available() && !home_rows_only(); /* (Home Studio holds every Appearance setting: no Appearance page) */
-  ncat = 0; for (int i = 0; i < NCAT; i++) if ((c[i].opts != keyS || nk) && (c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && (c[i].opts != profS || !proflock_hide_switchers())) cats[ncat++] = c[i];
+  ncat = 0; for (int i = 0; i < NCAT; i++) if ((c[i].go != 2 || home_edit_available()) && (c[i].opts != lookS || !fullHome) && (c[i].opts != profS || !proflock_hide_switchers())) cats[ncat++] = c[i];
   play_layout(); S.dirty = 1;
   best_caps_probe(caps_known, NULL); /* (the Dolby Vision row, once the TV has said) */
 }
@@ -475,7 +506,7 @@ static const char *val_text(const Setting *o, char *buf, size_t cap) {
   return o->nopts ? T(o->opts[0].lb) : "";
 }
 /* a new category's settings come in from the side the focus moved to */
-static void show_cat(int i, int dir) { S.shown = i; S.optsAt = app_now(); S.optsDir = dir; S.dirty = 1; S.raShown = -1; }
+static void show_cat(int i, int dir) { S.shown = i; S.optsAt = app_now(); S.optsDir = dir; S.dirty = 1; S.raShown = -1; if (i >= 0 && i < ncat && cats[i].opts == supS && update_state() != UPD_CHECKING) update_check(0); }
 static struct { int on, cat, idx; } resumeAt; /* Edit Home opened from here: back on its row when it closes */
 static void enter(const void *p) { (void)p;
   const char *email = sb_user_email(); char prem[96] = ""; /* (a Premium account says until when; any other, nothing) */
@@ -695,9 +726,7 @@ static int key(int k) {
   if (cats[S.cat].go) { if (k == K_OK) go_open(cats[S.cat].go); else if (k == K_BACK || k == (app_rtl() ? K_RIGHT : K_LEFT)) S.zone = 0; else nudge_start(&S.nudge, k); return 1; } /* (its page has no rows: OK opens it, from wherever the focus is) */
   Cat *cat = &cats[S.cat]; Setting *op = S.idx < cat->n ? &cat->opts[S.idx] : NULL;
   if (best_speed_busy()) { if (k == K_BACK) { best_speed_cancel(); toast(T("Speed test stopped"), 1800, NULL); } else nudge_start(&S.nudge, k); return 1; } /* the test: held on its row, in view, till it lands; Back stops it */
-  if (wnBtn) { if (cat->opts != supS) wnBtn = 0;
-    else { if (k == K_OK) welcome_show_whatsnew(); else if (k == K_DOWN) wnBtn = 0; else if (k == K_LEFT || k == K_BACK) { wnBtn = 0; S.zone = 0; } else nudge_start(&S.nudge, k); return 1; } }
-  if (k == K_UP && S.idx == 0 && cat->opts == supS) { wnBtn = 1; return 1; } /* up from About's first row: What's new */
+  if (wnBtn) wnBtn = 0;
   if (op && op->off && (k == K_OK || k == K_RIGHT)) { nudge_start(&S.nudge, k); return 1; } /* a greyed row: read, not changed */
   if (cat->opts == profS && (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN)) { /* the cards: a grid */
     int nc = 0; while (nc < cat->n && is_pcard(&cat->opts[nc])) nc++; int i = S.idx;
@@ -720,8 +749,10 @@ static int key(int k) {
     if (is_switch(op)) { set_val(op, k == K_RIGHT ? "true" : "false", 0); return 1; }
     const char *cur = cur_val(op); int ci = 0; for (int i = 0; i < op->nopts; i++) if (!strcmp(op->opts[i].v, cur)) ci = i;
     ci = (ci + (k == K_RIGHT ? 1 : -1) + op->nopts) % op->nopts; set_val(op, op->opts[ci].v, app_mirror_key(k) == K_RIGHT ? 1 : -1); return 1; }
+  else if (op && rs_key(op, k)) return 1;
   else if (k == K_LEFT) S.zone = 0;
   else if (k == K_OK && op) {
+    if (rs_key(op, k)) return 1;
     if (op->info) return 1;
     if (op->action && !strncmp(op->k, "__lang:", 7)) { set_val(&langOpt, op->k + 7, 0); return 1; } /* a language: at once */
     if (op->action) { if (!strcmp(op->k, "__tmdb")) { qrcard_show_tmdb(on_tmdb_card, NULL); return 1; }
@@ -739,7 +770,7 @@ static int key(int k) {
       if (!strcmp(op->k, "__homeEdit")) { resumeAt.on = 1; resumeAt.cat = S.cat; resumeAt.idx = S.idx; homeedit_open_home(); return 1; }
       if (!strcmp(op->k, "__traktUnlink")) { scrobble_unlink(); board_invalidate(); trakt_relayout(); toast(T("Trakt is disconnected"), 2000, NULL); return 1; }
       if (!strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__logs")) logcard_show(); else if (!strcmp(op->k, "__guide")) welcome_show_guide();
-      else if (!strcmp(op->k, "__source")) source_card(); else if (!strcmp(op->k, "__upd")) update_install(); else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); } else if (!strcmp(op->k, "__discord")) discord_card(); else if (!strcmp(op->k, "__logout")) logout(); return 1; } /* (only Log out signs out: a row with no action of its own does nothing) */
+      else if (!strcmp(op->k, "__source")) source_card(); else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); } else if (!strcmp(op->k, "__logout")) logout(); return 1; }
     if (is_switch(op)) { set_val(op, !strcmp(cur_val(op), "true") ? "false" : "true", 0); return 1; } /* a switch: OK flips it */
     open_pick(); return 1; }
   return 1;
@@ -756,7 +787,7 @@ static void tick(float dt) {
   if (usb_serial() != usbSeen) { usb_row(); play_layout(); S.dirty = 1; } /* a drive came or went, or its switch moved */
   if (update_serial() != aboutSeen) { for (int i = 0; i < ncat; i++) if (cats[i].opts == supS) { cats[i].n = about_opts(); if (S.cat == i && S.idx >= cats[i].n) S.idx = cats[i].n - 1; } S.dirty = 1; } /* the update moved on: its rows follow */
   { int fr = (S.zone == 1 || S.zone == 2) && S.cat == S.shown && S.idx < cats[S.shown].n && S.idx < MAXROWS && pv_kind(&cats[S.shown].opts[S.idx]) ? S.idx : -1; if (fr != pvFocusRow) { pvFocusRow = fr; pvFocusAt = app_now(); if (fr >= 0) pvKindFocusAt[pv_kind(&cats[S.shown].opts[fr])] = pvFocusAt; } } /* (a preview row focused: its scene plays from here) */
-  if (PE.mode) osk_tick(&PE.osk, dt);
+  if (PE.mode) { if (plat_ime_up() && PE.osk.open) osk_close(&PE.osk); osk_tick(&PE.osk, dt); }
   { static unsigned pg; if (mt_profile_gen() != pg) { pg = mt_profile_gen(); mt_opts(); S.dirty = 1; } }
   if (S.dirty) layout();
   nudge_tick(&S.nudge, dt); tween_tick(&S.catsY, dt); tween_tick(&S.optsY, dt); tween_tick(&S.pickY, dt); tween_tick(&S.pkA, dt); tween_tick(&S.pkX, dt); tween_tick(&S.loA, dt);
@@ -1079,8 +1110,13 @@ static void preview_look(float x, float y, float w, float h) {
 #define AB_ICO 140.0f
 static float about_hd(void) { float b = text_line_height(46) + 4 + text_line_height(28) + 14 + 16 + text_line_height(26); return b > AB_ICO ? b : AB_ICO; } /* the head: icon and words, centred */
 static float about_h(void) {
-  static float h; static unsigned ser = ~0u; static const char *lang; if (ser == update_serial() && lang == i18n_lang()) return h; /* measured once per change, not per frame */
-  ser = update_serial(); lang = i18n_lang(); int n = update_note_count(); h = 28 + about_hd() + 28; if (n) { h += 22 + 20 + text_line_height(26) + 12; for (int i = 0; i < n; i++) h += text_wrap_count(update_note(i), CLW - 60 - 24, 3, 26, 400, 0) * 34 + 8; } return h; }
+  static float h; static unsigned ser = ~0u; static const char *lang; if (ser == update_serial() && lang == i18n_lang()) return h;
+  ser = update_serial(); lang = i18n_lang(); int n = update_avail() ? update_note_count() : 0;
+  h = 28 + about_hd() + 28;
+  if (update_avail()) { h += 22 + 20; if (n) { for (int i = 0; i < n && i < 3; i++) h += text_wrap_count(update_note(i), CLW - 60 - 24, 2, 24, 400, 0) * 30 + 6; }
+    h += 16 + text_wrap_count(T("New version available — install movietime-tizen.tpk from the Release"), CLW - 60, 3, 24, 600, 0) * 30 + 16 + 180; }
+  return h;
+}
 static void wn_focus(int a, int b) { (void)a; (void)b; S.zone = 1; wnBtn = 1; }
 static void wn_act(int a, int b) { (void)a; (void)b; welcome_show_whatsnew(); }
 static void preview_about(float x, float y, float w) {
@@ -1088,21 +1124,22 @@ static void preview_about(float x, float y, float w) {
   gfx_rrect(x, y, w, h, 18, RGB(0x1c, 0x1a, 0x24));
   static char icon[1100]; if (!icon[0]) snprintf(icon, sizeof icon, "file://%s/movietime-logo.png", plat_asset_dir());
   float ix = rtl ? x + w - 30 - AB_ICO : x + 30, asp; GLuint t = img_get(icon, 256, 256, &asp); if (t) gfx_image(t, ix, y + 28 + (about_hd() - AB_ICO) / 2, AB_ICO, AB_ICO, 0, WHITE_A(255), 0, 0, 1, 1);
-  const char *stt = av ? T1("Version {v} is available", "v", av) : st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : T("Up to date");
+  const char *stt = av ? av : st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : st == UPD_NONE ? T("You have the latest version") : "";
   float sh = 16 + text_line_height(26), bh = text_line_height(46) + 4 + text_line_height(28) + 14 + sh, hd = about_hd(), ty = y + 28 + hd / 2 - bh / 2, tx = rtl ? ix - 30 : ix + AB_ICO + 30;
   text_draw("MovieTime", tx, ty, 46, 800, WHITE_A(255), -0.8f, 0, al); ty += text_line_height(46) + 4;
   text_draw(T1("Version {v}", "v", update_current()[0] ? update_current() : "…"), tx, ty, 28, 500, WHITE_A(200), 0, 0, al); ty += text_line_height(28) + 14;
-  float sw = 40 + text_width(stt, 26, 700, 0), sx = rtl ? tx - sw : tx; gfx_rrect(sx, ty, sw, sh, sh / 2, av ? ACC : WHITE_A(24)); text_draw(stt, sx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, av ? ACC_FG : WHITE_A(230), 0, 0, ALIGN_LEFT);
-  { const char *wl = T("What\xe2\x80\x99s new"); float ww = 40 + 26 + 10 + text_width(wl, 26, 700, 0), wx = rtl ? sx - 14 - ww : sx + sw + 14; int f = wnBtn; /* the version's page again */
-    if (f) { lglass_accent(wx, ty, ww, sh, sh / 2, 1); } else { gfx_rrect(wx, ty, ww, sh, sh / 2, WHITE_A(14)); gfx_ring(wx, ty, ww, sh, sh / 2, 1, WHITE_A(46)); }
-    icon_draw("g_spark", wx + 18, ty + sh / 2 - 13, 26, f ? ACC_FG : ACC2); text_draw(wl, wx + 18 + 26 + 10, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, f ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_LEFT);
-    hit_add(wx, ty, ww, sh, wn_focus, wn_act, 0, 0); }
-  int n = update_note_count(); if (!n) return;
+  if (stt[0]) { float sw = 40 + text_width(stt, 26, 700, 0); if (sw > w - 80) sw = w - 80; float sx = rtl ? tx - sw : tx; gfx_rrect(sx, ty, sw, sh, sh / 2, av ? ACC : WHITE_A(24)); text_draw(stt, sx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, av ? ACC_FG : WHITE_A(230), 0, sw - 28, ALIGN_LEFT); }
+  if (!av) return;
   float ny = y + 28 + about_hd() + 22; gfx_rect(x + 30, ny, w - 60, 1, WHITE_A(20)); ny += 20;
-  text_draw(T1("What’s new in {v}", "v", av), rtl ? x + w - 30 : x + 30, ny, 26, 600, WHITE_A(230), 0, w - 60, al); ny += text_line_height(26) + 12;
-  for (int i = 0; i < n; i++) { const char *nt = update_note(i); float lw = w - 60 - 24; int k = text_wrap_count(nt, lw, 3, 26, 400, 0);
-    gfx_circle(rtl ? x + w - 30 - 6 : x + 30 + 6, ny + 17, 3.5f, WHITE_A(140));
-    text_draw_wrapped(nt, rtl ? x + w - 30 - 24 : x + 30 + 24, ny + (34 - text_line_height(26)) / 2, lw, 3, 26, 400, WHITE_A(204), 0, al, 34); ny += k * 34 + 8; }
+  int n = update_note_count();
+  for (int i = 0; i < n && i < 3; i++) { const char *nt = update_note(i); float lw = w - 60 - 24; int k = text_wrap_count(nt, lw, 2, 24, 400, 0);
+    gfx_circle(rtl ? x + w - 30 - 6 : x + 30 + 6, ny + 15, 3.5f, WHITE_A(140));
+    text_draw_wrapped(nt, rtl ? x + w - 30 - 24 : x + 30 + 24, ny, lw, 2, 24, 400, WHITE_A(204), 0, al, 30); ny += k * 30 + 6; }
+  const char *ins = T("New version available — install movietime-tizen.tpk from the Release");
+  int kn = text_wrap_count(ins, w - 60, 3, 24, 600, 0);
+  text_draw_wrapped(ins, rtl ? x + w - 30 : x + 30, ny + 8, w - 60, 3, 24, 600, WHITE_A(240), 0, al, 30); ny += 8 + kn * 30 + 12;
+  const char *url = update_release_url();
+  if (url && *url) { float qs = 168, qx = rtl ? x + w - 30 - qs : x + 30; qr_draw(url, qx, ny, qs, 12, 8); }
 }
 /* a USB notice: Playback, on the USB drive's row (there it is switched on) */
 void settings_open_usb(void) { for (int i = 0; i < ncat; i++) if (cats[i].opts == playS) { int c = S.cat; S.cat = i; S.zone = 1; S.idx = iUsb; if (S.idx >= cats[i].n) S.idx = cats[i].n - 1; show_cat(i, i >= c ? 1 : -1); return; } }

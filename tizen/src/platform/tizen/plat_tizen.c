@@ -121,6 +121,9 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
 }
 
 int plat_text_input(void) { return 0; }
+static int imeUp;
+int plat_ime_up(void) { return imeUp; }
+void plat_ime_set(int up) { imeUp = up ? 1 : 0; }
 
 const char *plat_device_name(void) { return devName; }
 

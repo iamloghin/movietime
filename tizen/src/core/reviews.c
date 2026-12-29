@@ -5,6 +5,7 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "core/json.h"
+#include "core/movietime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,17 +133,74 @@ static void meta_in(Reviews *r, const cJSON *m) {
   else if (tmdb_has_key()) { char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id); Ask *a = ask_new(r, SRC_FIND); sent(r, tmdb_request(p, on_find, a), a); }
 }
 static void on_meta(cJSON *m, void *ud) { Ask *a = ud; Reviews *r = find(a->key); if (r) { r->pending--; if (m) meta_in(r, m); touched(r); } free(a); }
+static const cJSON *pick_obj(const cJSON *j, const char *a, const char *b) {
+  const cJSON *o = js_obj(j, a); if (o) return o; return b ? js_obj(j, b) : NULL;
+}
+static const cJSON *pick_arr(const cJSON *j, const char *a, const char *b, const char *c) {
+  const cJSON *o = js_arr(j, a); if (o) return o; if (b && (o = js_arr(j, b))) return o; return c ? js_arr(j, c) : NULL;
+}
+static void fill_dist(Reviews *r, const cJSON *d) {
+  if (!d) return; int any = 0;
+  if (cJSON_IsArray(d)) { int i = 0; const cJSON *v; cJSON_ArrayForEach(v, d) { if (i >= 10) break; r->dist[i] = cJSON_IsNumber(v) ? (int)v->valuedouble : 0; any |= r->dist[i] > 0; i++; } }
+  else if (cJSON_IsObject(d)) for (int i = 0; i < 10; i++) { char k[4]; snprintf(k, sizeof k, "%d", i + 1); r->dist[i] = (int)js_num(d, k, 0); any |= r->dist[i] > 0; }
+  r->hasDist = any;
+}
+static void take_trakt(Reviews *r, const cJSON *t) {
+  if (!t) return;
+  float v = (float)js_numstr(t, "rating", js_numstr(t, "score", 0));
+  int votes = (int)js_num(t, "votes", js_num(t, "vote_count", 0));
+  if (v > 10) v = v / 10.0f; /* 0–100 from the backend becomes the 0–10 the card draws as a percent */
+  if (v > 0) { char s[12]; snprintf(s, sizeof s, "%d%%", (int)(v * 10 + 0.5f)); tile(r, RK_TRAKT, "Trakt", s); score(r, RK_TRAKT, v, votes, "Trakt"); }
+  fill_dist(r, js_obj(t, "distribution") ? js_obj(t, "distribution") : js_arr(t, "distribution"));
+  const cJSON *c; cJSON_ArrayForEach(c, pick_arr(t, "comments", "reviews", NULL)) {
+    const cJSON *u = js_obj(c, "user");
+    const char *nm = js_str(c, "user", js_str(c, "username", js_str(u, "username", js_str(u, "name", js_str(c, "author", "")))));
+    const char *tx = js_str(c, "comment", js_str(c, "text", js_str(c, "content", "")));
+    int sc = (int)js_num(c, "rating", js_num(js_obj(c, "user_stats"), "rating", 0));
+    comment(r, "Trakt", nm, tx, sc, (int)js_num(c, "likes", 0), (int)js_num(c, "replies", 0), js_bool(c, "spoiler", js_bool(c, "spoiler", 0)), js_str(c, "created_at", js_str(c, "createdAt", NULL)));
+  }
+}
+static void take_tmdb(Reviews *r, const cJSON *t) {
+  if (!t) return;
+  const cJSON *arr = cJSON_IsArray(t) ? t : pick_arr(t, "reviews", "results", "items");
+  const cJSON *c; cJSON_ArrayForEach(c, arr) {
+    const cJSON *d = js_obj(c, "author_details");
+    const char *nm = js_str(d, "username", js_str(c, "author", js_str(c, "username", "")));
+    comment(r, "TMDB", nm, js_str(c, "content", js_str(c, "text", "")), (int)(js_num(d, "rating", js_num(c, "rating", 0)) + 0.5), 0, 0, js_bool(c, "spoiler", 0), js_str(c, "created_at", js_str(c, "createdAt", NULL)));
+  }
+}
+static void on_mt_reviews(int st, const unsigned char *body, size_t len, void *ud) {
+  Ask *a = ud; Reviews *r = find(a->key); (void)len;
+  fprintf(stderr, "[reviews] movietime for %s: status %d\n", a->key, st);
+  if (r) {
+    cJSON *j = st == 200 && body ? net_json(body) : NULL;
+    if (j) {
+      take_trakt(r, pick_obj(j, "trakt", "Trakt"));
+      if (!r->scoreSrc[0]) take_trakt(r, j);
+      take_tmdb(r, pick_obj(j, "tmdb", "TMDB"));
+      take_tmdb(r, pick_arr(j, "reviews", "tmdbReviews", "results"));
+      const cJSON *c; if (!pick_obj(j, "trakt", "Trakt")) cJSON_ArrayForEach(c, pick_arr(j, "comments", "traktComments", NULL)) {
+        const char *nm = js_str(c, "user", js_str(c, "username", js_str(c, "author", "")));
+        comment(r, js_str(c, "source", "Trakt"), nm, js_str(c, "comment", js_str(c, "text", js_str(c, "content", ""))), (int)js_num(c, "rating", 0), (int)js_num(c, "likes", 0), (int)js_num(c, "replies", 0), js_bool(c, "spoiler", 0), js_str(c, "created_at", js_str(c, "createdAt", NULL)));
+      }
+    }
+    if (j) net_json_free(j);
+    r->pending--; touched(r);
+  }
+  free(a);
+}
 static void start(Reviews *r) {
   Who w; who_of(r, &w); r->asked = 1;
-  if (sb_is_imdb(w.id)) { if (!w.s) ask_wiki(r); ask_trakt(r); }
-  cJSON *m = sb_meta_cached(w.type, w.id);
-  if (m) meta_in(r, m); else { Ask *a = ask_new(r, SRC_META); r->pending++; sb_meta(w.type, w.id, on_meta, a); }
+  if (!sb_is_imdb(w.id) || w.s || w.e || !mt_connected()) { touched(r); return; }
+  char url[240], hdr[80];
+  snprintf(url, sizeof url, MT_BASE "/api/v1/reviews/%s/%s", !strcmp(w.type, "series") ? "series" : "movie", w.id);
+  mt_profile_hdr(hdr, sizeof hdr);
+  Ask *a = ask_new(r, SRC_META); r->pending++;
+  if (hdr[0]) net_get_hdr(url, hdr, on_mt_reviews, a); else { free(a); r->pending--; }
   touched(r);
 }
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode) {
   char key[192]; snprintf(key, sizeof key, "%s|%s|%d|%d", type, id, season, episode); /* (a long addon id whole: #81) */
-  { static unsigned tg, kg; static int seen; unsigned t2 = trakt_generation(), k2 = tmdb_generation(); /* a key came or went: all is asked again */
-    if (seen && (t2 != tg || k2 != kg)) { for (int i = 0; i < KEEP; i++) { free(kept[i].c); memset(&kept[i], 0, sizeof kept[i]); } gen++; } seen = 1; tg = t2; kg = k2; }
   Reviews *r = find(key);
   if (!r) { r = &kept[keptNext]; keptNext = (keptNext + 1) % KEEP; free(r->c); memset(r, 0, sizeof *r); snprintf(r->key, sizeof r->key, "%s", key); start(r); }
   return r;

@@ -39,6 +39,7 @@
 #include "core/preflang.h"
 #include "core/cinema.h"
 #include "core/movietime.h"
+#include "core/mtratings.h"
 #include "screens/cinepick.h"
 
 #define EP_W 617.0f   /* episode card 589 + gap */
@@ -133,6 +134,7 @@ static void on_cine_title(int found, const char *status, const char *date, void 
 }
 static void cine_open(void) {
   cine_reset();
+  if (!D.p.fromCinema) return;
   if (strcmp(D.p.it.type, "movie") || strncmp(D.p.it.id, "tt", 2)) return;
   snprintf(cineId, sizeof cineId, "%s", D.p.it.id);
   mt_cinema_ensure();
@@ -327,10 +329,41 @@ static void on_face(int i, const char *id, const char *img, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || i >= D.nppl) return; Person *p = &D.ppl[i];
   snprintf(p->id, sizeof p->id, "%s", id); snprintf(p->img, sizeof p->img, "%s", img); p->settled = 1;
 }
+static void ppl_from_extra(const cJSON *arr, const char *roleFallback, int maxn) {
+  const cJSON *e; int n = 0;
+  cJSON_ArrayForEach(e, arr) {
+    if (n >= maxn || D.nppl >= MAXPPL) break;
+    const char *nm = cJSON_IsString(e) ? e->valuestring : js_str(e, "name", "");
+    if (!nm || !*nm) continue;
+    int dup = 0; for (int k = 0; k < D.nppl && !dup; k++) dup = !strcmp(D.ppl[k].name, nm); if (dup) continue;
+    Person *p = &D.ppl[D.nppl++]; memset(p, 0, sizeof *p);
+    snprintf(p->name, sizeof p->name, "%s", nm);
+    if (cJSON_IsObject(e)) {
+      snprintf(p->img, sizeof p->img, "%s", js_str(e, "photo", js_str(e, "profile_path", "")));
+      const char *im = js_str(e, "imdb_id", js_str(e, "imdbId", ""));
+      if (!strncmp(im, "nm", 2)) snprintf(p->id, sizeof p->id, "%s", im);
+      p->tid = (int)js_num(e, "tmdb_id", js_num(e, "tmdbId", js_num(e, "id", 0)));
+      const char *role = js_str(e, "character", js_str(e, "job", roleFallback ? roleFallback : ""));
+      snprintf(p->role, sizeof p->role, "%s", role);
+      p->settled = 1;
+    }
+    n++;
+  }
+}
 static void ppl_build(void) {
   int keep = D.pIdx; char old[MAXPPL][128]; int nold = D.nppl; for (int i = 0; i < nold; i++) snprintf(old[i], 128, "%s", D.ppl[i].name);
   Person kept[MAXPPL]; memcpy(kept, D.ppl, sizeof kept);
   D.nppl = 0;
+  { const cJSON *ex = js_obj(D.meta, "app_extras");
+    if (ex && (js_arr(ex, "cast") || js_arr(ex, "directors") || js_arr(ex, "writers") || js_arr(ex, "creators"))) {
+      ppl_from_extra(js_arr(ex, "directors"), T("Director"), 2);
+      ppl_from_extra(js_arr(ex, "writers"), T("Writer"), 2);
+      ppl_from_extra(js_arr(ex, "creators"), T("Creator"), 2);
+      ppl_from_extra(js_arr(ex, "cast"), "", 9);
+      D.pIdx = keep < D.nppl ? keep : 0; faces_cancel();
+      int same = nold == D.nppl; for (int i = 0; same && i < D.nppl; i++) same = !strcmp(old[i], D.ppl[i].name);
+      if (same) for (int i = 0; i < D.nppl; i++) { D.ppl[i].a = kept[i].a; D.ppl[i].f = kept[i].f; }
+      return; } }
   { const Credit *c = NULL; int n = credits_get(D.p.it.type, ID(), &c); /* TMDB's people: the cast and the parts they play, with their photos */
     if (n < 0 && app_now() - D.openAt < 2.0) { faces_cancel(); D.pIdx = 0; return; } /* on its way: the row waits for it (2 s at most), never a short list replaced by it */
     if (n > 0) { for (int i = 0; i < n && D.nppl < MAXPPL; i++) { int dup = 0; for (int k = 0; k < D.nppl && !dup; k++) dup = !strcmp(D.ppl[k].name, c[i].name); if (dup) continue;
@@ -353,13 +386,16 @@ static void ppl_build(void) {
   const char *names[MAXPPL]; for (int i = 0; i < D.nppl; i++) names[i] = D.ppl[i].name;
   if (D.nppl) faces_find(names, D.nppl, js_str(D.meta, "name", ""), on_face, (void *)(uintptr_t)D.gen); else faces_cancel();
 }
-static void on_person_id(const char *imdb, void *ud) { /* a TMDB person: their IMDb id came, their films open */
+static void on_person_id(const char *imdb, void *ud) { /* a TMDB person: their IMDb id came, their page opens */
   if ((unsigned)(uintptr_t)ud != D.gen || D.pIdx >= D.nppl || SCR != SCR_DETAIL) return; Person *p = &D.ppl[D.pIdx];
-  if (!imdb || !*imdb) { toast(T("No films found for this person"), 2600, NULL); return; } snprintf(p->id, sizeof p->id, "%s", imdb);
+  if (imdb && *imdb) snprintf(p->id, sizeof p->id, "%s", imdb);
   extern void ppl_open_now(void); ppl_open_now(); }
-static void ppl_open(void) { if (D.pIdx < D.nppl && !D.ppl[D.pIdx].id[0] && D.ppl[D.pIdx].tid) { credits_person_imdb(D.ppl[D.pIdx].tid, on_person_id, (void *)(uintptr_t)D.gen); return; } extern void ppl_open_now(void); ppl_open_now(); }
-void ppl_open_now(void) { if (D.pIdx >= D.nppl) return; Person *p = &D.ppl[D.pIdx]; if (!p->id[0]) { toast(T("No films found for this person"), 2600, NULL); return; }
-  DetailParams pp; memset(&pp, 0, sizeof pp); snprintf(pp.it.type, sizeof pp.it.type, "person"); snprintf(pp.it.id, sizeof pp.it.id, "%s", p->id); snprintf(pp.it.name, sizeof pp.it.name, "%s", p->name); snprintf(pp.it.poster, sizeof pp.it.poster, "%s", p->img);
+static void ppl_open(void) { extern void ppl_open_now(void); ppl_open_now(); }
+void ppl_open_now(void) { if (D.pIdx >= D.nppl) return; Person *p = &D.ppl[D.pIdx];
+  DetailParams pp; memset(&pp, 0, sizeof pp); snprintf(pp.it.type, sizeof pp.it.type, "person");
+  if (p->tid) snprintf(pp.it.id, sizeof pp.it.id, "%d", p->tid);
+  else if (p->id[0]) snprintf(pp.it.id, sizeof pp.it.id, "%s", p->id);
+  snprintf(pp.it.name, sizeof pp.it.name, "%s", p->name); snprintf(pp.it.poster, sizeof pp.it.poster, "%s", p->img);
   app_go(SCR_SIM, &pp, 0); }
 /* the facts under the meta line: the awards in gold (their first phrase), then where it comes from */
 static int num_after(const char *s, const char *pre, const char *post) { /* "won 3 oscars" -> 3 */
@@ -528,7 +564,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   spoil_forget();
   if (pp) D.p = *(const DetailParams *)pp;
   if (pp && !strncmp(D.p.it.id, "tt", 2)) { taste_quiet(D.p.it.id, D.p.it.type, TQ_PAGE); taste_row_opened(D.p.it.id); } /* (a page opened again and again without playing: a little interest) */
-  if (!strncmp(D.p.it.id, "tt", 2)) { parental_get(D.p.it.id, NULL, NULL); rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL); } /* (the viewer notice's data, ahead of Play) */
+  if (!strncmp(D.p.it.id, "tt", 2)) { parental_get(D.p.it.id, NULL, NULL); rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL); mt_ratings_note(D.p.it.id); } /* (the viewer notice's data, ahead of Play) */
   D.gen++; D.ver++; D.openAt = app_now(); D.zone = 0; D.btnIdx = 0; D.nbtn = 0; D.nppl = 0; D.pIdx = 0; D.nfacts = 0; D.collKey[0] = 0; D.collN = 0; D.collIx = -1; D.collName[0] = 0; D.facts[2][0] = 0; D.collVer = 0; D.hadPpl = 0; faces_cancel(); orig_reset(); cine_open();
   if (D.meta) cJSON_Delete(D.meta); D.meta = NULL; if (D.pend) cJSON_Delete(D.pend); D.pend = NULL; free(D.watched); D.watched = NULL;
   memset(&D.tw, 0, sizeof D.tw); D.tgen = tmdb_generation(); D.locDone = 0;
@@ -869,12 +905,13 @@ static void draw(void) {
   if (!drewLogo) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", ID()); int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f); y += n * 78 * 1.04f; }
   y += 22;
   meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
-  if (cineShow && !strcmp(D.p.it.type, "movie")) {
+  { float th = mt_ratings_draw_tiles(ID(), lx, y + 12, W * 0.72f, rtl); if (th > 0) y += 12 + th; }
+  if (D.p.fromCinema && cineShow && !strcmp(D.p.it.type, "movie")) {
     char badge[160]; mt_cinema_label(cineSt, cineDt, badge, sizeof badge);
     if (badge[0]) { y += 14; float bh = 40, bw = text_width(badge, 22, 700, 0) + 36; if (bw > W * 0.72f) bw = W * 0.72f;
       float bx = rtl ? lx - bw : lx; gfx_rrect(bx, y, bw, bh, 12, RGBA(0x33, 0xBE, 0x61, 230));
       text_draw(badge, bx + 18, y + (bh - text_line_height(22)) / 2, 22, 700, WHITE_A(255), 0, bw - 28, ALIGN_LEFT); y += bh; }
-  } else if (origCine && !strcmp(D.p.it.type, "movie")) {
+  } else if (D.p.fromCinema && origCine && !strcmp(D.p.it.type, "movie")) {
     char badge[96]; cinema_badge_text(origCine, badge, sizeof badge);
     if (badge[0]) { y += 14; float bh = 40, bw = text_width(badge, 22, 700, 0) + 36;
       float bx = rtl ? lx - bw : lx; gfx_rrect(bx, y, bw, bh, 12, RGBA(0x33, 0xBE, 0x61, 230));

@@ -314,7 +314,7 @@ static void hit_row(int i, int b) { (void)b; if (W.mode == M_EDIT && !W.sub && !
 static void hit_name(int i, int b) { (void)i; (void)b; if (W.mode == M_EDIT && !W.sub && !W.typing) W.row = ER_NAME; }
 static void hit_cell(int i, int b) { (void)b; if (W.sub) W.gsel = i; }
 static void draw_edit(int outgoing) {
-  int rtl = app_rtl(); float lift = W.osk.a.v * (osk_height() + 40) * 0.55f;
+  int rtl = app_rtl(); float lift = plat_ime_up() ? 280 : W.osk.a.v * (osk_height() + 40) * 0.55f;
   unsigned seed = W.sub && W.row == ER_FACE ? face_starters[W.gsel] : W.seed; int pal = W.sub && W.row == ER_COL ? W.gsel : W.pal; /* (the highlight shows it large at once) */
   float tx = rtl ? SB_W - 520 : 520, ty = 470 - lift, k = stag(W.edAt, 0, 0), kf = mv(W.edAt, 0.42f);
   float out = outgoing ? xf_t() : 0; if (outgoing) { kf = W.mode == M_LOCK ? 1 : 1 - mv(W.modeAt, (float)XF); k = 1 - out; } /* (going: the same way back, the face into its tile; to the lock: it stays, the lock takes it) */
@@ -353,7 +353,7 @@ static void draw_edit(int outgoing) {
       if (faces) face_draw(face_starters[i], W.pal, x, y, cd, NULL, 1); else { uint32_t gc; face_colors(i, &gc, NULL); gfx_circle(x, y, cd / 2, gc); }
       hit_add(x - c / 2, y - c / 2, c, c, hit_cell, NULL, i, 0); }
     gfx_opacity_pop(); }
-  if (W.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&W.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 50 + (1 - W.osk.a.v) * 40, kw); } }
+  if (W.osk.a.v > 0.001f && !plat_ime_up()) { float kw = 10 * 76 + 9 * 8; osk_draw(&W.osk, SB_W / 2 - kw / 2, SB_H - osk_height() - 50 + (1 - W.osk.a.v) * 40, kw); } }
 static void draw_(void);
 static void draw(void) { if (!W.open) return; int lv = gfx_live_shapes(1); draw_(); gfx_live_shapes(lv); } /* (its rings and shadows grow and move with the faces) */
 static void draw_(void) {

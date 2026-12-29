@@ -32,6 +32,7 @@ namespace StremioOrigin
         public static Action<string> Log = s => { };
         public static Action<IntPtr> Typed = p => { };               // the typed text, as the system gave it (UTF-8)
         public static Action<string> Key = k => { };                 // a key for the app: one press and release
+        public static Action<int> Panel = s => { };                  // 1 shown, 0 hidden: the app keeps the field above the IME
 
         // every frame: is typed text asked for? the keyboard comes up when it starts to be, goes when it stops
         public static void Tick(bool want, uint windowId)
@@ -56,7 +57,7 @@ namespace StremioOrigin
                 ecore_imf_context_client_window_set(ctx, new IntPtr(windowId));
                 onCommit = (d, c, info) => { try { if (info != IntPtr.Zero) Typed(info); } catch { } };
                 onDelete = (d, c, info) => { try { int n = info == IntPtr.Zero ? 1 : Marshal.ReadInt32(info, IntPtr.Size + 4); for (int i = 0; i < (n < 1 ? 1 : n > 32 ? 32 : n); i++) Key("XF86Back"); } catch { } };
-                onPanel = (d, c, v) => { try { Log("TV keyboard: panel " + (v == PanelShown ? "shown" : v == PanelHidden ? "hidden" : "state " + v)); if (v == PanelHidden && up) { up = false; if (wanted) Key("Return"); } else if (v == PanelShown) up = true; } catch { } };
+                onPanel = (d, c, v) => { try { Log("TV keyboard: panel " + (v == PanelShown ? "shown" : v == PanelHidden ? "hidden" : "state " + v)); if (v == PanelHidden && up) { up = false; Panel(0); if (wanted) Key("Return"); } else if (v == PanelShown) { up = true; Panel(1); } } catch { } };
                 ecore_imf_context_event_callback_add(ctx, CommitEvent, onCommit, IntPtr.Zero);
                 ecore_imf_context_event_callback_add(ctx, DeleteEvent, onDelete, IntPtr.Zero);
                 ecore_imf_context_input_panel_event_callback_add(ctx, PanelState, onPanel, IntPtr.Zero);
@@ -72,6 +73,7 @@ namespace StremioOrigin
         {
             if (ctx == IntPtr.Zero) return;
             up = false;
+            Panel(0);
             ecore_imf_context_input_panel_hide(ctx);
             ecore_imf_context_focus_out(ctx);
             Log("TV keyboard: put away");

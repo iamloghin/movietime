@@ -5,6 +5,7 @@
 #include "core/i18n.h"
 #include "core/preflang.h"
 #include "screens/board.h"
+#include "core/stremio.h"
 #include "platform/plat.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +30,23 @@ static char avFile[640];
 
 int mt_connected(void) { const char *id = store_root_get("mtProfile", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_root_get("mtProfile", ""); }
+void mt_profile_hdr(char *out, size_t cap) {
+  const char *id = mt_profile_id();
+  if (!out || !cap) return;
+  if (id && *id) snprintf(out, cap, "X-MovieTime-Profile: %s", id);
+  else out[0] = 0;
+}
+void mt_meta_manifest(char *out, size_t cap) {
+  const char *id = mt_profile_id();
+  if (!out || !cap) return;
+  if (id && *id) snprintf(out, cap, MT_BASE "/addon/%s/manifest.json", id);
+  else out[0] = 0;
+}
+int mt_is_meta_addon(const cJSON *addon) {
+  const char *id = js_str(js_obj(addon, "manifest"), "id", "");
+  const char *url = js_str(addon, "transportUrl", "");
+  return !strcmp(id, "app.movietime.meta") || (url && strstr(url, "movietime-sync.vercel.app/addon/"));
+}
 int mt_allow_plugin_edits(void) { return allowEdits; }
 int mt_session_bad(void) { int b = sessionBad; sessionBad = 0; return b; }
 
@@ -142,10 +160,40 @@ static void snapshot_settings(void) {
     store_get("subsOffset", ""));
 }
 
+static void meta_addon_put(cJSON *out) {
+  char url[240]; mt_meta_manifest(url, sizeof url);
+  if (!out || !url[0]) return;
+  cJSON *a; int at = 0;
+  cJSON_ArrayForEach(a, out) {
+    if (mt_is_meta_addon(a)) {
+      cJSON_ReplaceItemInObjectCaseSensitive(a, "transportUrl", cJSON_CreateString(url));
+      cJSON *man = cJSON_GetObjectItemCaseSensitive(a, "manifest");
+      if (cJSON_IsObject(man)) cJSON_ReplaceItemInObjectCaseSensitive(man, "name", cJSON_CreateString("MovieTime Meta"));
+      if (at > 0) { cJSON *keep = cJSON_DetachItemViaPointer(out, a); cJSON_InsertItemInArray(out, 0, keep); }
+      store_set("adOn_app.movietime.meta", "true");
+      return;
+    }
+    at++;
+  }
+  cJSON *man = cJSON_CreateObject();
+  cJSON_AddStringToObject(man, "id", "app.movietime.meta");
+  cJSON_AddStringToObject(man, "name", "MovieTime Meta");
+  cJSON_AddStringToObject(man, "version", "1.0.0");
+  cJSON *res = cJSON_CreateArray(); cJSON_AddItemToArray(res, cJSON_CreateString("meta"));
+  cJSON_AddItemToObject(man, "resources", res);
+  cJSON *types = cJSON_CreateArray(); cJSON_AddItemToArray(types, cJSON_CreateString("movie")); cJSON_AddItemToArray(types, cJSON_CreateString("series"));
+  cJSON_AddItemToObject(man, "types", types);
+  cJSON *ad = cJSON_CreateObject();
+  cJSON_AddStringToObject(ad, "transportUrl", url);
+  cJSON_AddItemToObject(ad, "manifest", man);
+  cJSON_InsertItemInArray(out, 0, ad);
+  store_set("adOn_app.movietime.meta", "true");
+}
 static void plugins_finish(PlugLoad *L) {
   if (!L || L != plugLoad) { if (L) { if (L->addons) cJSON_Delete(L->addons); free(L); } return; }
   plugLoad = NULL;
   if (L->addons) {
+    meta_addon_put(L->addons);
     store_set_node("addons", L->addons);
     L->addons = NULL;
     store_flush();
@@ -198,7 +246,9 @@ static void start_plugins(const cJSON *arr, MtCb cb, void *ud) {
     ManBox *m = calloc(1, sizeof *m);
     m->gen = L->gen; m->on = on; snprintf(m->url, sizeof m->url, "%s", url);
     L->pending++;
-    net_get(url, on_manifest, m);
+    { char hdr[80]; mt_profile_hdr(hdr, sizeof hdr);
+      if (hdr[0] && strstr(url, "movietime-sync.vercel.app")) net_get_hdr(url, hdr, on_manifest, m);
+      else net_get(url, on_manifest, m); }
   }
   if (L->pending <= 0) plugins_finish(L);
 }
@@ -290,6 +340,10 @@ static void apply_public_profile(const cJSON *prof) {
   if (canon && *canon) store_root_set("mtProfile", canon);
   const char *nm = js_either(prof, "display_name", "displayName", NULL);
   if (nm) store_root_set("mtName", nm);
+  { const cJSON *rs = js_arr(prof, "rating_sources"); if (!rs) rs = js_arr(prof, "ratingSources");
+    if (!rs) { const cJSON *st = js_obj(prof, "settings"); rs = js_arr(st, "rating_sources"); if (!rs) rs = js_arr(st, "ratingSources"); }
+    if (rs) { const char *ids[10]; int n = 0; const cJSON *x; cJSON_ArrayForEach(x, rs) if (n < 10 && cJSON_IsString(x) && x->valuestring) ids[n++] = x->valuestring;
+      extern void mt_rating_sources_set_local(const char *const *ids, int n); if (n) mt_rating_sources_set_local(ids, n); } }
   const cJSON *av = cJSON_GetObjectItemCaseSensitive(prof, "avatar");
   if (!av || cJSON_IsNull(av)) {
     store_root_set("mtAvKind", ""); store_root_set("mtAvId", ""); avatar_drop_file();
@@ -343,9 +397,10 @@ void mt_bootstrap(const char *profileId, MtCb cb, void *ud) {
   if (!mt_canon_id(profileId, id, sizeof id)) { if (cb) cb(0, "Enter your profile ID", ud); return; }
   if (bootBusy) { if (cb) cb(0, "Connecting…", ud); return; }
   bootBusy = 1;
-  char url[240]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/bootstrap", id);
+  char url[240], hdr[80]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/bootstrap", id);
+  snprintf(hdr, sizeof hdr, "X-MovieTime-Profile: %s", id);
   BootBox *b = calloc(1, sizeof *b); b->cb = cb; b->ud = ud; snprintf(b->id, sizeof b->id, "%s", id);
-  net_get(url, on_boot, b);
+  net_get_hdr(url, hdr, on_boot, b);
 }
 
 static void on_refresh_done(int st, const unsigned char *body, size_t len, void *ud) {
@@ -362,8 +417,8 @@ static void on_refresh_done(int st, const unsigned char *body, size_t len, void 
 void mt_refresh(void) {
   if (!mt_connected() || bootBusy) return;
   bootBusy = 1;
-  char url[240]; url_profile(url, sizeof url, "/bootstrap");
-  net_get(url, on_refresh_done, NULL);
+  char url[240], hdr[80]; url_profile(url, sizeof url, "/bootstrap"); mt_profile_hdr(hdr, sizeof hdr);
+  if (hdr[0]) net_get_hdr(url, hdr, on_refresh_done, NULL); else net_get(url, on_refresh_done, NULL);
 }
 
 static cJSON *settings_body(void) {
@@ -404,15 +459,33 @@ void mt_push_settings(void) {
   if (!mt_connected() || applying || setBusy) return;
   setBusy = 1;
   cJSON *o = settings_body(); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  char url[240]; url_profile(url, sizeof url, "/settings");
-  net_send("PUT", url, "Content-Type: application/json", body, body ? strlen(body) : 0, 20000, on_settings_put, NULL);
+  char url[240], hdr[160]; url_profile(url, sizeof url, "/settings");
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("PUT", url, hdr, body, body ? strlen(body) : 0, 20000, on_settings_put, NULL);
   free(body);
 }
 
 void mt_note_setting(const char *key) { (void)key; if (!applying && mt_connected()) setDue = 1; }
 
+void mt_meta_ensure(void) {
+  if (!mt_connected()) return;
+  char url[240]; mt_meta_manifest(url, sizeof url);
+  if (!url[0]) return;
+  cJSON *list = store_node("addons");
+  if (cJSON_IsArray(list)) {
+    const cJSON *first = cJSON_GetArrayItem(list, 0);
+    if (first && mt_is_meta_addon(first) && !strcmp(js_str(first, "transportUrl", ""), url)
+        && !strcmp(js_str(js_obj(first, "manifest"), "name", ""), "MovieTime Meta")) return;
+  }
+  if (!cJSON_IsArray(list)) { list = cJSON_CreateArray(); meta_addon_put(list); store_set_node("addons", list); sb_addons_replaced(); return; }
+  meta_addon_put(list);
+  store_set_node("addons", list);
+  sb_addons_replaced();
+}
+
 void mt_tick(void) {
   if (!mt_connected() || applying) return;
+  mt_meta_ensure();
   char now[1600];
   snprintf(now, sizeof now, "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s",
     store_get("uiLang", ""), store_get("subsPref1", ""), store_get("subsPref2", ""), store_get("subsPref3", ""),
@@ -457,8 +530,9 @@ static void post_history(cJSON *item, long delta) {
   cJSON *arr = cJSON_CreateArray(); cJSON_AddItemToArray(arr, item);
   cJSON *root = cJSON_CreateObject(); cJSON_AddItemToObject(root, "items", arr);
   char *body = cJSON_PrintUnformatted(root); cJSON_Delete(root);
-  char url[240]; url_profile(url, sizeof url, "/history/sync");
-  net_post_json(url, body, on_hist, (void *)(intptr_t)delta);
+  char url[240], hdr[160]; url_profile(url, sizeof url, "/history/sync");
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("POST", url, hdr, body, body ? strlen(body) : 0, 20000, on_hist, (void *)(intptr_t)delta);
   free(body);
 }
 
@@ -549,8 +623,9 @@ void mt_subtitle_missing(const char *itemId, const char *videoId, const char *it
   if (clean[0]) cJSON_AddStringToObject(o, "source_name", clean);
   cJSON_AddStringToObject(o, "device_platform", MT_PLATFORM);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  char url[240]; url_profile(url, sizeof url, "/subtitle-missing");
-  net_post_json(url, body, NULL, NULL);
+  char url[240], hdr[160]; url_profile(url, sizeof url, "/subtitle-missing");
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("POST", url, hdr, body, body ? strlen(body) : 0, 20000, NULL, NULL);
   free(body);
 }
 
@@ -600,7 +675,7 @@ void mt_cinema_ensure(void) {
   double now = (double)time(NULL);
   if (cineBusy || (nCine && now - at < 1800) || (!nCine && at && now - at < 60)) return;
   cineBusy = 1; at = now;
-  net_get(MT_BASE "/api/v1/catalog/in-cinema", on_cine, NULL);
+  { char hdr[80]; mt_profile_hdr(hdr, sizeof hdr); if (hdr[0]) net_get_hdr(MT_BASE "/api/v1/catalog/in-cinema", hdr, on_cine, NULL); else net_get(MT_BASE "/api/v1/catalog/in-cinema", on_cine, NULL); }
 }
 int mt_cinema_items(ItemList *out) {
   memset(out, 0, sizeof *out);
@@ -650,14 +725,14 @@ void mt_cinema_ask(const char *imdbId, MtCinemaCb cb, void *ud) {
   char url[240]; snprintf(url, sizeof url, MT_BASE "/api/v1/catalog/in-cinema/%s", imdbId);
   CineAsk *a = calloc(1, sizeof *a); if (!a) { if (cb) cb(-1, "", "", ud); return; }
   a->cb = cb; a->ud = ud; snprintf(a->id, sizeof a->id, "%s", imdbId);
-  net_get(url, on_cine_one, a);
+  { char hdr[80]; mt_profile_hdr(hdr, sizeof hdr); if (hdr[0]) net_get_hdr(url, hdr, on_cine_one, a); else net_get(url, on_cine_one, a); }
 }
 
 typedef struct { MtCb cb; void *ud; } ProfAsk;
 static void on_prof_patch(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; ProfAsk *a = ud; profBusy = 0;
   cJSON *j = body ? net_json(body) : NULL;
-  if (st == 200 && j && (js_str(j, "display_name", NULL) || js_str(j, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(j, "avatar") || js_str(j, "user_profile_id", NULL))) {
+  if (st == 200 && j && (js_str(j, "display_name", NULL) || js_str(j, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(j, "avatar") || js_str(j, "user_profile_id", NULL) || js_arr(j, "rating_sources") || js_arr(j, "ratingSources"))) {
     apply_public_profile(j);
     if (a->cb) a->cb(1, NULL, a->ud);
   } else {
@@ -675,8 +750,9 @@ static void patch_profile(cJSON *body, MtCb cb, void *ud) {
   if (!s) { if (cb) cb(0, "Could not save the profile", ud); return; }
   profBusy = 1;
   ProfAsk *a = calloc(1, sizeof *a); a->cb = cb; a->ud = ud;
-  char url[240]; url_profile(url, sizeof url, "");
-  net_send("PATCH", url, "Content-Type: application/json", s, strlen(s), 20000, on_prof_patch, a);
+  char url[240], hdr[160]; url_profile(url, sizeof url, "");
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("PATCH", url, hdr, s, strlen(s), 20000, on_prof_patch, a);
   free(s);
 }
 void mt_set_display_name(const char *name, MtCb cb, void *ud) {
@@ -685,8 +761,16 @@ void mt_set_display_name(const char *name, MtCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "display_name", clean);
   patch_profile(o, cb, ud);
 }
+void mt_set_rating_sources(const char *const *ids, int n, MtCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject(), *arr = cJSON_CreateArray();
+  for (int i = 0; i < n && ids && ids[i]; i++) cJSON_AddItemToArray(arr, cJSON_CreateString(ids[i]));
+  cJSON_AddItemToObject(o, "rating_sources", arr);
+  extern void mt_rating_sources_set_local(const char *const *ids, int n);
+  mt_rating_sources_set_local(ids, n);
+  patch_profile(o, cb, ud);
+}
 void mt_set_avatar_preset(const char *id, MtCb cb, void *ud) {
-  if (!id || mt_avatar_face(id) < 0) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  if (!id || !mt_avatar_preset_known(id)) { if (cb) cb(0, "Could not save the profile", ud); return; }
   cJSON *o = cJSON_CreateObject(), *av = cJSON_CreateObject();
   cJSON_AddStringToObject(av, "kind", "preset"); cJSON_AddStringToObject(av, "id", id);
   cJSON_AddItemToObject(o, "avatar", av);

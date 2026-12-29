@@ -316,6 +316,8 @@ SBH_API void sb_host_key(const char *name, int down) {
 /* The TV's own keyboard, shown by the host: 1 while the app asks for typed text (Search's keyboard button turns the
    app's text input on; the app's start turns it off, so this follows what is asked and nothing else) */
 SBH_API int sb_host_text_wanted(void) { return B.begun && !B.ended && B.presents > 0 && SDL_IsTextInputActive() ? 1 : 0; }
+/* the Samsung IME panel came up or went away: screens keep the field in the upper half while it is shown */
+SBH_API void sb_host_ime_panel(int shown) { extern void plat_ime_set(int up); plat_ime_set(shown); }
 /* what was typed on it (UTF-8), handed on as the app's typed-text events, a few letters an event, never a letter cut */
 SBH_API void sb_host_text(const char *utf8) {
   if (!utf8 || !B.begun || B.ended) return;

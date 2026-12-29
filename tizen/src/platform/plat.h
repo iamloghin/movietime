@@ -17,6 +17,9 @@ void plat_window_size(int *w, int *h, Uint32 *flags);
 int plat_map_key(const SDL_KeyboardEvent *e);
 /* 1 when the platform types text for us (a keyboard on the Mac); 0 = the app shows its own keyboard */
 int plat_text_input(void);
+/* 1 while the TV's own on-screen keyboard is up (Samsung IME). Off Tizen this stays 0. */
+int plat_ime_up(void);
+void plat_ime_set(int up);
 /* the device's name for logs ("LG webOS 4.4.2 OLED55C9") */
 const char *plat_device_name(void);
 const char *plat_log_header(void);   /* a line for shared logs about this device (no names): "" where there is nothing (core/applog.c has the default) */

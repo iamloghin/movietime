@@ -16,8 +16,13 @@ void mt_avatar_draw(float cx, float cy, float d, float alpha) {
   }
   int face = -1, pal = 4;
   if (kind && !strcmp(kind, "preset")) {
-    face = mt_avatar_face(mt_avatar_id());
-    for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(mt_avatar_preset_id(i), mt_avatar_id())) pal = i % FACE_PALETTES;
+    const char *id = mt_avatar_id();
+    for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(mt_avatar_preset_id(i), id)) {
+      pal = i % FACE_PALETTES;
+      const char *url = mt_avatar_preset_url(i);
+      if (url && *url) { GLuint t = img_get_shaped(url, (int)d, (int)d, d / 2, 1); if (t) { gfx_image(t, cx - d / 2, cy - d / 2, d, d, 0, WHITE_A((int)(255 * alpha)), 0, 0, 1, 1); return; } }
+    }
+    face = mt_avatar_face(id);
   }
   if (face >= 0) { face_draw((unsigned)face, pal, cx, cy, d, NULL, alpha); return; }
   if (alpha < 1) gfx_opacity_push(alpha);

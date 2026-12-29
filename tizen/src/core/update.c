@@ -4,6 +4,7 @@
    the Channel waits for the new version's appinfo.json and opens the app again, since nothing else in this
    process survives the install. */
 #include "core/update.h"
+#include "core/movietime.h"
 #include <math.h>
 #include "ui/glass.h"
 #include "core/app.h"
@@ -18,6 +19,7 @@
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "cJSON.h"
+#include "core/json.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,9 +38,12 @@
 #ifndef SB_PKG_PREFIX
 #define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
 #endif
-#define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
+#define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
-typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
+#ifndef MOVIETIME_RELEASE
+#define MOVIETIME_RELEASE "v2026.12.29-2"
+#endif
+typedef struct { char ver[32], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
   char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
   int pill, pf; double hideAt, openAt; Tween pa, slide, dot; unsigned long job; int started;
@@ -52,13 +57,12 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
+  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
-  for (int i = 0; i < 2 && !U.cur[0]; i++) {
+  for (int i = 0; i < 2; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
-    FILE *f = fopen(p, "rb"); if (!f) continue; char b[4096]; size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f);
-    cJSON *j = cJSON_Parse(b); cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
-    if (cJSON_IsString(v) && v->valuestring) { snprintf(U.cur, sizeof U.cur, "%s", v->valuestring); snprintf(U.appinfo, sizeof U.appinfo, "%s", p); }
-    cJSON_Delete(j);
+    FILE *f = fopen(p, "rb"); if (!f) continue; fclose(f);
+    snprintf(U.appinfo, sizeof U.appinfo, "%s", p); break;
   }
   { char w[1200], sh[1200]; snprintf(w, sizeof w, "%s/relaunch.wait", plat_data_dir()); snprintf(sh, sizeof sh, "%s/relaunch.sh", plat_data_dir()); if (access(w, F_OK)) unlink(sh); } /* the script that opened the app again after its update: done once it stops waiting */
   /* a remembered update that is now installed (or older) is forgotten */
@@ -67,18 +71,14 @@ static void read_current(void) {
 }
 const char *update_current(void) { read_current(); return U.cur; }
 const char *update_avail(void) { return U.has ? U.avail.ver : NULL; }
+const char *update_release_url(void) { return U.has && U.avail.url[0] ? U.avail.url : ""; }
 int update_note_count(void) { return U.has ? U.avail.nnotes : 0; }
 const char *update_note(int i) { return U.has && i >= 0 && i < U.avail.nnotes ? U.avail.notes[i] : ""; }
 int update_state(void) { return U.state; }
 const char *update_msg(void) { return U.msg; }
 unsigned update_serial(void) { return U.serial; }
 
-static int ver_cmp(const char *a, const char *b) {
-  for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
-    if (x != y) return x > y ? 1 : -1;
-    a = a ? strchr(a, '.') : NULL; if (a) a++; b = b ? strchr(b, '.') : NULL; if (b) b++; }
-  return 0;
-}
+static int ver_cmp(const char *a, const char *b) { return mt_release_cmp(a, b); }
 static int ws(const char *s) { return *s == ' ' || *s == '\t' || *s == '\v' || *s == '\f' || *s == '\r' ? 1 : !strncmp(s, "\xc2\xa0", 2) ? 2 : 0; }
 /* the release's bullet points as plain text, the first five: /^\s*[-*•]\s+(.+)$/, then no **, __, ` and [text](link) -> text */
 static int notes_from(const char *md, char out[5][256]) {
@@ -125,10 +125,12 @@ static void done(const Rel *best, int manual) {
     if (none) fprintf(stderr, "[update] up to date\n");
     else fprintf(stderr, "[update] could not check (the release list answered %d, the listing %d; 0 = no answer)\n", stList, stListing); /* (a shared log then says why: no network, a refusal, a page that is not there) */
     if (manual) toast(T(none ? "You have the latest version" : "Could not check for updates"), 2000, NULL);
+    if (none && manual) { /* About shows the same words on the page */ }
     if (!none && U.started) nextAt = app_now() + 600; /* no answer (the network not up yet, the site away): again in 10 minutes */
   }
   changed();
 }
+static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) __attribute__((unused));
 static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; int manual = (int)(size_t)ud; Rel r; memset(&r, 0, sizeof r); int ok = 0; stListing = st;
   cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL; if (cJSON_IsObject(m)) reached = 1;
@@ -145,29 +147,31 @@ static void on_manifest(int st, const unsigned char *body, size_t len, void *ud)
   cJSON_Delete(m);
   done(ok ? &r : NULL, manual);
 }
+static int is_hex64(const char *s) __attribute__((unused));
 static int is_hex64(const char *s) { for (int i = 0; i < 64; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0; return !s[64]; }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); stList = st; stListing = -1;
-  cJSON *list = st == 200 ? cJSON_Parse((const char *)body) : NULL, *r, *a;
-  const char *pre = SB_PKG_PREFIX; size_t pl = strlen(pre);
-  cJSON *arr = cJSON_IsArray(list) ? list : NULL; reached = arr != NULL;
-  cJSON_ArrayForEach(r, arr) {
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) continue;
-    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
-      cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url");
-      if (!cJSON_IsString(nm) || !cJSON_IsString(dg) || !cJSON_IsString(du)) continue;
-      const char *n = nm->valuestring; int x, y, z, used = 0;
-      if (strncmp(n, pre, pl) || sscanf(n + pl, "%d.%d.%d%n", &x, &y, &z, &used) != 3 || strcmp(n + pl + used, SB_PKG_SUFFIX)) continue; /* ^<appid>_(\d+\.\d+\.\d+)<suffix>$ */
-      { const char *q = n + pl; for (int i = 0; i < used; i++) if (!((q[i] >= '0' && q[i] <= '9') || q[i] == '.')) used = -1; if (used < 0) continue; }
-      if (strncmp(dg->valuestring, "sha256:", 7) || !is_hex64(dg->valuestring + 7)) continue;
-      char ver[24]; snprintf(ver, sizeof ver, "%.*s", used, n + pl);
-      if (has && ver_cmp(ver, best.ver) <= 0) continue;
-      memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
-      cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
+  (void)len; int manual = (int)(size_t)ud; Rel best; memset(&best, 0, sizeof best); stList = st; stListing = -1;
+  cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
+  reached = cJSON_IsObject(r);
+  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+    const char *tag = js_str(r, "tag_name", js_str(r, "name", ""));
+    const char *page = js_str(r, "html_url", "");
+    if (tag && *tag) {
+      snprintf(best.ver, sizeof best.ver, "%s", tag);
+      snprintf(best.url, sizeof best.url, "%s", page && *page ? page : "https://github.com/iamloghin/movietime/releases/latest");
+      const char *md = js_str(r, "body", "");
+      best.nnotes = notes_from(md, best.notes);
+      if (!best.nnotes && md && *md) {
+        /* no bullets: the first short line of the notes */
+        char line[256]; size_t o = 0;
+        for (const char *p = md; *p && *p != '\n' && o + 1 < sizeof line; p++) if (*p != '\r' && *p != '#') line[o++] = *p;
+        line[o] = 0; while (o && (line[o - 1] == ' ' || line[o - 1] == '\t')) line[--o] = 0;
+        if (line[0]) { snprintf(best.notes[0], 256, "%s", line); best.nnotes = 1; }
+      }
     }
   }
-  cJSON_Delete(list);
-  if (has) done(&best, manual); else { const char *mf = getenv("SB_UPD_MAN"); net_get_timeout(mf ? mf : UPD_MAN, 15000, on_manifest, ud); } /* (SB_UPD_MAN: development, another manifest) */
+  cJSON_Delete(r);
+  done(best.ver[0] ? &best : NULL, manual);
 }
 void update_check(int manual) {
   read_current();
@@ -175,7 +179,7 @@ void update_check(int manual) {
   const char *gh = getenv("SB_UPD_GH"); /* development: another release list (a local server) */
   if (!manual && !forceCheck && !gh && now_ms() - atof(store_get("updAt", "0")) < 6 * 3600000.0 && !*store_get("updVer", "")) { U.state = UPD_IDLE; return; }
   U.state = UPD_CHECKING; U.msg[0] = 0; changed();
-  net_get_timeout(gh ? gh : UPD_GH, 15000, on_releases, (void *)(size_t)manual);
+  net_get_hdr(gh ? gh : UPD_GH, "Accept: application/vnd.github+json\nUser-Agent: MovieTime", on_releases, (void *)(size_t)manual);
 }
 
 /* ---- install ---- */
@@ -224,8 +228,7 @@ void update_install(void) {
   if (!U.has) { update_check(1); return; }
   if (U.state == UPD_INSTALLING) return;
 #ifdef SB_TIZEN
-  /* a Samsung app cannot install a package itself (and each one is signed for its TV): the new package's address as a
-     code, opened on a computer or a phone, and installed from there */
+  /* a Samsung app cannot install a sideloaded TPK itself: the release page as a code */
   { char nm[96]; snprintf(nm, sizeof nm, "MovieTime %s", U.avail.ver); fprintf(stderr, "[update] %s: its address as a code\n", U.avail.ver); app_open_external(U.avail.url, nm); return; }
 #endif
   U.state = UPD_INSTALLING; snprintf(U.msg, sizeof U.msg, "%s", T("Downloading…")); changed();

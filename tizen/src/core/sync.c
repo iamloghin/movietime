@@ -9,6 +9,7 @@
 #include "screens/player.h"
 #include "platform/plat.h"
 #include "core/movietime.h"
+#include "core/mtratings.h"
 #include <SDL2/SDL.h>
 
 static double bootAt, idleAt; static int libBoot, addonBoot, away;
@@ -45,6 +46,7 @@ static void on_notify(void) { board_invalidate(); if (!rebuildWanted) { rebuildW
 void sync_tick(void) {
   double now = app_now();
   mt_tick();
+  mt_ratings_tick();
   { int bad = mt_session_bad(); if (bad) { sb_logout(); board_invalidate(); app_go(SCR_LOGIN, NULL, 1); } }
   notify_tick(on_notify);
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }

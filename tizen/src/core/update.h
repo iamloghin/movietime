@@ -11,6 +11,7 @@ void        update_check(int manual);       /* manual: now, with a toast for "la
 void        update_install(void);
 const char *update_current(void);           /* the running version (appinfo.json) */
 const char *update_avail(void);             /* the newer version, or NULL */
+const char *update_release_url(void);       /* the GitHub release page, or "" */
 int         update_note_count(void);        /* "What's new": the release's first bullet points */
 const char *update_note(int i);
 int         update_state(void);

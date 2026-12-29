@@ -8,6 +8,7 @@
 #include "core/store.h"
 #include "core/homeslots.h"
 #include "core/movietime.h"
+#include "core/mtratings.h"
 #include "ui/livewall.h"
 #include "screens/livepeek.h"
 #include "screens/saver.h"
@@ -1308,14 +1309,22 @@ static void board_tick(float dt) {
   float y = 0; if (fo) for (int i = 0; i < base; i++) if (!b->rows[i].hidden && !b->rows[i].filt && !b->rows[i].shelved) y += row_h(&b->rows[i]); /* (Discover's strip stays put: the grid scrolls under it) */
   if (b->kind == 0) lay_shapes(b);
   if (b->kind == 0 && style_shown() != LY_UNFOLD) uf_frost_free(); /* (Unfold left: its frost's memory back) */
-  if (b->kind == 0 && style_shown()) { lay_tick(b, dt); return; } /* (Home's other layouts: their own motion) */
+  if (b->kind == 0 && style_shown()) { lay_tick(b, dt);
+    for (int i = 0; i < b->n; i++) { Row *r = &b->rows[i]; if (r->hidden || !r->items.n) continue;
+      if (fabsf(r->off.v - r->off.to) > 0.4f) mt_ratings_scroll();
+      int c0 = r->col > 1 ? r->col - 1 : 0, c1 = r->col + 14; if (c1 > r->items.n) c1 = r->items.n;
+      for (int c = c0; c < c1; c++) mt_ratings_note(r->items.items[c].id); }
+    return; } /* (Home's other layouts: their own motion) */
   if (arrSnap && b->kind == 0) { tween_set(&b->hostY, -y); arrSnap = 0; } /* (Arrange rows moved a row: the carried one stays where it is, the page does not glide) */
   tween_to(&b->hostY, -y, 0.22f, EASE_ROW); tween_tick(&b->hostY, dt);
   int nx = first_visible_row(b, vi + 1, 1);
   for (int i = 0; i < b->n; i++) { Row *r = &b->rows[i]; if (r->closing) { float k = (float)((app_now() - r->closeAt) / 0.45); if (k >= 1) { r->closing = 0; r->hidden = 1; r->hk = 1; } else r->hk = 1 - ease_apply(EASE_CSS_EASE, k); }
     else if (r->opening) { float k = (float)((app_now() - r->openAt) / 0.45); if (k >= 1) { r->opening = 0; r->hk = 1; } else r->hk = ease_apply(EASE_CSS_EASE, k); }
+    if (fabsf(r->off.v - r->off.to) > 0.4f) mt_ratings_scroll();
     tween_tick(&r->off, dt); focus_tick(&r->pop, dt); nudge_tick(&r->nudge, dt);
-    int gone = i < vi && !r->filt, show = i == vi || i == nx || r->filt || (b->kind == 0 && i > vi && fits_below(b, vi, i)) || (b->kind == 1 && r->grid && i > vi && i <= vi + 3); /* (the Discover grid: the rows that fit, not only the next) */ if (r->closing) tween_to(&r->a, 0, 0.4f, EASE_CSS_EASEOUT); /* (its last title fades out with it, not in a flash) */ else if (gone) tween_to(&r->a, 0, 0.14f, EASE_CSS_EASEOUT); else tween_to(&r->a, show ? 1 : 0, 0.28f, EASE_CSS_EASE); tween_tick(&r->a, dt); }
+    int gone = i < vi && !r->filt, show = i == vi || i == nx || r->filt || (b->kind == 0 && i > vi && fits_below(b, vi, i)) || (b->kind == 1 && r->grid && i > vi && i <= vi + 3); /* (the Discover grid: the rows that fit, not only the next) */ if (r->closing) tween_to(&r->a, 0, 0.4f, EASE_CSS_EASEOUT); /* (its last title fades out with it, not in a flash) */ else if (gone) tween_to(&r->a, 0, 0.14f, EASE_CSS_EASEOUT); else tween_to(&r->a, show ? 1 : 0, 0.28f, EASE_CSS_EASE); tween_tick(&r->a, dt);
+    if (show && r->items.n) { int c0 = r->col > 1 ? r->col - 1 : 0, c1 = r->col + 14; if (c1 > r->items.n) c1 = r->items.n;
+      for (int c = c0; c < c1; c++) mt_ratings_note(r->items.items[c].id); } }
 }
 /* the art a card shows: the translated poster when there is one (a card near the cursor holds its English poster
    back for up to 0.7 s while the translation is on its way) */
@@ -2197,6 +2206,11 @@ void board_refresh_quiet(void) { Board *b = cur(); if (!b) return; if (b->kind =
 int board_row_items(const char *id, const Item **items) {
   Board *b = cur(); if (!b || b->rowIdx < 0 || b->rowIdx >= b->n) return 0; const Row *r = &b->rows[b->rowIdx];
   for (int i = 0; i < r->items.n; i++) if (!strcmp(r->items.items[i].id, id)) { *items = r->items.items; return r->items.n; } return 0;
+}
+int board_from_cinema(void) {
+  Board *b = cur(); if (!b || SCR != SCR_HOME || b->rowIdx < 0 || b->rowIdx >= b->n) return 0;
+  const Row *r = &b->rows[b->rowIdx];
+  return !strcmp(r->key, "cin") || !strcmp(r->title, "În cinema");
 }
 Screen homeScreen = { enter_home, leave_home, key_home, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
 Screen discScreen = { enter_disc, NULL, key_disc, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
