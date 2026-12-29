@@ -1,0 +1,25 @@
+name: TorBox link resolution
+on:
+  push:
+    branches: [ci/torbox-scoped-fallback]
+permissions:
+  contents: read
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: |
+          echo '{"extends":"./tsconfig.json","exclude":["node_modules"],"include":["app/**/*.ts","app/**/*.tsx","lib/**/*.ts","tests/torbox-library.test.ts","tests/torbox-permit.test.ts"]}' > tsconfig.discover.json
+          npx tsc -p tsconfig.discover.json --noEmit
