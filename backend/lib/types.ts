@@ -10,10 +10,12 @@ export type Profile = {
   created_at: string;
   updated_at: string;
   last_seen_at: string | null;
-  /** TorBox API key for the read-only torbox-fallback addon. Never serialized to clients. */
+  /** TorBox API key for the read-only torbox-fallback addon. Never serialized in profile data. Provider redirects may contain it. */
   torbox_api_key?: string | null;
   /** Opaque per-profile token used in the torbox-fallback addon URL (not the API key). */
   torbox_library_enabled?: boolean;
+  /** Admin opt-in only. Rotated on save, never included in public profile data. */
+  torbox_redirect_secret?: string | null;
   torbox_addon_token?: string | null;
   /** Refract auto-sync toggle. Undefined/null = default (on when a Refract key is saved). */
   refract_sync_enabled?: boolean | null;

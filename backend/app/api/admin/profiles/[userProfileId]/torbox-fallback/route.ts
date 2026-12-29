@@ -39,6 +39,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ userProfileId:
     if (!profile.torbox_api_key) return { missingKey: true as const };
     if (!profile.torbox_addon_token) profile.torbox_addon_token = newAddonToken();
     if (typeof body.torbox_library_enabled === "boolean") profile.torbox_library_enabled = body.torbox_library_enabled;
+    // A new key or disabled library must not silently inherit trust.
+    if (!profile.torbox_library_enabled || providedKey || typeof body.trusted_redirect === "boolean") {
+      profile.torbox_redirect_secret = profile.torbox_library_enabled && body.trusted_redirect === true
+        ? newAddonToken() : null;
+    }
     placeTorboxPluginLast(db, profile);
     return {
       missingKey: false as const,
@@ -81,6 +86,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ userProfileI
     const profile = findProfile(db, userProfileId);
     if (!profile) return null;
     profile.torbox_library_enabled = false;
+    profile.torbox_redirect_secret = null;
     removeTorboxPlugin(db, profile);
     if (clearKey) profile.torbox_api_key = null;
     return {

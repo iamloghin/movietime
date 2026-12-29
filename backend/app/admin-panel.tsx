@@ -100,6 +100,7 @@ type TorboxFallback = {
   torbox_key_last4?: string | null;
   torbox_addon_enabled: boolean;
   torbox_library_enabled?: boolean;
+  trusted_redirect?: boolean;
   torbox_manifest_url?: string | null;
 };
 type Detail = { profile: Profile; settings: Settings; plugins: Plugin[]; history: HistoryItem[]; torbox_fallback?: TorboxFallback };
@@ -556,7 +557,7 @@ export default function AdminPanel() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ torbox_api_key: key || undefined, torbox_library_enabled: detail.torbox_fallback?.torbox_library_enabled === true }),
+          body: JSON.stringify({ torbox_api_key: key || undefined, torbox_library_enabled: detail.torbox_fallback?.torbox_library_enabled === true, trusted_redirect: detail.torbox_fallback?.trusted_redirect === true }),
         },
       );
       setTorboxKey("");
@@ -1078,10 +1079,17 @@ export default function AdminPanel() {
               {detail.torbox_fallback && <label style={{display: "flex", gap: 8, alignItems: "center"}}>
                 <input type="checkbox" style={{width: "auto"}} disabled={torboxBusy}
                   checked={detail.torbox_fallback.torbox_library_enabled === true}
-                  onChange={e => setDetail({ ...detail, torbox_fallback: { ...detail.torbox_fallback!, torbox_library_enabled: e.target.checked } })} />
+                  onChange={e => setDetail({ ...detail, torbox_fallback: { ...detail.torbox_fallback!, torbox_library_enabled: e.target.checked, trusted_redirect: e.target.checked && detail.torbox_fallback?.trusted_redirect === true } })} />
                 Allow Discover to browse personal TorBox videos
               </label>}
               <p className="privacy-note">Anyone with this profile and its addon connection can browse and play your personal files. Save to apply.</p>
+              {detail.torbox_fallback?.torbox_library_enabled && <label style={{display:"flex",gap:8,alignItems:"center"}}>
+                <input type="checkbox" style={{width:"auto"}} disabled={torboxBusy}
+                  checked={detail.torbox_fallback.trusted_redirect === true}
+                  onChange={e => setDetail({...detail,torbox_fallback:{...detail.torbox_fallback!,trusted_redirect:e.target.checked}})} />
+                Allow Discover to use Fallback redirects on this private profile
+              </label>}
+              <p className="privacy-note">Only enable on a private profile. Anyone with this profile ID can join it. TorBox redirects may expose the permanent account key to the player on every connected device. Disabling redirects cannot revoke a key already seen.</p>
               <label htmlFor="torbox-key">TorBox API Key</label>
               <input
                 id="torbox-key"
@@ -1091,7 +1099,7 @@ export default function AdminPanel() {
                 onChange={(e) => setTorboxKey(e.target.value)}
                 placeholder={detail.torbox_fallback?.has_torbox_api_key ? "Leave empty to keep the saved key" : "Paste TorBox API key"}
               />
-              <p className="privacy-note">The key is stored on the server only and is never shown again or sent to the apps.</p>
+              <p className="privacy-note">The dashboard hides the saved key. TorBox may include it in Fallback playback redirects.</p>
               {torboxError ? <p className="error banner">{torboxError}</p> : null}
               {torboxSuccess ? <p className="notice banner">{torboxSuccess}</p> : null}
               <div className="row">

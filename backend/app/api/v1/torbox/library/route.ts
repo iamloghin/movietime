@@ -1,3 +1,4 @@
+import { issuePlayback } from "@/lib/torbox-permit";
 import { readDb } from "@/lib/db";
 import { findProfileByAddonToken, listAllTorboxItems, resolveTorboxLink, torboxStatus, type TorboxKind } from "@/lib/torbox-fallback";
 import { libraryVideos } from "@/lib/torbox-library";
@@ -26,6 +27,8 @@ export async function POST(req: Request) {
   if ("play" in data) {
     const video = videos.find(v => v.id === data.play);
     if (!video) return reply({}, 404);
+    const url = issuePlayback(db,profile,video.id,req);
+    if (url) return reply({url});
     const [kind, item, file] = video.id.split(":");
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0].trim();
     const link = await resolveTorboxLink(kind as TorboxKind, profile.torbox_api_key, Number(item), Number(file), ip);

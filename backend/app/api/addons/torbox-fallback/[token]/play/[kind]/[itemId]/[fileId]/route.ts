@@ -1,3 +1,6 @@
+import { allowedDelivery, redeemPlayback } from "@/lib/torbox-permit";
+import { libraryVideos } from "@/lib/torbox-library";
+import { listAllTorboxItems } from "@/lib/torbox-fallback";
 import { readDb } from "@/lib/db";
 import {
   addonCorsHeaders,
@@ -29,11 +32,25 @@ async function handle(req: Request, ctx: { params: Promise<{ token: string; kind
   if (!Number.isInteger(item) || !Number.isInteger(file) || item < 0 || file < 0) return addonJson({ error: "Not found" }, 404);
 
   const db = await readDb();
-  const profile = findProfileByAddonToken(db, token);
+  const scoped = token.startsWith("d1.");
+  const id = [kind,itemId,fileId].join(":");
+  const profile = scoped ? redeemPlayback(db,token,id,req) : findProfileByAddonToken(db, token);
   if (!profile || !profile.is_active) return addonJson({ error: "Not found" }, 404);
   const apiKey = profile.torbox_api_key || "";
   if (!apiKey) return addonJson({ error: "Not found" }, 404);
 
+  if (scoped) {
+    const list = await listAllTorboxItems(apiKey);
+    if (!list.ok || !libraryVideos(list.items).some(video=>video.id===id))
+      return new Response(null,{status:404,headers:{"Cache-Control":"private, no-store"}});
+    const destination = await requestTorboxLink(kind,apiKey,item,file,clientIp(req),"discover");
+    if (!destination || !allowedDelivery(destination,apiKey))
+      return new Response(null,{status:502,headers:{"Cache-Control":"private, no-store"}});
+    return new Response(null,{status:302,headers:{
+      Location:new URL(destination).href,"Cache-Control":"private, no-store",
+      "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff",
+    }});
+  }
   const link = await requestTorboxLink(kind as TorboxKind, apiKey, item, file, clientIp(req));
   if (!link) return addonJson({ error: "Stream unavailable" }, 502);
 

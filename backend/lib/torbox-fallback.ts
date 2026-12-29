@@ -84,6 +84,7 @@ export function torboxStatus(db: Database, profile: Profile) {
     torbox_key_last4: key.length > 0 ? key.slice(-4) : null,
     torbox_addon_enabled: enabled,
     torbox_library_enabled: enabled && profile.torbox_library_enabled === true,
+    trusted_redirect: enabled && !!profile.torbox_library_enabled && !!profile.torbox_redirect_secret,
     torbox_manifest_url: profile.torbox_addon_token && enabled ? manifestUrlFor(profile.torbox_addon_token) : null,
   };
 }
@@ -418,6 +419,7 @@ export async function requestTorboxLink(
   itemId: number,
   fileId: number,
   userIp?: string | null,
+  mode: "legacy" | "discover" = "legacy",
 ): Promise<string | null> {
   const path = kind === "torrent" ? "torrents" : kind;
   const idParam = kind === "torrent" ? "torrent_id" : kind === "webdl" ? "web_id" : "usenet_id";
@@ -428,6 +430,22 @@ export async function requestTorboxLink(
     zip_link: "false",
   });
   if (userIp && /^\d{1,3}(\.\d{1,3}){3}$/.test(userIp)) params.set("user_ip", userIp);
+  if (mode === "discover") {
+    params.delete("zip_link");
+    params.set("redirect","false");
+    try {
+      const response = await fetch(`${TORBOX_API}/${path}/requestdl?${params}`, {
+        headers:{Accept:"application/json"},signal:AbortSignal.timeout(TORBOX_TIMEOUT_MS),
+        cache:"no-store",redirect:"manual",
+      });
+      if (response.status===200 && response.headers.get("content-type")?.includes("json")) {
+        const body=await response.json();
+        return body?.success!==false && typeof body?.data==="string" ? body.data : null;
+      }
+      await response.body?.cancel();
+      return [302,303,307,308].includes(response.status) ? response.headers.get("location") : null;
+    } catch { return null; }
+  }
   const res = await fetchJson(`${TORBOX_API}/${path}/requestdl?${params.toString()}`, { headers: { Accept: "application/json" } }, TORBOX_TIMEOUT_MS);
   if (!res || res.status !== 200) return null;
   const body = res.body as { success?: boolean; data?: unknown } | null;
