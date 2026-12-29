@@ -705,16 +705,7 @@ static int xp_key(int k) {
 static void xp_draw(void) {
   if (cloud.open) { cloud_draw(); return; }
   float w=(SB_W-2*PAD-12)/2, right=PAD+w+12, y=INS_T+22;
-  text_draw("Discover",PAD,y+7,42,800,TXT,-1,w,ALIGN_LEFT);
-  xp_chip(0,right,y,w,disc_label("Source · Catalogs","Sursă · Cataloage"));
-  y+=82;
-  char year[16]; snprintf(year,sizeof year,"%d",Xp.year);
-  xp_chip(1,PAD,y,w,Xp.series?T("Series"):T("Movies"));
-  xp_chip(4,right,y,w,Xp.year?year:disc_label("All years","Toți anii"));
-  y+=80;
-  xp_chip(2,PAD,y,w,Xp.nc?Xp.cats[Xp.cat].title:T("Catalog"));
-  xp_chip(3,right,y,w,Xp.genres[Xp.genre][0]?Xp.genres[Xp.genre]:T("All genres"));
-  float top=y+84,h=SB_H-INS_B-BAR_H-top;
+  float top=y+246,h=SB_H-INS_B-BAR_H-top;
   if (h<=0) return;
   ph_drag(0,top,SB_W,h,&Xp.v,1); scroll_tick(&Xp.v);
   gfx_clip_push(0,top,SB_W,h);
@@ -728,5 +719,18 @@ static void xp_draw(void) {
   if (Xp.more) xp_chip(6,right,y,w,disc_label("Next","Următor"));
   Xp.v.max=fmaxf(0,y+Xp.v.pos+100-top-h);
   gfx_clip_pop();
+  /* Hit testing is last-in-first-out, including for clipped posters. */
+  hit_shield(0,0,SB_W,top);
+  y=INS_T+22;
+  text_draw("Discover",PAD,y+7,42,800,TXT,-1,w,ALIGN_LEFT);
+  xp_chip(0,right,y,w,disc_label("Source · Catalogs","Sursă · Cataloage"));
+  y+=82;
+  char year[16]; snprintf(year,sizeof year,"%d",Xp.year);
+  xp_chip(1,PAD,y,w,Xp.series?T("Series"):T("Movies"));
+  xp_chip(4,right,y,w,Xp.year?year:disc_label("All years","Toți anii"));
+  y+=80;
+  xp_chip(2,PAD,y,w,Xp.nc?Xp.cats[Xp.cat].title:T("Catalog"));
+  xp_chip(3,right,y,w,Xp.genres[Xp.genre][0]?Xp.genres[Xp.genre]:T("All genres"));
+
 }
 Screen phExplore={xp_enter,cloud_close,xp_key,NULL,xp_draw,xp_focused,NULL,NULL,NULL};

@@ -6,7 +6,7 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --no-warnings --loader ./tests/loader.mjs --test tests/watch-time.test.ts tests/profile-patch.test.ts tests/in-cinema.test.ts tests/ratings.test.ts tests/refract-sync.test.ts tests/refract-series.test.ts tests/metadata.test.ts tests/person.test.ts"
+    "test": "node --experimental-strip-types --no-warnings --loader ./tests/loader.mjs --test tests/watch-time.test.ts tests/profile-patch.test.ts tests/in-cinema.test.ts tests/ratings.test.ts tests/refract-sync.test.ts tests/refract-series.test.ts tests/metadata.test.ts tests/person.test.ts tests/torbox-library.test.ts"
   },
   "dependencies": {
     "@vercel/blob": "^3.0.1",
