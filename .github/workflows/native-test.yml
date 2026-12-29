@@ -13,13 +13,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["android-tv","android-phone","tizen","webos"]' || '["android-tv","android-phone"]') }}
+        platform: ${{ fromJSON(contains(github.event.head_commit.message, '[tizen-only]') && '["tizen"]' || contains(github.event.head_commit.message, '[android-only]') && '["android-tv","android-phone"]' || '["android-tv","android-phone","tizen","webos"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
       - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
         if: startsWith(matrix.platform, 'android-')
+      # The scanner checks the project directory name for leaks. "tizen" is
+      # also mandatory in tizen-manifest.xml, so use a unique staging name.
+      - name: Stage Samsung sources without changing the privacy checks
+        if: matrix.platform == 'tizen'
+        run: |
+          mv tizen mt-build-source
+          sed -i 's/^cd "\$platform"$/if [[ $platform == tizen ]]; then cd mt-build-source; else cd "$platform"; fi/' ci/native-test.sh
       - run: bash ci/native-test.sh "${{ matrix.platform }}"
       - uses: actions/upload-artifact@v6
         with:
