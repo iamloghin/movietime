@@ -83,6 +83,7 @@ export function torboxStatus(db: Database, profile: Profile) {
     has_torbox_api_key: key.length > 0,
     torbox_key_last4: key.length > 0 ? key.slice(-4) : null,
     torbox_addon_enabled: enabled,
+    torbox_library_enabled: enabled && profile.torbox_library_enabled === true,
     torbox_manifest_url: profile.torbox_addon_token && enabled ? manifestUrlFor(profile.torbox_addon_token) : null,
   };
 }

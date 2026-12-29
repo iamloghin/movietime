@@ -578,3 +578,155 @@ void phone_backspace(void) {
   if (sOpen) { if (Q.q[0]) { ted_backspace(q_ed()); Q.typedAt = app_now(); Q.asked = 0; Q.sugAsked = 0; } return; }
   if (SCR == SCR_LOGIN) { g_ed(); ted_backspace(G.field ? &gU : &gE); }
 }
+
+#include "core/movietime.h"
+#define DISC_PROFILE mt_profile_id
+#define DISC_SCREEN SCR_EXPLORE
+#define DISC_TOP (INS_T+32)
+#define DISC_BOTTOM (BAR_H+INS_B)
+#include "../../../shared/discover_cloud.h"
+
+/* Discover keeps its own tab and list, independent of Downloads. */
+static struct {
+  CatalogDef cats[64], query;
+  char addon[64][64], genres[160][48];
+  int nc, ng, series, cat, genre, year, choice, busy, more, fi;
+  int page, offsets[128], next;
+  unsigned generation, signature;
+  ItemList list;
+  Scroll v;
+} Xp;
+static void xp_genres(void) {
+  int req = 0;
+  Xp.genre = 0;
+  Xp.ng = Xp.nc ? sb_disc_cat_genres(&Xp.cats[Xp.cat],Xp.genres+1,159,&req) : 0;
+  if (req && Xp.ng) memmove(Xp.genres,Xp.genres+1,Xp.ng * sizeof Xp.genres[0]);
+  else { Xp.ng++; Xp.genres[0][0] = 0; }
+}
+static void xp_catalogs(void) {
+  Xp.cat = 0;
+  Xp.nc = sb_disc_cats(Xp.series?"series":"movie",Xp.cats,Xp.addon,64);
+  Xp.signature = sb_addons_sig();
+  xp_genres();
+}
+static int xp_year(const Item *it) {
+  for (const char *p=it->metaLine; *p; p++) {
+    if (*p<'1' || *p>'2' || strspn(p,"0123456789") != 4) continue;
+    int y=atoi(p); if (y>=1890 && y<=2100) return y;
+  }
+  return 0;
+}
+static void xp_result(ItemList *l,int more,void *ud) {
+  if ((uintptr_t)ud != Xp.generation) { if (l) itemlist_free(l); return; }
+  Xp.busy = 0;
+  itemlist_clear(&Xp.list);
+  if (!l) { Xp.more=0; return; }
+  Xp.next = Xp.offsets[Xp.page] + (l->total>l->n ? l->total : l->n);
+  Xp.more = Xp.query.skip && more && l->n && Xp.page<127;
+  if (Xp.year) {
+    int n = 0;
+    for (int i=0;i<l->n;i++) if (xp_year(&l->items[i])==Xp.year) l->items[n++]=l->items[i];
+    l->n=n;
+  }
+  Xp.list=*l; free(l);
+}
+static void xp_first(ItemList *l,int cached,void *ud) { (void)cached; xp_result(l,1,ud); }
+static void xp_load(int page) {
+  ++Xp.generation;
+  Xp.page=page; Xp.fi=-1; Xp.more=Xp.busy=0;
+  memset(&Xp.v,0,sizeof Xp.v);
+  itemlist_clear(&Xp.list);
+  if (!Xp.nc) return;
+  Xp.query=Xp.cats[Xp.cat];
+  sb_disc_with_genre(&Xp.query,Xp.genres[Xp.genre]);
+  Xp.busy=1;
+  void *ud=(void *)(uintptr_t)Xp.generation;
+  if (page) sb_catalog_page(&Xp.query,Xp.offsets[page],xp_result,ud);
+  else sb_catalog_url(Xp.query.url,Xp.query.type,100,xp_first,ud);
+}
+static void xp_pick(int i) {
+  switch (Xp.choice) {
+    case 0: if (i) cloud_open(); return;
+    case 1: Xp.series=i; xp_catalogs(); break;
+    case 2: Xp.cat=i; xp_genres(); break;
+    case 3: Xp.genre=i; break;
+    case 4: Xp.year=i ? disc_latest()+1-i : 0; break;
+  }
+  xp_load(0);
+}
+static void xp_choose(int a,int unused) {
+  (void)unused;
+  if (a==5) { if (Xp.page) xp_load(Xp.page-1); return; }
+  if (a==6) { if (Xp.more) { Xp.offsets[Xp.page+1]=Xp.next; xp_load(Xp.page+1); } return; }
+  const char *lines[160], *title;
+  static char labels[160][128];
+  int n=0, cur=0;
+  Xp.choice=a;
+  switch (a) {
+    case 0: title=disc_label("Source","Sursă"); lines[n++]=disc_label("Catalogs","Cataloage"); lines[n++]="TorBox"; break;
+    case 1: title=disc_label("Type","Tip"); lines[n++]=T("Movies"); lines[n++]=T("Series"); cur=Xp.series; break;
+    case 2: title=T("Catalog"); cur=Xp.cat;
+      for (;n<Xp.nc;n++) {
+        snprintf(labels[n],128,"%.76s%s%.44s",Xp.cats[n].title,Xp.addon[n][0]?" · ":"",Xp.addon[n]);
+        lines[n]=labels[n];
+      } break;
+    case 3: title=disc_label("Genre","Gen"); cur=Xp.genre;
+      for (;n<Xp.ng;n++) lines[n]=Xp.genres[n][0]?Xp.genres[n]:T("All genres");
+      break;
+    default: title=disc_label("Year","An"); lines[n++]=disc_label("All years","Toți anii");
+      for (int y=disc_latest();y>=1890 && n<160;y--,n++) {
+        if (y==Xp.year) cur=n;
+        snprintf(labels[n],128,"%d",y); lines[n]=labels[n];
+      }
+  }
+  if (n) choices_open(title,lines,n,cur,xp_pick);
+}
+static void xp_chip(int a,float x,float y,float w,const char *label) {
+  gfx_rrect(x,y,w,68,29,WHITE_A(22));
+  text_draw(label,x+20,y+16,26,700,TXT,0,w-66,ALIGN_LEFT);
+  text_draw(a<5?"⌄":a==5?"‹":"›",x+w-30,y+12,30,700,ACC2|0xff000000u,0,0,ALIGN_CENTER);
+  hit_act(x,y,w,68,xp_choose,a,0);
+}
+static void xp_enter(const void *p) {
+  (void)p; bg_clear();
+  if (!Xp.nc || Xp.signature!=sb_addons_sig()) { xp_catalogs(); xp_load(0); }
+}
+static void xp_focus(int a,int i) { (void)a; Xp.fi=i; }
+static const Item *xp_focused(void) {
+  return !cloud.open && Xp.fi>=0 && Xp.fi<Xp.list.n ? &Xp.list.items[Xp.fi] : NULL;
+}
+static int xp_key(int k) {
+  if (cloud.open) return cloud_key(k);
+  if (k==K_OK && xp_focused()) { app_open_item(xp_focused()); return 1; }
+  if (k==K_CH_UP) { scroll_top(&Xp.v); return 1; }
+  if (k==K_BACK) { app_go(SCR_HOME,NULL,1); return 1; }
+  return 0;
+}
+static void xp_draw(void) {
+  if (cloud.open) { cloud_draw(); return; }
+  float w=(SB_W-2*PAD-12)/2, right=PAD+w+12, y=INS_T+22;
+  text_draw("Discover",PAD,y+7,42,800,TXT,-1,w,ALIGN_LEFT);
+  xp_chip(0,right,y,w,disc_label("Source · Catalogs","Sursă · Cataloage"));
+  y+=82;
+  char year[16]; snprintf(year,sizeof year,"%d",Xp.year);
+  xp_chip(1,PAD,y,w,Xp.series?T("Series"):T("Movies"));
+  xp_chip(4,right,y,w,Xp.year?year:disc_label("All years","Toți anii"));
+  y+=80;
+  xp_chip(2,PAD,y,w,Xp.nc?Xp.cats[Xp.cat].title:T("Catalog"));
+  xp_chip(3,right,y,w,Xp.genres[Xp.genre][0]?Xp.genres[Xp.genre]:T("All genres"));
+  float top=y+84,h=SB_H-INS_B-BAR_H-top;
+  if (h<=0) return;
+  ph_drag(0,top,SB_W,h,&Xp.v,1); scroll_tick(&Xp.v);
+  gfx_clip_push(0,top,SB_W,h);
+  y=top-Xp.v.pos;
+  if (Xp.list.n) y+=poster_grid(&Xp.list,y,xp_focus,0,Xp.fi);
+  else {
+    text_draw(Xp.busy?T("Loading"):disc_label("No matches on this page","Niciun rezultat pe această pagină"),SB_W/2,y+26,26,600,TXT,0,SB_W-2*PAD,ALIGN_CENTER);
+    y+=96;
+  }
+  if (Xp.page) xp_chip(5,PAD,y,w,disc_label("Previous","Anterior"));
+  if (Xp.more) xp_chip(6,right,y,w,disc_label("Next","Următor"));
+  Xp.v.max=fmaxf(0,y+Xp.v.pos+100-top-h);
+  gfx_clip_pop();
+}
+Screen phExplore={xp_enter,cloud_close,xp_key,NULL,xp_draw,xp_focused,NULL,NULL,NULL};

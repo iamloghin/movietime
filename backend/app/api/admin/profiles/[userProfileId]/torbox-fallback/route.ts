@@ -38,6 +38,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ userProfileId:
     if (providedKey) profile.torbox_api_key = providedKey;
     if (!profile.torbox_api_key) return { missingKey: true as const };
     if (!profile.torbox_addon_token) profile.torbox_addon_token = newAddonToken();
+    if (typeof body.torbox_library_enabled === "boolean") profile.torbox_library_enabled = body.torbox_library_enabled;
     placeTorboxPluginLast(db, profile);
     return {
       missingKey: false as const,
@@ -79,6 +80,7 @@ export async function DELETE(req: Request, ctx: { params: Promise<{ userProfileI
   const result = await updateDb((db) => {
     const profile = findProfile(db, userProfileId);
     if (!profile) return null;
+    profile.torbox_library_enabled = false;
     removeTorboxPlugin(db, profile);
     if (clearKey) profile.torbox_api_key = null;
     return {

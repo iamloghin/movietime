@@ -116,7 +116,7 @@ static int rtlHeld; /* a picture drawn left to right and mirrored as a whole (th
 int app_rtl(void) { return rtlHeld ? 0 : i18n_rtl(); }
 void app_rtl_hold(int on) { rtlHeld = on; }
 int app_mirror_key(int k) { if (!i18n_rtl()) return k; return k == K_LEFT ? K_RIGHT : k == K_RIGHT ? K_LEFT : k; }
-int app_is_board(Scr s) { return s == SCR_HOME || s == SCR_DISC || s == SCR_LIB; }
+int app_is_board(Scr s) { return s == SCR_HOME || s == SCR_DISC || s == SCR_EXPLORE || s == SCR_LIB; }
 static int xinLib; /* the Library's entrance runs 0.42 s on the page's main curve; the others 0.3 s ease-out */
 float app_screen_alpha(void) { return xin.on ? ease_apply(EASE_CSS_EASEOUT, timer_x(&xin)) : 1; } /* an even ease-out: the front-loaded curves read as a pop */
 static int scr_origin(float *x, float *y) { if (screens[SCR] && screens[SCR]->origin && screens[SCR]->origin(x, y)) return 1; *x = SB_W / 2; *y = SB_H / 2; return 0; }
@@ -941,7 +941,7 @@ void app_go(Scr s, const void *params, int noStack) {
 #ifdef SB_PHONE
   { /* the phone: one motion for every switch. A tab slides toward its side of the bar; a page comes in from the
        right and goes back out to it; all in the same time */
-    static const Scr tabs[3] = { SCR_HOME, SCR_LIB, SCR_DISC }; /* (the bar's order: Home, Library, Downloads) */ int a = -1, b = -1; for (int i = 0; i < 3; i++) { if (tabs[i] == old) a = i; if (tabs[i] == s) b = i; }
+    static const Scr tabs[4] = { SCR_HOME, SCR_LIB, SCR_DISC, SCR_EXPLORE }; int a = -1, b = -1; for (int i = 0; i < 4; i++) { if (tabs[i] == old) a = i; if (tabs[i] == s) b = i; }
     if (a >= 0 && b >= 0) { navf.kind = NAV_SLIDE; navf.dx = b > a ? 1 : -1; if (i18n_rtl()) navf.dx = -navf.dx; } /* tab to tab: a slide */
     else if (navf.kind == NAV_NONE) { navf.kind = NAV_ZOOM; navf.x = SB_W / 2; navf.y = SB_H / 2; } /* else: grows from where it was opened, Back shrinks back to it */
     shared = 0; }
@@ -953,7 +953,7 @@ void app_go(Scr s, const void *params, int noStack) {
 #else
   int xf = app_splash_done && old != s && old != SCR_LOGIN && !shared;
 #endif
-  { int tab = (old == SCR_HOME || old == SCR_DISC || old == SCR_LIB) && (s == SCR_HOME || s == SCR_DISC || s == SCR_LIB);
+  { int tab = (old == SCR_HOME || old == SCR_DISC || old == SCR_EXPLORE || old == SCR_LIB) && (s == SCR_HOME || s == SCR_DISC || s == SCR_EXPLORE || s == SCR_LIB);
 #ifdef SB_PHONE
     { extern int phoneSwipeBack; if (phoneSwipeBack) tab = 1; } /* swiped back: nothing flies across, the page under is already in place */
 #endif

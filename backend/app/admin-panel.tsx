@@ -99,6 +99,7 @@ type TorboxFallback = {
   has_torbox_api_key: boolean;
   torbox_key_last4?: string | null;
   torbox_addon_enabled: boolean;
+  torbox_library_enabled?: boolean;
   torbox_manifest_url?: string | null;
 };
 type Detail = { profile: Profile; settings: Settings; plugins: Plugin[]; history: HistoryItem[]; torbox_fallback?: TorboxFallback };
@@ -555,7 +556,7 @@ export default function AdminPanel() {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(key ? { torbox_api_key: key } : {}),
+          body: JSON.stringify({ torbox_api_key: key || undefined, torbox_library_enabled: detail.torbox_fallback?.torbox_library_enabled === true }),
         },
       );
       setTorboxKey("");
@@ -1074,6 +1075,13 @@ export default function AdminPanel() {
               {detail.torbox_fallback?.torbox_manifest_url ? (
                 <p className="muted" style={{ wordBreak: "break-all" }}>Manifest: {detail.torbox_fallback.torbox_manifest_url}</p>
               ) : null}
+              {detail.torbox_fallback && <label style={{display: "flex", gap: 8, alignItems: "center"}}>
+                <input type="checkbox" style={{width: "auto"}} disabled={torboxBusy}
+                  checked={detail.torbox_fallback.torbox_library_enabled === true}
+                  onChange={e => setDetail({ ...detail, torbox_fallback: { ...detail.torbox_fallback!, torbox_library_enabled: e.target.checked } })} />
+                Allow Discover to browse personal TorBox videos
+              </label>}
+              <p className="privacy-note">Anyone with this profile and its addon connection can browse and play your personal files. Save to apply.</p>
               <label htmlFor="torbox-key">TorBox API Key</label>
               <input
                 id="torbox-key"

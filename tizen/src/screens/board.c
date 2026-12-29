@@ -236,8 +236,15 @@ static void slide_row(Row *r) {
   if (r->popCol != r->col) { r->popCol = r->col; focus_pop(&r->pop); } /* the floating copy pops on every move */
 }
 /* ---- Discover's filters: a type, a genre, a decade (the rows asked again with them; the decade sorts the answers) ---- */
-static struct { char type[16], genre[48]; int cat, decade; /* the type, which of its catalogs, its genre (as the official Discover); decade: 0 (unused now) */
-  int open, which, idx, n, top; float listW, roomMax, ow[200], ox[200], rx0, rroom, rfull, hx, hw, sxd; Tween wt[3]; double restAt; Tween sx; int hFrom, hTo; Tween hk, ha; char opt[200][96]; Tween a; float cx[4], cw[4], y; int nchip; } FL;
+
+#include "core/movietime.h"
+#define DISC_PROFILE mt_profile_id
+#define DISC_SCREEN SCR_DISC
+#define DISC_TOP 130.0f
+#define DISC_BOTTOM 0.0f
+#include "../../../shared/discover_cloud.h"
+static struct { char type[16], genre[48]; int cat, decade, year; /* the type, which of its catalogs, its genre (as the official Discover); decade: 0 (unused now) */
+  int open, which, idx, n, top; float listW, roomMax, ow[200], ox[200], rx0, rroom, rfull, hx, hw, sxd; Tween wt[5]; double restAt; Tween sx; int hFrom, hTo; Tween hk, ha; char opt[200][96]; Tween a; float cx[5], cw[5], y; int nchip; } FL;
 static int item_year(const Item *it) { for (const char *p = it->metaLine; *p; p++) if (p[0] >= '1' && p[0] <= '2' && p[1] >= '0' && p[1] <= '9' && p[2] >= '0' && p[2] <= '9' && p[3] >= '0' && p[3] <= '9') { int y = atoi(p); if (y >= 1890 && y <= 2100) return y; } return 0; }
 static int year_ok(const Item *it) { if (!FL.decade) return 1; int y = item_year(it); if (!y) return 0; return FL.decade == 1 ? y < 1980 : y >= FL.decade && y < FL.decade + 10; }
 static void year_keep(ItemList *l) { if (!FL.decade || !l) return; int k = 0; for (int i = 0; i < l->n; i++) if (year_ok(&l->items[i])) l->items[k++] = l->items[i]; l->n = k; }
@@ -316,8 +323,18 @@ static void disc_grid(Board *b) {
   int gi = b->rowIdx > f && b->rowIdx < b->n && b->rows[b->rowIdx].grid ? (b->rowIdx - f - 1) * N + b->rows[b->rowIdx].col : -1;
   static float oa[MAXROWS]; static int on[MAXROWS]; int old = b->n; for (int i = 0; i < old; i++) { oa[i] = b->rows[i].a.v; on[i] = b->rows[i].grid ? b->rows[i].items.n : 0; } /* (how each line showed: the next page adds lines, it does not redraw them) */
   for (int i = f + 1; i < b->n; i++) row_clear(&b->rows[i]); b->n = f + 1;
-  for (int k = 0; k * N < DS.all.n && b->n < MAXROWS; k++) { Row *r = row_add(b, "", 0, 0); if (!r) break; int c = DS.all.n - k * N < N ? DS.all.n - k * N : N;
-    r->grid = 1; r->hidden = 0; r->items.items = malloc(sizeof(Item) * (size_t)c); if (!r->items.items) { b->n--; break; } memcpy(r->items.items, DS.all.items + k * N, sizeof(Item) * (size_t)c); r->items.n = c; r->items.total = c; }
+  Row *out = NULL;
+  for (int k = 0; k < DS.all.n; k++) {
+    if (FL.year && item_year(&DS.all.items[k]) != FL.year) continue;
+    if (!out || out->items.n == N) {
+      if (b->n >= MAXROWS || !(out = row_add(b, "", 0, 0))) break;
+      out->grid = 1; out->hidden = 0; out->items.n = 0;
+      out->items.items = malloc(sizeof(Item) * (size_t)N);
+      if (!out->items.items) { b->n--; break; }
+    }
+    out->items.items[out->items.n++] = DS.all.items[k];
+    out->items.total = out->items.n;
+  }
   if (gi >= 0) { int ri = f + 1 + gi / N; if (ri >= b->n) ri = b->n - 1; b->rowIdx = ri; if (b->rows[ri].grid) { int c = gi % N; b->rows[ri].col = c < b->rows[ri].items.n ? c : b->rows[ri].items.n - 1; } }
   for (int i = f + 1; i < b->n; i++) { Row *r = &b->rows[i]; slide_row(r); tween_set(&r->off, r->off.to);
     if (i < old && on[i]) { tween_set(&r->a, oa[i]); if (r->items.n > on[i]) { r->moveAt = app_now(); r->moveOff = 0; for (int c = 0; c < 48; c++) r->oldIdx[c] = (short)(c < on[i] ? c : -1); } } /* a line that was there stays as it was; posters added to it fade in */
@@ -1272,13 +1289,14 @@ static int board_key(Board *b, int k) {
 }
 static int edit_key(Board *b, int k);
 static int key_home(int k) { if (ED.on) return edit_key(&boards[0], k); return board_key(&boards[0], k); } /* (the studio open: every key is its own) */
-static int key_disc(int k) { return board_key(&boards[1], k); }
-static const Item *focused_cur(void) { Board *b = cur(); if (b && b->kind == 1 && FY.focus) return NULL; /* (For you's moment pill: OK is its own) */ return b && !(b->kind == 0 && ED.on) ? focused_of(b) : NULL; } /* (the studio: no card menu) */
+static int key_disc(int k) { if (cloud.open) return cloud_key(k); return board_key(&boards[1], k); }
+static const Item *focused_cur(void) { if (cloud.open) return NULL; Board *b = cur(); if (b && b->kind == 1 && FY.focus) return NULL; /* (For you's moment pill: OK is its own) */ return b && !(b->kind == 0 && ED.on) ? focused_of(b) : NULL; } /* (the studio: no card menu) */
 /* the pointer on a card: the highlight moves there, the row follows as for the arrows */
 static void card_focus(int r, int c) { Board *b = cur(); if (!b || r >= b->n || (b->kind == 0 && ED.on)) return; Row *row = &b->rows[r]; if (c >= row->items.n) return; int was = topNav.active; if (!was && !spotOn(b) && r == b->rowIdx && c == row->col) return;
   if (!b->ptrHold) { b->ptrHold = 1; b->holdRow = spotOn(b) ? -1 : b->rowIdx; } /* pointed at: highlighted where it is, nothing slides or scrolls under the hand */
   topNav.active = 0; if (spotOn(b)) spot_leave(b); b->rowIdx = r; row->col = c; if (row->popCol != c) { row->popCol = c; focus_pop(&row->pop); } hero_soon(b, hs_ms(b)); row_more(b, r); }
 static void board_tick(float dt) {
+  if (SCR == SCR_DISC && FL.year && !FL.open && !cloud.open && boards[1].n <= 3) disc_more(&boards[1]);
   if (SCR == SCR_HOME) homeedit_home_tick(); /* (Edit Home asked for from Settings: once Home shows) */
   { extern void edit_tick(float dt); edit_tick(dt); } home_size_tick(dt);
   disc_wait_tick(); fy_tick(&boards[1], dt);
@@ -1395,11 +1413,16 @@ static const char *chip_txt(int i, char *buf, size_t cap) {
   if (FL.open && FL.which == i && FL.idx >= 0 && FL.idx < FL.n) { /* open: the choice the highlight is on (a catalog without its addon) */
     if (i == 1) { static CatalogDef cs[64]; int nc = disc_cats(cs, NULL, 64); if (FL.idx < nc) { snprintf(buf, cap, "%s", cs[FL.idx].title); return buf; } }
     return FL.opt[FL.idx]; }
+  if (i == 4) return disc_label("Source · TorBox","Sursă · TorBox");
+  if (i == 3) {
+    if (!FL.year) return disc_label("All years","Toți anii");
+    snprintf(buf,cap,"%d",FL.year); return buf;
+  }
   if (i == 0) return type_txt(FL.type[0] ? FL.type : "movie");
   if (i == 1) { static CatalogDef cs[64]; int nc = disc_cats(cs, NULL, 64); if (!nc) return T("Catalog"); snprintf(buf, cap, "%s", cs[FL.cat < nc ? FL.cat : 0].title); return buf; }
   return FL.genre[0] ? FL.genre : T("All genres");
 }
-static int filt_chips(void) { char g[2][48]; int req; return disc_genres(g, 2, &req) > 0 ? 3 : 2; }
+static int filt_chips(void) { return 5; }
 static void filt_chip_focus(int r, int c) { Board *b = cur(); if (!b || r >= b->n) return; if (FL.open) { if (c == FL.which) FL.idx = -1; return; } /* (open: the pointer on its pill puts the highlight back on it) */ topNav.active = 0; if (spotOn(b)) { b->featOn = 0; b->featAt = 0; } b->rowIdx = r; b->rows[r].col = c; hero_soon(b, hs_ms(b)); }
 #define FL_PAD 12.0f        /* an open list: its gap from its pill */
 #define OPT_TW 520.0f       /* a choice's words at most this wide (an ellipsis after) */
@@ -1422,9 +1445,9 @@ static void hl_rect(int c, float *x, float *w) {
 }
 static float hl_over(float hx, float hw, float x, float w) { float l = hx > x ? hx : x, r = hx + hw < x + w ? hx + hw : x + w; return w > 0 && r > l ? (r - l) / w : 0; } /* how much of a box the highlight covers */
 static void filt_draw(Board *b, Row *r, int ri, float y, float rowA, int active) {
-  int rtl = app_rtl(), n = filt_chips(); if (r->col >= n) r->col = n - 1; float h = 56, cy = y + 24; char buf[3][96]; const char *t[3]; float tw[3], w[3], tot = 0;
+  int rtl = app_rtl(), n = filt_chips(); if (r->col >= n) r->col = n - 1; float h = 56, cy = y + 24; char buf[5][96]; const char *t[5]; float tw[5], w[5], tot = 0;
   gfx_opacity_push(rowA); FL.y = cy; FL.nchip = n;
-  for (int i = 0; i < n; i++) { t[i] = chip_txt(i, buf[i], sizeof buf[i]); tw[i] = text_width(t[i], 24, 700, 0); float ww = 26 + tw[i] + 10 + 18 + 26;
+  for (int i = 0; i < n; i++) { t[i] = chip_txt(i, buf[i], sizeof buf[i]); tw[i] = fminf(245, text_width(t[i], 24, 700, 0)); float ww = 26 + tw[i] + 10 + 18 + 26;
     if (FL.wt[i].v < 1) tween_set(&FL.wt[i], ww); else if (fabsf(FL.wt[i].to - ww) > 0.5f) tween_to(&FL.wt[i], ww, 0.24f, EASE_ROW); tween_tick(&FL.wt[i], app_dt()); w[i] = FL.wt[i].v; /* (its words changed: it widens or narrows smoothly) */
     tot += w[i] + (i ? 12 : 0); }
   FL.roomMax = SB_W - 96 - tot - FL_PAD; /* (what the row has left for an open pill's choices) */
@@ -1442,9 +1465,9 @@ static void filt_draw(Board *b, Row *r, int ri, float y, float rowA, int active)
   float hx = 0, hw = 0, hh = h, ha = FL.ha.v; { float ax, aw, bx2, bw2; hl_rect(FL.hFrom, &ax, &aw); hl_rect(FL.hTo, &bx2, &bw2); float g = FL.hk.v; if (aw <= 0) { ax = bx2; aw = bw2; } hx = ax + (bx2 - ax) * g; hw = aw + (bw2 - aw) * g;
     float ah = FL.hFrom >= 100 ? OPT_H : h, bh = FL.hTo >= 100 ? OPT_H : h; hh = ah + (bh - ah) * g; } /* (its height too: a choice is smaller than a pill) */
   /* the pills (quiet), the highlight over them, then their words (taking the highlight's colours where it lies) */
-  for (int i = 0; i < n; i++) { int set = i == 2 && FL.genre[0]; float px = FL.cx[i]; gfx_rrect(px, cy, w[i], h, h / 2, WHITE_A(active ? 24 : 18)); gfx_ring(px, cy, w[i], h, h / 2, set ? 2 : 1, set ? col_alpha(ACC2, 0.9f) : WHITE_A(36)); }
+  for (int i = 0; i < n; i++) { int set = (i == 2 && FL.genre[0]) || (i == 3 && FL.year); float px = FL.cx[i]; gfx_rrect(px, cy, w[i], h, h / 2, WHITE_A(active ? 24 : 18)); gfx_ring(px, cy, w[i], h, h / 2, set ? 2 : 1, set ? col_alpha(ACC2, 0.9f) : WHITE_A(36)); }
   if (ha > 0.001f && hw > 1) { float nx = nudge_x(&r->nudge); int inLine = FL.hFrom >= 100 && FL.hTo >= 100 && FL.rroom > 1; if (inLine) gfx_clip_push(FL.rx0, cy - 8, FL.rroom, h + 16); lglass_accent(hx + nx, cy + (h - hh) / 2, hw, hh, hh / 2, ha); if (inLine) gfx_clip_pop(); } /* (along the choices: inside their room) */
-  for (int i = 0; i < n; i++) { int set = i == 2 && FL.genre[0]; float px = FL.cx[i], u = hl_over(hx, hw, px, w[i]) * ha;
+  for (int i = 0; i < n; i++) { int set = (i == 2 && FL.genre[0]) || (i == 3 && FL.year); float px = FL.cx[i], u = hl_over(hx, hw, px, w[i]) * ha;
     uint32_t tc = col_mix(WHITE_A(set ? 255 : 225), ACC_FG, u); float tx = rtl ? px + w[i] - 26 - tw[i] : px + 26;
     gfx_clip_push(px + 12, cy, w[i] - 24 - 18, h); text_draw(t[i], tx, cy + h / 2 - text_line_height(24) / 2, 24, 700, tc, 0, 0, ALIGN_LEFT); gfx_clip_pop(); /* (inside its pill while it changes size) */
     float ax = rtl ? px + 26 - 2 : px + w[i] - 26 - 18 + 2, ay = cy + h / 2 - 9, rk = i == FL.which ? FL.a.v : 0;
@@ -1455,12 +1478,20 @@ static void filt_draw(Board *b, Row *r, int ri, float y, float rowA, int active)
 }
 /* the list under a pill: its choices, the one in use ticked; Up / Down, OK chooses, Back closes */
 static void filt_open(int which) {
+  if (which == 4) { cloud_open(); return; }
   FL.which = which; FL.n = 0; FL.idx = 0; FL.top = 0; curOpt = 0;
   if (which == 0) { static char tt[15][16]; int nt = sb_disc_types(tt, 15), k = 0; if (nt >= 2) snprintf(optType[k++], 16, "*"); /* (two types or more: All first) */
     for (int i = 0; i < nt; i++) snprintf(optType[k++], 16, "%s", tt[i]);
     for (int i = 0; i < k && i < 200; i++) { snprintf(FL.opt[i], sizeof FL.opt[i], "%s", type_txt(optType[i])); if (!strcmp(optType[i], FL.type)) curOpt = i; } FL.n = k; }
   else if (which == 1) { static CatalogDef cs[64]; static char an[64][64]; int nc = disc_cats(cs, an, 64);
     for (int i = 0; i < nc && i < 200; i++) snprintf(FL.opt[i], sizeof FL.opt[i], "%s%s%s", cs[i].title, an[i][0] ? " · " : "", an[i]); FL.n = nc; curOpt = FL.cat < nc ? FL.cat : 0; }
+  else if (which == 3) {
+    snprintf(FL.opt[0],96,"%s",disc_label("All years","Toți anii")); FL.n = 1;
+    for (int y = disc_latest(); y >= 1890 && FL.n < 200; y--) {
+      if (FL.year == y) curOpt = FL.n;
+      snprintf(FL.opt[FL.n++],96,"%d",y);
+    }
+  }
   else { int req, k = 0; static char g[199][48]; int ng = disc_genres(g, 199, &req); if (!req) snprintf(FL.opt[k++], sizeof FL.opt[k], "%s", T("All genres"));
     for (int i = 0; i < ng && k < 200; i++) { snprintf(FL.opt[k], sizeof FL.opt[k], "%s", g[i]); if (!strcmp(g[i], FL.genre)) curOpt = k; k++; } FL.n = k; }
   FL.idx = curOpt; if (FL.idx > 3) FL.top = FL.idx - 3; FL.listW = 0; for (int i = 0; i < FL.n; i++) { { float tw = text_width(FL.opt[i], OPT_PX, 700, 0); FL.ow[i] = (tw < OPT_TW ? tw : OPT_TW) + 2 * OPT_PAD; } /* (as drawn: bold, a long name cut at OPT_TW) */ FL.ox[i] = FL.listW; FL.listW += FL.ow[i] + (i + 1 < FL.n ? 6 : 0); } tween_set(&FL.sx, 0); /* (the choices in one line, measured once) */
@@ -1468,13 +1499,14 @@ static void filt_open(int which) {
 }
 static void filt_close(void) { if (!FL.open) return; FL.open = 0; tween_to(&FL.a, 0, 0.26f, EASE_IN_OUT); } /* its choices go back into the pill, the pills after it close the gap */
 static void filt_apply(Board *b) { /* the listing asked again with the strip's choice; the focus stays on the strip, on the same pill */
-  int col = FL.which < 3 ? FL.which : 0; load_catalog_rows(b, 1, 0); b->rowIdx = 0; if (b->n && b->rows[0].filt) b->rows[0].col = col; b->featOn = 0; timer_start(&b->fade, 0.5f); for (int i = 0; i < b->n; i++) { slide_row(&b->rows[i]); tween_set(&b->rows[i].off, b->rows[i].off.to); }
+  int col = FL.which < 5 ? FL.which : 0; load_catalog_rows(b, 1, 0); b->rowIdx = 0; if (b->n && b->rows[0].filt) b->rows[0].col = col; b->featOn = 0; timer_start(&b->fade, 0.5f); for (int i = 0; i < b->n; i++) { slide_row(&b->rows[i]); tween_set(&b->rows[i].off, b->rows[i].off.to); }
 }
 static void genre_default(void) { int req; char g[1][48]; FL.genre[0] = 0; if (disc_genres(g, 1, &req) > 0 && req) snprintf(FL.genre, sizeof FL.genre, "%s", g[0]); } /* (a genre the catalog needs: its first, as the official app) */
 static int filt_set(int i) { /* the choice i of the open pill taken (the official rules: a type resets its catalog and genre, a catalog its genre); 1 when it changed */
   if (i < 0 || i >= FL.n) return 0; int ch = 0;
   if (FL.which == 0) { if (i < 16 && strcmp(optType[i], FL.type)) { snprintf(FL.type, sizeof FL.type, "%s", optType[i]); FL.cat = 0; genre_default(); ch = 1; } }
   else if (FL.which == 1) { if (i != FL.cat) { FL.cat = i; genre_default(); ch = 1; } }
+  else if (FL.which == 3) { int y = i ? atoi(FL.opt[i]) : 0; ch = y != FL.year; FL.year = y; }
   else { int req; char g[1][48]; disc_genres(g, 1, &req); const char *v = !req && i == 0 ? "" : FL.opt[i]; if (strcmp(v, FL.genre)) { snprintf(FL.genre, sizeof FL.genre, "%s", v); ch = 1; } }
   if (ch) curOpt = i; return ch;
 }
@@ -2080,6 +2112,7 @@ static void board_page(Board *b) {
 /* Home: its page (Arrange rows: zoomed out to its list; a new layout rising 24 px into place as it fades in), then the studio over it */
 static void board_draw(void) {
   Board *b = cur(); if (!b) return;
+  if (b->kind == 1 && cloud.open) { cloud_draw(); return; }
   float kk = b->kind == 0 ? ease_apply(EASE_CSS_EASE, ED.ak.v) : 0; /* Arrange rows: Home steps back and darkens, the list comes in over it */
   if (kk < 0.999f) { float rise = b->kind == 0 && hsShown >= 0 && hsShown == home_style() && hsA.to > 0.5f ? 24 * (1 - hsA.v) : 0, z = 1 - 0.05f * kk;
     if (kk > 0.001f) { gfx_opacity_push(1 - kk); gfx_scale_push(z, z, SB_W / 2, SB_H / 2); }
@@ -2213,7 +2246,7 @@ int board_from_cinema(void) {
   return !strcmp(r->key, "cin") || !strcmp(r->title, "În cinema");
 }
 Screen homeScreen = { enter_home, leave_home, key_home, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
-Screen discScreen = { enter_disc, NULL, key_disc, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
+Screen discScreen = { enter_disc, cloud_close, key_disc, board_tick, board_draw, focused_cur, NULL, NULL, board_origin };
 __attribute__((constructor)) static void board_kinds(void) { boards[0].kind = 0; boards[1].kind = 1; boards[1].featOn = 1; tween_set(&boards[1].rowsA, 1); for (int i = 0; i < 2; i++) tween_set(&boards[i].logoIn, 1); } /* Discover opens on its spotlight */
 int board_sample(Item *out, int max, char *rowTitle, int cap) {
   int n = 0; if (cap > 0) rowTitle[0] = 0;

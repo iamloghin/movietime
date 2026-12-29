@@ -13,6 +13,7 @@ export type Profile = {
   /** TorBox API key for the read-only torbox-fallback addon. Never serialized to clients. */
   torbox_api_key?: string | null;
   /** Opaque per-profile token used in the torbox-fallback addon URL (not the API key). */
+  torbox_library_enabled?: boolean;
   torbox_addon_token?: string | null;
   /** Refract auto-sync toggle. Undefined/null = default (on when a Refract key is saved). */
   refract_sync_enabled?: boolean | null;
