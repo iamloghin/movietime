@@ -6,7 +6,7 @@ MovieTime is a private fork of Stremio Origin for Android Phone, Android TV, Sam
 
 ```
 backend/        Next.js sync backend and admin dashboard
-android-phone/  Android Phone app (placeholder)
+android-phone/  Android Phone app
 android-tv/     Android TV app (placeholder)
 tizen/          Samsung TV app
 webos/          LG TV app
