@@ -4,6 +4,7 @@ import { json, options, readJson } from "@/lib/http";
 import type { Database, HistoryItem, MissingSubtitleEvent, Plugin, Profile, Settings } from "@/lib/types";
 import { MAX_MISSING_SUBTITLE_EVENTS } from "@/lib/missing-subtitles";
 import { applyWatchStatus } from "@/lib/watch-status";
+import { validateAvatar } from "@/lib/profile-avatar";
 import { defaultSettings } from "@/lib/db";
 import { mergeSettings } from "@/lib/mutate";
 
@@ -46,12 +47,25 @@ export async function POST(req: Request) {
     return json({ error: "Backup contains no profiles, settings, plugins, or history" }, 400);
   }
 
+  for (const p of incoming.profiles) {
+    if (!p || typeof p !== "object") return json({ error: "Invalid profile in backup" }, 400);
+    let raw: unknown = p.avatar ?? null;
+    if (typeof raw === "string") {
+      try { raw = JSON.parse(raw); } catch { return json({ error: `Invalid avatar for profile ${p.user_profile_id}` }, 400); }
+    }
+    const checked = validateAvatar(raw);
+    if (!checked.ok) return json({ error: `Invalid avatar for profile ${p.user_profile_id}: ${checked.error}` }, checked.status);
+    if (!Object.prototype.hasOwnProperty.call(p, "avatar")) delete (p as { avatar?: unknown }).avatar;
+    else p.avatar = checked.value;
+  }
+
   const counts = await updateDb((db) => {
     // Exports never contain TorBox API keys, so keep the stored key/token when a backup omits them.
     const previous = new Map(db.profiles.map((p) => [p.user_profile_id.toUpperCase(), p]));
     incoming.profiles = incoming.profiles.map((p) => {
       const prev = previous.get(String(p.user_profile_id).toUpperCase());
       const next = { ...p };
+      if (!Object.prototype.hasOwnProperty.call(p, "avatar")) next.avatar = mode === "merge" ? (prev?.avatar ?? null) : null;
       if ((next.torbox_api_key === undefined || next.torbox_api_key === null) && prev?.torbox_api_key) {
         next.torbox_api_key = prev.torbox_api_key;
       }

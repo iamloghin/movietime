@@ -2,6 +2,7 @@ import { sanitizeUrlField } from "./telemetry";
 import { missingSubtitleCounts } from "./missing-subtitles";
 import type { Database, HistoryItem, Profile } from "./types";
 import { deriveWatchStatus } from "./watch-status";
+import { publicAvatar } from "./profile-avatar";
 
 function ms(value: number): number {
   return Number.isFinite(value) ? value : 0;
@@ -92,6 +93,7 @@ export function buildStats(db: Database) {
       return {
         user_profile_id: item.user_profile_id,
         display_name: profile?.display_name || item.user_profile_id,
+        avatar: publicAvatar(profile?.avatar),
         item_id: item.item_id,
         title: item.name || item.item_id,
         item_type: item.item_type,
@@ -122,6 +124,7 @@ export function buildStats(db: Database) {
       return {
         user_profile_id: profile.user_profile_id,
         display_name: profile.display_name,
+        avatar: publicAvatar(profile.avatar),
         is_active: profile.is_active,
         last_seen_at: profile.last_seen_at,
         totalWatchTimeSeconds: items.reduce((sum, item) => sum + watchSeconds(item), 0),

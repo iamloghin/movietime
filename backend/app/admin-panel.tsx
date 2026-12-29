@@ -2,9 +2,24 @@
 
 import { useEffect, useMemo, useState } from "react";
 
+type Avatar = { kind: "preset"; id: string } | { kind: "image"; data_url: string } | null;
+
+function ProfileAvatar({ avatar, name, large = false }: { avatar?: Avatar; name?: string; large?: boolean }) {
+  const cls = "profile-avatar" + (large ? " large" : "");
+  if (avatar?.kind === "image" && typeof avatar.data_url === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(avatar.data_url)) {
+    return <img className={cls} src={avatar.data_url} alt={name ? `${name} avatar` : "Avatar"} />;
+  }
+  if (avatar?.kind === "preset") {
+    return <span className="badge avatar-preset" title={`Preset avatar: ${avatar.id}`}>{avatar.id}</span>;
+  }
+  const initial = Array.from((name || "?").trim())[0]?.toUpperCase() || "?";
+  return <span className={cls + " initial"} aria-hidden="true">{initial}</span>;
+}
+
 type Profile = {
   user_profile_id: string;
   display_name: string;
+  avatar?: Avatar;
   is_active: boolean;
   allow_user_plugin_edits: boolean;
   notes: string;
@@ -362,7 +377,7 @@ export default function AdminPanel() {
     const { res, data } = await api("/api/admin/profiles/" + encodeURIComponent(detail.profile.user_profile_id), {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(detail.profile),
+      body: JSON.stringify((({ avatar: _avatar, ...rest }) => rest)(detail.profile)),
     });
     if (!res.ok) {
       setError(data.error || "Save failed");
@@ -371,6 +386,22 @@ export default function AdminPanel() {
     flash("Profile saved");
     await refreshList(detail.profile.user_profile_id);
     await loadDetail(detail.profile.user_profile_id);
+  }
+
+  async function clearAvatar() {
+    if (!detail) return;
+    const { res, data } = await api("/api/admin/profiles/" + encodeURIComponent(detail.profile.user_profile_id), {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatar: null }),
+    });
+    if (!res.ok) {
+      setError(data.error || "Could not clear avatar");
+      return;
+    }
+    setDetail({ ...detail, profile: { ...detail.profile, avatar: null } });
+    flash("Avatar cleared");
+    await refreshList(detail.profile.user_profile_id);
   }
 
   async function deleteProfile() {
@@ -758,7 +789,7 @@ export default function AdminPanel() {
               {(stats?.profiles || []).map((p: any) => (
                 <button key={p.user_profile_id} className="leader-row" onClick={() => { setSelected(p.user_profile_id); setTab("history"); setView("profiles"); }}>
                   <div>
-                    <strong>{p.display_name || p.user_profile_id}</strong>
+                    <strong className="profile-name"><ProfileAvatar avatar={p.avatar} name={p.display_name || p.user_profile_id} />{p.display_name || p.user_profile_id}</strong>
                     <div className="muted">{p.user_profile_id} · {p.lastTitle || "No history yet"}</div>
                   </div>
                   <div className="leader-meta">
@@ -778,7 +809,7 @@ export default function AdminPanel() {
             {(stats?.totals?.recentActivity || []).map((ev: any, idx: number) => (
               <div className="activity" key={ev.user_profile_id + ev.item_id + idx}>
                 <div className="row" style={{ justifyContent: "space-between" }}>
-                  <strong>{ev.display_name} · {ev.title}{ev.episode_badge ? " · " + ev.episode_badge : ""}</strong>
+                  <strong className="profile-name"><ProfileAvatar avatar={ev.avatar} name={ev.display_name} />{ev.display_name} · {ev.title}{ev.episode_badge ? " · " + ev.episode_badge : ""}</strong>
                   <span className="row">{statusBadge(ev.status)}<span className="muted">{relativeTime(ev.updated_at)}</span></span>
                 </div>
                 <div className={"progress" + (ev.status === "completed" ? " done" : "")}><span style={{ width: (ev.status === "completed" ? 100 : Math.max(0, Math.min(100, ev.progress_percent || 0))) + "%" }} /></div>
@@ -949,7 +980,7 @@ export default function AdminPanel() {
                 <strong>{p.user_profile_id}</strong>
                 <span className={"badge " + (p.is_active ? "on" : "off")}>{p.is_active ? "Active" : "Disabled"}</span>
               </div>
-              <div className="muted">{p.display_name}</div>
+              <div className="muted profile-name"><ProfileAvatar avatar={p.avatar} name={p.display_name || p.user_profile_id} />{p.display_name}</div>
             </button>
           ))}
         </aside>
@@ -987,7 +1018,14 @@ export default function AdminPanel() {
 
           {tab === "profile" && detail ? (
             <section className="card">
-              <h2>{detail.profile.user_profile_id}</h2>
+              <div className="profile-name profile-heading">
+                <ProfileAvatar avatar={detail.profile.avatar} name={detail.profile.display_name || detail.profile.user_profile_id} large />
+                <div>
+                  <h2>{detail.profile.display_name || detail.profile.user_profile_id}</h2>
+                  <div className="muted">Profile ID: {detail.profile.user_profile_id}</div>
+                </div>
+                {detail.profile.avatar ? <button className="btn danger" onClick={clearAvatar}>Clear avatar</button> : null}
+              </div>
               <label>Display name</label>
               <input value={detail.profile.display_name} onChange={(e) => setDetail({ ...detail, profile: { ...detail.profile, display_name: e.target.value } })} />
               <label>Notes</label>

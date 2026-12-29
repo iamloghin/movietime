@@ -1,6 +1,7 @@
 import type { HistoryItem, Plugin, Profile, Settings } from "./types";
 import { sanitizeExtra, sanitizeHost, sanitizeUrlField } from "./telemetry";
 import { deriveWatchStatus } from "./watch-status";
+import { publicAvatar } from "./profile-avatar";
 
 export function publicProfile(p: Profile) {
   return {
@@ -8,6 +9,7 @@ export function publicProfile(p: Profile) {
     userProfileId: p.user_profile_id,
     display_name: p.display_name,
     displayName: p.display_name,
+    avatar: publicAvatar(p.avatar),
     is_active: p.is_active,
     isActive: p.is_active,
     allow_user_plugin_edits: p.allow_user_plugin_edits,

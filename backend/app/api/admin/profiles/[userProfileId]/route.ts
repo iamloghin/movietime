@@ -4,6 +4,7 @@ import { asBool, asString, json, options, pick, readJson } from "@/lib/http";
 import { publicHistory, publicPlugin, publicProfile, publicSettings } from "@/lib/serialize";
 import { applyWatchStatus } from "@/lib/watch-status";
 import { torboxStatus } from "@/lib/torbox-fallback";
+import { validateAvatar, validateDisplayName } from "@/lib/profile-avatar";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,15 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId
     const profile = findProfile(db, userProfileId);
     if (!profile) return null;
     const name = pick<unknown>(body, "display_name", "displayName");
-    if (name !== undefined) profile.display_name = asString(name, profile.display_name);
+    const avatar = Object.prototype.hasOwnProperty.call(body, "avatar") ? validateAvatar(body.avatar) : null;
+    if (avatar && !avatar.ok) return { error: avatar.error, status: avatar.status };
+    // Older profiles may have names outside the new limits; only validate when the name is changed.
+    if (name !== undefined && name !== profile.display_name) {
+      const checked = validateDisplayName(name);
+      if (!checked.ok) return { error: checked.error, status: checked.status };
+      profile.display_name = checked.value;
+    }
+    if (avatar && avatar.ok) profile.avatar = avatar.value;
     const notes = pick<unknown>(body, "notes");
     if (notes !== undefined) profile.notes = asString(notes);
     const active = pick<unknown>(body, "is_active", "isActive");
@@ -55,6 +64,7 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId
     return publicProfile(profile);
   });
   if (!result) return json({ error: "Profile not found" }, 404);
+  if ("error" in result) return json({ error: result.error }, result.status);
   return json({ profile: result });
 }
 

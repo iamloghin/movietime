@@ -4,6 +4,7 @@
 CREATE TABLE IF NOT EXISTS profiles (
   user_profile_id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL DEFAULT '',
+  avatar TEXT DEFAULT NULL,
   is_active INTEGER NOT NULL DEFAULT 1,
   allow_user_plugin_edits INTEGER NOT NULL DEFAULT 0,
   notes TEXT NOT NULL DEFAULT '',

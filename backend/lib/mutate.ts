@@ -365,10 +365,11 @@ export function dumpSql(db: Database): string {
 
   for (const p of db.profiles) {
     lines.push(
-      "INSERT INTO profiles (user_profile_id, display_name, is_active, allow_user_plugin_edits, notes, created_at, updated_at, last_seen_at, torbox_addon_token) VALUES (" +
+      "INSERT INTO profiles (user_profile_id, display_name, avatar, is_active, allow_user_plugin_edits, notes, created_at, updated_at, last_seen_at, torbox_addon_token) VALUES (" +
         [
           sqlLiteral(p.user_profile_id),
           sqlLiteral(p.display_name),
+          sqlLiteral(p.avatar ? JSON.stringify(p.avatar) : null),
           sqlLiteral(p.is_active),
           sqlLiteral(p.allow_user_plugin_edits),
           sqlLiteral(p.notes),

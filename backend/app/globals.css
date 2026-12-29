@@ -168,3 +168,11 @@ textarea { min-height: 90px; resize: vertical; }
 .sub-appearance .detail-grid { margin-bottom: 10px; }
 
 .brand-logo { border-radius: 10px; object-fit: cover; display: block; }
+
+.profile-name { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.profile-heading { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.profile-heading h2 { margin: 0; }
+.profile-avatar { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; vertical-align: middle; }
+.profile-avatar.initial { background: rgba(51,190,97,.16); color: #33BE61; font-size: 12px; font-weight: 700; }
+.profile-avatar.large { width: 56px; height: 56px; font-size: 22px; }
+.avatar-preset { color: #33BE61; border-color: #1f7a3d; background: rgba(51,190,97,.12); white-space: nowrap; }

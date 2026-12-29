@@ -14,7 +14,7 @@ export async function GET(req: Request) {
     version: 1,
     exportedAt: new Date().toISOString(),
     // TorBox API keys are intentionally omitted from exports.
-    profiles: db.profiles.map(({ torbox_api_key: _omit, ...rest }) => rest),
+    profiles: db.profiles.map(({ torbox_api_key: _omit, ...rest }) => ({ ...rest, avatar: rest.avatar ?? null })),
     settings: db.settings,
     plugins: db.plugins,
     history: db.history,

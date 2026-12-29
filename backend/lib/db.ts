@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Database, HistoryItem, Plugin, Profile, Settings } from "./types";
 
 const BLOB_PATH = "movietime-db.json";
-const FILE_PATH = "/tmp/movietime-db.json";
+const FILE_PATH = process.env.MOVIETIME_DB_FILE || "/tmp/movietime-db.json";
 
 export function storageKind(): "vercel-blob" | "file" {
   return process.env.BLOB_READ_WRITE_TOKEN ? "vercel-blob" : "file";
@@ -58,6 +58,7 @@ function seedDatabase(): Database {
   const profile: Profile = {
     user_profile_id: id,
     display_name: "Demo",
+    avatar: null,
     is_active: true,
     allow_user_plugin_edits: false,
     notes: "Starter profile",

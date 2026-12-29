@@ -1,6 +1,9 @@
+export type ProfileAvatar = { kind: "preset"; id: string } | { kind: "image"; data_url: string };
+
 export type Profile = {
   user_profile_id: string;
   display_name: string;
+  avatar?: ProfileAvatar | null;
   is_active: boolean;
   allow_user_plugin_edits: boolean;
   notes: string;

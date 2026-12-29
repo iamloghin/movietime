@@ -53,6 +53,7 @@ export async function POST(req: Request) {
     const profile = {
       user_profile_id: id,
       display_name: asString(pick(body, "display_name", "displayName"), id),
+      avatar: null,
       is_active: asBool(pick(body, "is_active", "isActive"), true),
       allow_user_plugin_edits: asBool(pick(body, "allow_user_plugin_edits", "allowUserPluginEdits"), false),
       notes: asString(pick(body, "notes")),
