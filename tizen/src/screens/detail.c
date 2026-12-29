@@ -38,6 +38,7 @@
 #include "core/cinemagia.h"
 #include "core/preflang.h"
 #include "core/cinema.h"
+#include "core/movietime.h"
 #include "screens/cinepick.h"
 
 #define EP_W 617.0f   /* episode card 589 + gap */
@@ -114,6 +115,36 @@ static void orig_ask(void) {
   sb_streams(D.p.it.type, vid, on_orig_part, on_orig_done, (void *)(uintptr_t)origTok);
 }
 static int play_blocked(void) { return preflang_only() && origDone && !origAny; }
+
+/* În cinema label: kept apart from the stream scan, so a later meta refresh cannot clear it. */
+static unsigned cineTok;
+static int cineShow, cineGone; /* cineGone: the per-title lookup answered 404 */
+static char cineId[24], cineSt[24], cineDt[24];
+static void cine_reset(void) { cineTok++; cineShow = 0; cineGone = 0; cineId[0] = 0; cineSt[0] = 0; cineDt[0] = 0; }
+static void cine_take(const char *status, const char *date) {
+  snprintf(cineSt, sizeof cineSt, "%s", status && *status ? status : "unknown");
+  snprintf(cineDt, sizeof cineDt, "%s", date ? date : "");
+  cineShow = 1; cineGone = 0;
+}
+static void on_cine_title(int found, const char *status, const char *date, void *ud) {
+  if ((unsigned)(uintptr_t)ud != cineTok) return;
+  if (found == 0) { cineShow = 0; cineGone = 1; D.ver++; return; }
+  if (found == 1) { cine_take(status, date); D.ver++; }
+}
+static void cine_open(void) {
+  cine_reset();
+  if (strcmp(D.p.it.type, "movie") || strncmp(D.p.it.id, "tt", 2)) return;
+  snprintf(cineId, sizeof cineId, "%s", D.p.it.id);
+  mt_cinema_ensure();
+  char st[16], dt[16];
+  if (mt_cinema_cached(cineId, st, sizeof st, dt, sizeof dt)) cine_take(st, dt);
+  mt_cinema_ask(cineId, on_cine_title, (void *)(uintptr_t)cineTok);
+}
+static void cine_refresh_cache(void) {
+  if (cineGone || !cineId[0]) return;
+  char st[16], dt[16];
+  if (!cineShow && mt_cinema_cached(cineId, st, sizeof st, dt, sizeof dt)) { cine_take(st, dt); D.ver++; }
+}
 
 /* ---- watched ---- */
 static void load_watched(void) {
@@ -498,7 +529,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   if (pp) D.p = *(const DetailParams *)pp;
   if (pp && !strncmp(D.p.it.id, "tt", 2)) { taste_quiet(D.p.it.id, D.p.it.type, TQ_PAGE); taste_row_opened(D.p.it.id); } /* (a page opened again and again without playing: a little interest) */
   if (!strncmp(D.p.it.id, "tt", 2)) { parental_get(D.p.it.id, NULL, NULL); rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL); } /* (the viewer notice's data, ahead of Play) */
-  D.gen++; D.ver++; D.openAt = app_now(); D.zone = 0; D.btnIdx = 0; D.nbtn = 0; D.nppl = 0; D.pIdx = 0; D.nfacts = 0; D.collKey[0] = 0; D.collN = 0; D.collIx = -1; D.collName[0] = 0; D.facts[2][0] = 0; D.collVer = 0; D.hadPpl = 0; faces_cancel(); orig_reset();
+  D.gen++; D.ver++; D.openAt = app_now(); D.zone = 0; D.btnIdx = 0; D.nbtn = 0; D.nppl = 0; D.pIdx = 0; D.nfacts = 0; D.collKey[0] = 0; D.collN = 0; D.collIx = -1; D.collName[0] = 0; D.facts[2][0] = 0; D.collVer = 0; D.hadPpl = 0; faces_cancel(); orig_reset(); cine_open();
   if (D.meta) cJSON_Delete(D.meta); D.meta = NULL; if (D.pend) cJSON_Delete(D.pend); D.pend = NULL; free(D.watched); D.watched = NULL;
   memset(&D.tw, 0, sizeof D.tw); D.tgen = tmdb_generation(); D.locDone = 0;
   for (int i = 0; i < D.nseasons; i++) free(D.seasons[i].eps); D.nseasons = 0; D.eps = NULL; D.neps = 0; D.sPending = 0;
@@ -514,7 +545,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
     make_btns(); if (!D.bgKeep[0] && (D.p.it.background[0] || D.p.it.poster[0])) { char u[512], a[512]; bg_set(sb_bg_mid(&D.p.it, u, sizeof u), 0, sb_poster_of(&D.p.it, a, sizeof a)); } paint(); }
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
 }
-static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); cinepick_cancel(); origTok++; }
+static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); cinepick_cancel(); origTok++; cineTok++; }
 static void ep_label(const char *vid, char *out, size_t cap) {
   if (!is_series()) { char rt[32] = ""; int mn = sb_runtime_min(js_str(D.meta, "runtime", "")); if (mn) sb_fmt_runtime(mn, rt, sizeof rt); const char *y = js_str(D.meta, "releaseInfo", js_str(D.meta, "year", "")); snprintf(out, cap, "%s%s%s", y, *y && *rt ? "  " : "", rt); return; }
   /* the episode's own numbers; from its id only when the page doesn't list it, and an anime id ("kitsu:12:612") has no
@@ -607,6 +638,7 @@ static void coll_check(void) {
 static void tick(float dt) {
   if (homePlay) { if (player_open() && !player_closing()) homePlay = 2; else if (homePlay == 2) { homePlay = 0; fprintf(stderr, "[detail] Play from Home: the player closing, back to Home\n"); D.zone = 0; app_back(); return; } } /* (the buttons' place first: Back from there leaves the page, never steps inside it) */
   coll_check();
+  cine_refresh_cache();
   if (D.meta) {
     char y[16], im[32]; cine_year_of(js_str(D.meta, "year", js_str(D.meta, "releaseInfo", js_str(D.meta, "released", ""))), y, sizeof y);
     imdb_of(im, sizeof im); cinepick_note(y, im); cinepick_tick_prefetch(mname(), y, im);
@@ -837,7 +869,12 @@ static void draw(void) {
   if (!drewLogo) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", ID()); int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f); y += n * 78 * 1.04f; }
   y += 22;
   meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
-  if (origCine && !strcmp(D.p.it.type, "movie")) {
+  if (cineShow && !strcmp(D.p.it.type, "movie")) {
+    char badge[160]; mt_cinema_label(cineSt, cineDt, badge, sizeof badge);
+    if (badge[0]) { y += 14; float bh = 40, bw = text_width(badge, 22, 700, 0) + 36; if (bw > W * 0.72f) bw = W * 0.72f;
+      float bx = rtl ? lx - bw : lx; gfx_rrect(bx, y, bw, bh, 12, RGBA(0x33, 0xBE, 0x61, 230));
+      text_draw(badge, bx + 18, y + (bh - text_line_height(22)) / 2, 22, 700, WHITE_A(255), 0, bw - 28, ALIGN_LEFT); y += bh; }
+  } else if (origCine && !strcmp(D.p.it.type, "movie")) {
     char badge[96]; cinema_badge_text(origCine, badge, sizeof badge);
     if (badge[0]) { y += 14; float bh = 40, bw = text_width(badge, 22, 700, 0) + 36;
       float bx = rtl ? lx - bw : lx; gfx_rrect(bx, y, bw, bh, 12, RGBA(0x33, 0xBE, 0x61, 230));

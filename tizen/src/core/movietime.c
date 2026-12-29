@@ -21,21 +21,42 @@ static int sessionBad; /* 1 not found, 2 disabled */
 static double setDue, watchMs;
 static unsigned cineGen;
 static Item cine[40]; static int nCine;
+static char cineSt[40][16], cineDt[40][16];
 static char lastSet[1600];
+static unsigned profGen;
+static int profBusy;
+static char avFile[640];
 
 int mt_connected(void) { const char *id = store_root_get("mtProfile", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_root_get("mtProfile", ""); }
 int mt_allow_plugin_edits(void) { return allowEdits; }
 int mt_session_bad(void) { int b = sessionBad; sessionBad = 0; return b; }
 
+static void avatar_drop_file(void) {
+  const char *kept = avFile[0] ? avFile : store_root_get("mtAvPath", "");
+  if (kept && *kept) { const char *p = !strncmp(kept, "file://", 7) ? kept + 7 : kept; remove(p); }
+  avFile[0] = 0; store_root_remove("mtAvPath");
+}
+
 void mt_disconnect(void) {
   store_root_remove("mtProfile"); store_root_remove("mtAllowEdits"); store_root_remove("mtSubOk");
+  avatar_drop_file();
+  store_root_remove("mtName"); store_root_remove("mtAvKind"); store_root_remove("mtAvId"); store_root_remove("mtAvPath");
   store_remove("addons"); store_remove("lib"); store_flush();
   plugGen++;
   if (plugLoad) { if (plugLoad->addons) cJSON_Delete(plugLoad->addons); free(plugLoad); plugLoad = NULL; }
-  bootBusy = 0;
-  allowEdits = 1; nCine = 0; cineGen++; watchMs = 0; lastSet[0] = 0;
+  bootBusy = 0; profBusy = 0;
+  allowEdits = 1; nCine = 0; cineGen++; watchMs = 0; lastSet[0] = 0; profGen++;
 }
+
+const char *mt_display_name(void) { return store_root_get("mtName", ""); }
+const char *mt_avatar_kind(void) { return store_root_get("mtAvKind", ""); }
+const char *mt_avatar_id(void) { return store_root_get("mtAvId", ""); }
+const char *mt_avatar_file(void) {
+  if (!avFile[0]) { const char *kept = store_root_get("mtAvPath", ""); if (kept && *kept) snprintf(avFile, sizeof avFile, "%s", kept); }
+  return avFile;
+}
+unsigned mt_profile_gen(void) { return profGen; }
 
 static void url_profile(char *out, size_t cap, const char *tail) {
   snprintf(out, cap, MT_BASE "/api/v1/profiles/%s%s", mt_profile_id(), tail ? tail : "");
@@ -226,12 +247,71 @@ static void apply_history(const cJSON *arr) {
   store_flush();
 }
 
+static int b64_val(unsigned char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+static size_t b64_decode(const char *s, unsigned char *out, size_t cap) {
+  unsigned v = 0; int bits = 0; size_t n = 0;
+  for (; s && *s; s++) {
+    if (*s == '=' || *s == '\n' || *s == '\r' || *s == ' ') continue;
+    int d = b64_val((unsigned char)*s); if (d < 0) return 0;
+    v = (v << 6) | (unsigned)d; bits += 6;
+    if (bits >= 8) { bits -= 8; if (n >= cap) return 0; out[n++] = (unsigned char)(v >> bits); }
+  }
+  return n;
+}
+static void avatar_keep_image(const char *dataUrl) {
+  avatar_drop_file();
+  if (!dataUrl) return;
+  const char *comma = strchr(dataUrl, ',');
+  if (!comma || strncmp(dataUrl, "data:image/", 11)) return;
+  const char *ext = "img";
+  if (strstr(dataUrl, "image/png")) ext = "png";
+  else if (strstr(dataUrl, "image/jpeg") || strstr(dataUrl, "image/jpg")) ext = "jpg";
+  else if (strstr(dataUrl, "image/webp")) ext = "webp";
+  unsigned char *raw = malloc(160 * 1024);
+  if (!raw) return;
+  size_t n = b64_decode(comma + 1, raw, 160 * 1024);
+  if (!n) { free(raw); return; }
+  char path[600];
+  snprintf(path, sizeof path, "%s/mt-avatar-%u.%s", plat_data_dir(), ++profGen, ext);
+  FILE *f = fopen(path, "wb");
+  if (f) { fwrite(raw, 1, n, f); fclose(f); snprintf(avFile, sizeof avFile, "file://%s", path); store_root_set("mtAvPath", avFile); }
+  free(raw);
+}
+static void apply_public_profile(const cJSON *prof) {
+  if (!prof) return;
+  const char *canon = js_either(prof, "user_profile_id", "userProfileId", NULL);
+  if (canon && *canon) store_root_set("mtProfile", canon);
+  const char *nm = js_either(prof, "display_name", "displayName", NULL);
+  if (nm) store_root_set("mtName", nm);
+  const cJSON *av = cJSON_GetObjectItemCaseSensitive(prof, "avatar");
+  if (!av || cJSON_IsNull(av)) {
+    store_root_set("mtAvKind", ""); store_root_set("mtAvId", ""); avatar_drop_file();
+  } else if (cJSON_IsObject(av)) {
+    const char *kind = js_str(av, "kind", "");
+    if (!strcmp(kind, "preset")) {
+      const char *id = js_str(av, "id", "");
+      store_root_set("mtAvKind", "preset"); store_root_set("mtAvId", id); avatar_drop_file();
+    } else if (!strcmp(kind, "image")) {
+      const char *url = js_str(av, "data_url", NULL); if (!url) url = js_str(av, "dataUrl", "");
+      store_root_set("mtAvKind", "image"); store_root_set("mtAvId", ""); avatar_keep_image(url);
+    }
+  }
+  profGen++;
+  store_flush();
+}
+
 static void apply_bootstrap(cJSON *j, MtCb cb, void *ud) {
   const cJSON *prof = js_obj(j, "profile");
   allowEdits = flag_of(prof, "allow_user_plugin_edits", "allowUserPluginEdits", 1);
   store_root_set("mtAllowEdits", allowEdits ? "true" : "false");
-  const char *canon = js_either(prof, "user_profile_id", "userProfileId", NULL);
-  if (canon && *canon) store_root_set("mtProfile", canon);
+  apply_public_profile(prof);
   apply_settings(js_obj(j, "settings"));
   apply_history(js_arr(j, "history"));
   snapshot_settings();
@@ -506,6 +586,10 @@ static void on_cine(int st, const unsigned char *body, size_t len, void *ud) {
     snprintf(it->poster, sizeof it->poster, "%s", js_str(m, "poster", ""));
     snprintf(it->background, sizeof it->background, "%s", js_str(m, "background", ""));
     snprintf(it->description, sizeof it->description, "%s", js_str(m, "description", ""));
+    const char *st = js_either(m, "digital_status", "digitalStatus", "unknown");
+    const char *dt = js_either(m, "digital_release_date", "digitalReleaseDate", "");
+    snprintf(cineSt[nCine - 1], sizeof cineSt[0], "%s", st && *st ? st : "unknown");
+    snprintf(cineDt[nCine - 1], sizeof cineDt[0], "%s", dt ? dt : "");
   }
   if (j) net_json_free(j);
   cineGen++;
@@ -527,3 +611,88 @@ int mt_cinema_items(ItemList *out) {
   out->n = nCine; out->total = nCine; return nCine;
 }
 unsigned mt_cinema_gen(void) { return cineGen; }
+
+int mt_cinema_cached(const char *imdbId, char *status, size_t statusCap, char *date, size_t dateCap) {
+  if (status && statusCap) status[0] = 0;
+  if (date && dateCap) date[0] = 0;
+  if (!imdbId) return 0;
+  for (int i = 0; i < nCine; i++) if (!strcmp(cine[i].id, imdbId)) {
+    if (status && statusCap) snprintf(status, statusCap, "%s", cineSt[i]);
+    if (date && dateCap) snprintf(date, dateCap, "%s", cineDt[i]);
+    return 1;
+  }
+  return 0;
+}
+
+typedef struct { MtCinemaCb cb; void *ud; char id[24]; } CineAsk;
+static void on_cine_one(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)len; CineAsk *a = ud;
+  cJSON *j = body ? net_json(body) : NULL;
+  int found = -1; char status[16] = "", date[16] = "";
+  if (st == 404) found = 0;
+  else if (st == 200 && j) {
+    found = 1;
+    const char *s = js_either(j, "digital_status", "digitalStatus", "unknown");
+    const char *d = js_either(j, "digital_release_date", "digitalReleaseDate", "");
+    snprintf(status, sizeof status, "%s", s && *s ? s : "unknown");
+    snprintf(date, sizeof date, "%s", d ? d : "");
+    for (int i = 0; i < nCine; i++) if (!strcmp(cine[i].id, a->id)) {
+      snprintf(cineSt[i], sizeof cineSt[0], "%s", status);
+      snprintf(cineDt[i], sizeof cineDt[0], "%s", date);
+    }
+  }
+  if (j) net_json_free(j);
+  if (a->cb) a->cb(found, status, date, a->ud);
+  free(a);
+}
+void mt_cinema_ask(const char *imdbId, MtCinemaCb cb, void *ud) {
+  if (!imdbId || strncmp(imdbId, "tt", 2)) { if (cb) cb(0, "", "", ud); return; }
+  char url[240]; snprintf(url, sizeof url, MT_BASE "/api/v1/catalog/in-cinema/%s", imdbId);
+  CineAsk *a = calloc(1, sizeof *a); if (!a) { if (cb) cb(-1, "", "", ud); return; }
+  a->cb = cb; a->ud = ud; snprintf(a->id, sizeof a->id, "%s", imdbId);
+  net_get(url, on_cine_one, a);
+}
+
+typedef struct { MtCb cb; void *ud; } ProfAsk;
+static void on_prof_patch(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)len; ProfAsk *a = ud; profBusy = 0;
+  cJSON *j = body ? net_json(body) : NULL;
+  if (st == 200 && j && (js_str(j, "display_name", NULL) || js_str(j, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(j, "avatar") || js_str(j, "user_profile_id", NULL))) {
+    apply_public_profile(j);
+    if (a->cb) a->cb(1, NULL, a->ud);
+  } else {
+    const char *err = st == 0 ? "Could not connect" : "Could not save the profile";
+    if (j) { const char *e = js_str(j, "error", NULL); if (e && *e) err = e; }
+    if (a->cb) a->cb(0, err, a->ud);
+  }
+  if (j) net_json_free(j);
+  free(a);
+}
+static void patch_profile(cJSON *body, MtCb cb, void *ud) {
+  if (!mt_connected()) { cJSON_Delete(body); if (cb) cb(0, "Could not connect", ud); return; }
+  if (profBusy) { cJSON_Delete(body); if (cb) cb(0, "Could not save the profile", ud); return; }
+  char *s = cJSON_PrintUnformatted(body); cJSON_Delete(body);
+  if (!s) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  profBusy = 1;
+  ProfAsk *a = calloc(1, sizeof *a); a->cb = cb; a->ud = ud;
+  char url[240]; url_profile(url, sizeof url, "");
+  net_send("PATCH", url, "Content-Type: application/json", s, strlen(s), 20000, on_prof_patch, a);
+  free(s);
+}
+void mt_set_display_name(const char *name, MtCb cb, void *ud) {
+  char clean[96];
+  if (!mt_display_name_ok(name, clean, sizeof clean)) { if (cb) cb(0, "The name must be 1 to 32 characters", ud); return; }
+  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "display_name", clean);
+  patch_profile(o, cb, ud);
+}
+void mt_set_avatar_preset(const char *id, MtCb cb, void *ud) {
+  if (!id || mt_avatar_face(id) < 0) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  cJSON *o = cJSON_CreateObject(), *av = cJSON_CreateObject();
+  cJSON_AddStringToObject(av, "kind", "preset"); cJSON_AddStringToObject(av, "id", id);
+  cJSON_AddItemToObject(o, "avatar", av);
+  patch_profile(o, cb, ud);
+}
+void mt_clear_avatar(MtCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject(); cJSON_AddNullToObject(o, "avatar");
+  patch_profile(o, cb, ud);
+}

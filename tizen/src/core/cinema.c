@@ -67,7 +67,7 @@ int cinema_from_meta_streams(const cJSON *meta, const Stream *streams, int n, in
 
 void cinema_badge_text(int kind, char *out, size_t cap) {
   int ro = i18n_lang() && !strcmp(i18n_lang(), "ro");
-  if (kind == CINEMA_SOON) snprintf(out, cap, "%s", ro ? "Urmează în cinema • Fără lansare digitală" : "Coming to Cinemas • No Digital Release Yet");
-  else if (kind == CINEMA_NOW) snprintf(out, cap, "%s", ro ? "În cinematografe • Fără lansare digitală" : "In Cinemas • No Digital Release Yet");
+  if (kind == CINEMA_SOON) snprintf(out, cap, "%s", ro ? "Urmează în cinema" : "Coming to Cinemas");
+  else if (kind == CINEMA_NOW) snprintf(out, cap, "%s", ro ? "În cinematografe" : "In Cinemas");
   else out[0] = 0;
 }

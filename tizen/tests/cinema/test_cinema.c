@@ -20,9 +20,10 @@ int main(void) {
   cJSON_ReplaceItemInObject(m, "released", cJSON_CreateString("2027-03-01"));
   CHECK(cinema_from_meta_streams(m, NULL, 0, 20261220) == CINEMA_SOON, "upcoming");
   char b[80]; cinema_badge_text(CINEMA_NOW, b, sizeof b);
-  CHECK(!strcmp(b, "In Cinemas • No Digital Release Yet"), "EN now badge");
+  CHECK(!strcmp(b, "In Cinemas"), "EN now badge");
+  CHECK(!strstr(b, "Digital Release") && !strstr(b, "lansare"), "badge does not claim a digital release");
   cinema_badge_text(CINEMA_SOON, b, sizeof b);
-  CHECK(!strcmp(b, "Coming to Cinemas • No Digital Release Yet"), "EN soon badge");
+  CHECK(!strcmp(b, "Coming to Cinemas"), "EN soon badge");
   cJSON_Delete(m);
   Stream mix[2] = { cam, web };
   cJSON *m2 = cJSON_CreateObject(); cJSON_AddStringToObject(m2, "released", "2026-11-01");

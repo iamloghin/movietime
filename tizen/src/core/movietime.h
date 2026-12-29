@@ -50,4 +50,24 @@ void mt_sub_remember(const char *itemId);
 int  mt_cinema_items(ItemList *out);
 void mt_cinema_ensure(void);
 unsigned mt_cinema_gen(void);
+/* 1 when this title is in the cached În cinema catalog. status/date may be empty. */
+int  mt_cinema_cached(const char *imdbId, char *status, size_t statusCap, char *date, size_t dateCap);
+/* Ask GET /api/v1/catalog/in-cinema/{imdbId}. found 1 = in the catalog, 0 = 404 (hide), -1 = no answer. */
+typedef void (*MtCinemaCb)(int found, const char *status, const char *date, void *ud);
+void mt_cinema_ask(const char *imdbId, MtCinemaCb cb, void *ud);
+
+/* Connected profile, from bootstrap and from PATCH /api/v1/profiles/{id}. */
+const char *mt_display_name(void);
+const char *mt_avatar_kind(void);   /* "", "preset", or "image" */
+const char *mt_avatar_id(void);     /* preset id */
+const char *mt_avatar_file(void);   /* file:// path of a phone image avatar, or "" */
+unsigned mt_profile_gen(void);
+int  mt_display_name_ok(const char *raw, char *out, size_t cap); /* trim, 1..32 characters, no controls */
+void mt_cinema_label(const char *status, const char *date, char *out, size_t cap);
+int  mt_avatar_preset_count(void);
+const char *mt_avatar_preset_id(int i);
+int  mt_avatar_face(const char *id); /* face kind for a preset, or -1 */
+void mt_set_display_name(const char *name, MtCb cb, void *ud);
+void mt_set_avatar_preset(const char *id, MtCb cb, void *ud);
+void mt_clear_avatar(MtCb cb, void *ud);
 #endif

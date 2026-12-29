@@ -1,6 +1,7 @@
 #include "core/movietime.h"
 #include <stdio.h>
 #include <string.h>
+const char *i18n_lang(void) { return "ro"; }
 
 static int fails, checks;
 #define CHECK(c, m) do { checks++; if (!(c)) { fails++; printf("FAIL %s\n", m); } } while (0)
@@ -28,6 +29,22 @@ int main(void) {
   CHECK(!strcmp(clean, "cdn.example"), "a stream URL is reduced to its host");
   mt_sanitize_source("Torrentio 1080p", clean, sizeof clean);
   CHECK(!strcmp(clean, "Torrentio 1080p"), "a plain source name is kept");
+  char name[80];
+  CHECK(mt_display_name_ok("  Ana Maria  ", name, sizeof name) && !strcmp(name, "Ana Maria"), "display name trims");
+  CHECK(!mt_display_name_ok("   ", name, sizeof name), "blank display name is rejected");
+  CHECK(!mt_display_name_ok("abcdefghijklmnopqrstuvwxyz1234567", name, sizeof name), "33 characters are rejected");
+  CHECK(mt_display_name_ok("abcdefghijklmnopqrstuvwxyz123456", name, sizeof name), "32 characters are kept");
+  char lab[160];
+  mt_cinema_label("released", "2026-11-12", lab, sizeof lab);
+  CHECK(!strcmp(lab, "În cinematografe · disponibil digital din 12 nov. 2026"), "released label");
+  mt_cinema_label("announced", "2027-01-15", lab, sizeof lab);
+  CHECK(!strcmp(lab, "În cinematografe · lansare digitală pe 15 ian. 2027"), "announced label");
+  mt_cinema_label("unknown", NULL, lab, sizeof lab);
+  CHECK(!strcmp(lab, "În cinematografe · lansare digitală neanunțată"), "unknown label");
+  mt_cinema_label("released", "", lab, sizeof lab);
+  CHECK(!strcmp(lab, "În cinematografe · lansare digitală neanunțată"), "released without a date stays unannounced");
+  CHECK(!strstr(lab, "fără") && !strstr(lab, "Fără") && !strstr(lab, "fara"), "never says there is no digital release");
+  CHECK(mt_avatar_preset_count() >= 12 && !strcmp(mt_avatar_preset_id(0), "fox") && mt_avatar_face("owl") >= 0 && mt_avatar_face("robot") >= 0, "preset avatars");
   if (fails) printf("%d of %d checks failed\n", fails, checks);
   else printf("all ok (%d checks)\n", checks);
   return fails != 0;
