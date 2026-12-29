@@ -8,6 +8,7 @@
 #include "screens/board.h"
 #include "screens/player.h"
 #include "platform/plat.h"
+#include "core/movietime.h"
 #include <SDL2/SDL.h>
 
 static double bootAt, idleAt; static int libBoot, addonBoot, away;
@@ -43,6 +44,8 @@ void sync_init(void) {
 static void on_notify(void) { board_invalidate(); if (!rebuildWanted) { rebuildWanted = 1; rebuildSince = app_now(); } } /* new episodes or what is coming changed: the rows again, in a pause */
 void sync_tick(void) {
   double now = app_now();
+  mt_tick();
+  { int bad = mt_session_bad(); if (bad) { sb_logout(); board_invalidate(); app_go(SCR_LOGIN, NULL, 1); } }
   notify_tick(on_notify);
   if (!libBoot && now - bootAt >= 0.7) { libBoot = 1; sb_pull_library(on_lib, NULL); }
   if (!addonBoot && now - bootAt >= 0.9) { addonBoot = 1; sb_sync_addons(on_addons, NULL); }

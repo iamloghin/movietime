@@ -7,6 +7,7 @@
 #include "core/live.h"
 #include "core/store.h"
 #include "core/homeslots.h"
+#include "core/movietime.h"
 #include "ui/livewall.h"
 #include "screens/livepeek.h"
 #include "screens/saver.h"
@@ -417,8 +418,10 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
   int all = editAll; /* (every row, the hidden ones too) */
   for (int si = 0; si < ns; si++) { if (slots[si].hidden && !all) continue;
-    if (slots[si].kind == 4) { int n0 = b->n; ItemList fy; memset(&fy, 0, sizeof fy); /* For you (core/taste.h): the picks for the moment, as a row */
-      if (taste_row(&fy, 20) > 0) { Row *r = row_add(b, "For you", 0, 0); if (r) { r->items = fy; r->hidden = 0; } else itemlist_clear(&fy); } else { itemlist_clear(&fy); if (all) { Row *e = row_add(b, "For you", 0, 0); if (e) e->hidden = 0; } }
+    if (slots[si].kind == 4) continue; /* For you stays off Home */
+    if (slots[si].kind == 5) { int n0 = b->n; ItemList cine; mt_cinema_ensure();
+      if (mt_cinema_items(&cine) > 0) { Row *r = row_add(b, "În cinema", 0, 0); if (r) { r->items = cine; r->hidden = 0; } else itemlist_clear(&cine); }
+      else itemlist_clear(&cine);
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
     if (slots[si].kind < 3) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
       if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */
@@ -1278,6 +1281,7 @@ static void board_tick(float dt) {
   if (SCR == SCR_HOME) homeedit_home_tick(); /* (Edit Home asked for from Settings: once Home shows) */
   { extern void edit_tick(float dt); edit_tick(dt); } home_size_tick(dt);
   disc_wait_tick(); fy_tick(&boards[1], dt);
+  { static unsigned cineSeen; mt_cinema_ensure(); if (mt_cinema_gen() != cineSeen) { cineSeen = mt_cinema_gen(); if (SCR == SCR_HOME) board_invalidate(); } }
   { static int offered; if (!offered && getenv("SB_TASTE_OFFER") && app_now() > 14 && SCR == SCR_HOME) { offered = 1; ItemList r; if (taste_row(&r, 1) > 0) tasteoffer_show(&r.items[0]); itemlist_clear(&r); } } /* (development: the end-of-film marks, for a picture) */
   for (int k = 0; k < 2; k++) { Board *bb = &boards[k]; double now = app_now(); for (int i = 0; i < bb->n; i++) { Row *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt && r->hasDef) { r->retryAt = 0; sb_catalog(&r->def, on_catalog, tok(bb, i)); } } } /* (rows that had no answer: asked again) */
   Board *b = cur(); if (!b) return; tween_tick(&FL.a, dt); if (FL.open && !filtOn(b)) filt_close(); if (b->kind == 1) filt_live(b);

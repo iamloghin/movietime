@@ -51,6 +51,7 @@ cJSON *sb_addons(void);                /* the installed addon list (array), incl
 int  sb_addon_on(const cJSON *addon);  /* not switched off on this TV ("adOn_<key>") */
 unsigned sb_addons_sig(void);                /* the addons on now for the profile in use, as one number (a switch: the rows that depend on them made again) */
 void sb_addon_key(const cJSON *addon, char *out, size_t cap);  /* its manifest id, or its URL */
+void sb_addons_replaced(void); /* the addon list was replaced: catalogs and caches follow */
 
 /* ---- catalogs ---- */
 int  sb_home_defs(CatalogDef *out, int max);

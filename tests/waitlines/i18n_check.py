@@ -14,7 +14,7 @@ for row in body.split('\n'):
             t = x.encode('latin-1').decode('unicode_escape').encode('latin-1').decode('utf-8')
             if m.group(1) == 'OLD': oldLines.append(t)
             else: lines.append(t); pool[t] = m.group(1)
-CARD = ['Enjoying Stremio Original?', 'One person makes it in their spare time. A coffee or a star keeps it going.', 'Maybe later', "Don't show again"]
+CARD = ['Enjoying MovieTime?', 'One person makes it in their spare time. A coffee or a star keeps it going.', 'Maybe later', "Don't show again"]
 DEVICE = ('LG', 'LG_OLED', 'LG_QNED', 'LG_NANO', 'SAMSUNG', 'ATV', 'ATV_SHIELD', 'ATV_SONY', 'ATV_CHROMECAST', 'ATV_FIRETV', 'ATV_XIAOMI', 'ATV_PHILIPS', 'ATV_TCL', 'PHONE')
 # bugs found once and fixed (2026-11-11 sweep), each kept from coming back: (language, which lines, a pattern that must not match, why)
 NEVER = [

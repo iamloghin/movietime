@@ -29,11 +29,11 @@ else rm -f "$ROOT/tizentv/res/art/whatsnew.json"; echo "note: tizentv/whatsnew.j
 # the libraries loaded on demand, the same builds as webOS (ARMv7 soft-float, glibc 2.17): the torrent engine
 # (tools/build-engine.sh webos) and the sound converter (tools/build-ffmpeg.sh webos)
 for l in libsbengine.so libsbdts.so; do if [ -f "$ROOT/build/webos/$l" ]; then cp "$ROOT/build/webos/$l" "$ROOT/tizentv/res/$l"; else rm -f "$ROOT/tizentv/res/$l"; echo "note: no build/webos/$l: the package goes without it"; fi; done
-rm -f "$ROOT/tizentv/shared/res/StremioOrigin.png"; cp "$ROOT/tizentv/launcher-icon.png" "$ROOT/tizentv/shared/res/StremioOriginTile.png" # (on its own dark tile: Samsung's launcher lights a chosen app white, and the white ORIGIN under the mark disappeared on it)
+rm -f "$ROOT/tizentv/shared/res/StremioOrigin.png" "$ROOT/tizentv/shared/res/StremioOriginTile.png"; cp "$ROOT/tizentv/launcher-icon.png" "$ROOT/tizentv/shared/res/MovieTimeTile.png"
 VER=$(sed -n 's/.*package="[^"]*" version="\([0-9.]*\)".*/\1/p' "$ROOT/tizentv/tizen-manifest.xml")
 printf '%s' "$VER" > "$ROOT/tizentv/res/versao.txt"
 cp "$ROOT/tizentv/silence.wav" "$ROOT/tizentv/res/silence.wav" # (one second of silence: host D plays it shortly after the start, tizentv/hosts/HostNui.cs)
-printf '{"id":"StrOrigOg1.StremioOriginal","version":"%s"}\n' "$VER" > "$ROOT/tizentv/res/appinfo.json"   # the running version, where the app reads it (its art folder's parent): About, the log's header, the update check
+printf '{"id":"MovTime01.MovieTime","version":"%s"}\n' "$VER" > "$ROOT/tizentv/res/appinfo.json"   # the running version, where the app reads it (its art folder's parent): About, the log's header, the update check
 
 echo "=== [4/5] Building the .NET side: the hosts, then the picker that packs them ==="
 cd "$ROOT/tizentv"
@@ -58,7 +58,7 @@ if [ -z "$RAW_TPK" ]; then
 fi
 
 echo "=== [5/5] Signing TPK with Developer Certificate ==="
-OUT_TPK="$ROOT/dist/stremio-original-tizen-$VER.tpk"
+OUT_TPK="$ROOT/dist/movietime-tizen-$VER.tpk"
 # this VM's user and host names collide with stock SDL / NuGet text; rewrite those
 # same-length words before the signature covers the files
 python3 "$ROOT/tools/sanitize-tpk.py" "$RAW_TPK"
@@ -68,7 +68,7 @@ else
   python3 "$ROOT/tools/sign-tpk.py" "$RAW_TPK" "$OUT_TPK"
 fi
 mkdir -p /opt/cursor/artifacts
-cp "$OUT_TPK" /opt/cursor/artifacts/stremio-original-tizen.tpk
+cp "$OUT_TPK" /opt/cursor/artifacts/movietime-tizen.tpk
 
 # the library with its debug data stays out of the package: kept beside it for reading a crash, never shipped
 mkdir -p "$ROOT/dist/dbg"; cp "$ROOT/build/tizen/libstremioorigin.so" "$ROOT/dist/dbg/libstremioorigin-$VER${SB_NETLOG:+-dev}.so"

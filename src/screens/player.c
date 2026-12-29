@@ -58,6 +58,7 @@
 #include "ui/subfonts.h"
 #include "ui/asssubs.h"
 #include "screens/pstudio.h"
+#include "core/movietime.h"
 
 /* ---- the stream's text, read for the info chips: resolution, HDR, audio ---- */
 static void lower(const char *s, char *out, size_t cap) { size_t i = 0; for (; s[i] && i + 1 < cap; i++) out[i] = (char)tolower((unsigned char)s[i]); out[i] = 0; }
@@ -182,6 +183,7 @@ static struct {
   Nudge nudge; double nameAt;
 } P;
 static MkvSession *mkv;            /* the subtitle reader of the stream playing (outside P: P starts over per source) */
+static struct { int checked, open, sel; char key[SB_VID + SB_ID]; double since; } MS; /* missing preferred subtitles */
 static unsigned p2pTok;
 static void close_player(int goNext, int goSim);
 static int closeColl; static Item closeCollIt; /* closing for the next film of a collection: its page */
@@ -466,12 +468,14 @@ static void save_progress(int push) { double d = dur(); if (!P.id[0] || no_lib()
   if (ep && (P.marked || P.ended || at_credits())) lib_set_progress(P.id, &it, P.next.vid, 1, 0, push);
   else lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
   if (push) fprintf(stderr, "[lib] place kept: %s at %.0f of %.0f s\n", P.vid, video_time(), d);
+  { const char *ql = res_of(P.sname); mt_note_playback(P.pick.lang[0] ? P.pick.lang : "", P.curSub, P.saddon, P.sname, ql); }
   P.lastSave = now_(); }
 static void mark_watched(void) {
   if (P.isTrailer || P.marked || live_title() || no_lib() || getenv("SB_PLAY_NOSAVE")) return; if (wrong_file()) return; P.marked = 1; Item it = lib_item(); cJSON *l = lib_get(P.id); if (!l) l = lib_new_item(&it);
   if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
   else if (!strcmp(P.type, "series") && P.vid[0] && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, NULL); } /* its episode list not here yet: from the cached one (never as a film) */
   else lib_set_movie_watched(l, 1);
+  mt_history_mark(P.id, P.type, P.name, P.poster, P.vid, P.season > 0 ? P.season : 0, P.episode > 0 ? P.episode : 0);
   fprintf(stderr, "[lib] watched (%s)\n", P.ended ? "the end" : "the credits");
 }
 static char resumeMsg[80];
@@ -2075,9 +2079,56 @@ static void back(void) {
 }
 static void ss_exit(void) { P.ssOn = 0; P.lastAct = now_(); }
 static void try_next(void);
+static void miss_close_yes(void) { mt_sub_remember(P.id); MS.open = 0; if (paused()) play_on(); }
+static void miss_close_no(void) { MS.open = 0; close_player(0, 0); }
+static int miss_key(int k) {
+  if (!MS.open) return 0;
+  if (k == K_LEFT || k == K_RIGHT) { MS.sel = MS.sel ? 0 : 1; return 1; }
+  if (k == K_OK) { if (MS.sel == 0) miss_close_yes(); else miss_close_no(); return 1; }
+  if (k == K_BACK || k == K_EXIT || k == K_STOP) { miss_close_no(); return 1; }
+  return 1;
+}
+static void miss_draw(void) {
+  if (!MS.open) return;
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(160));
+  float w = 820, h = 280, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
+  gfx_rrect(x, y, w, h, 28, RGBA(18, 20, 26, 240)); gfx_ring(x, y, w, h, 28, 1.5f, WHITE_A(40));
+  text_draw("Vrei să continui fără subtitrare?", SB_W / 2, y + 48, 34, 700, WHITE_A(255), 0, w - 60, ALIGN_CENTER);
+  const char *lb[2] = { "Da, continuă", "Anulează" };
+  for (int i = 0; i < 2; i++) {
+    float bw = 280, bh = 68, bx = SB_W / 2 + (i ? 20 : -bw - 20), by = y + 160;
+    if (MS.sel == i) lglass_accent(bx, by, bw, bh, bh / 2, 1); else { gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A(22)); gfx_ring(bx, by, bw, bh, bh / 2, 1, WHITE_A(40)); }
+    text_draw(lb[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, MS.sel == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER);
+  }
+}
+static void miss_tick(void) {
+  if (!P.open || P.closing || P.isTrailer || live_title() || !P.id[0]) return;
+  char key[SB_VID + SB_ID + 2]; snprintf(key, sizeof key, "%s|%s", P.id, P.vid);
+  if (strcmp(MS.key, key)) { memset(&MS, 0, sizeof MS); snprintf(MS.key, sizeof MS.key, "%s", key); MS.since = now_(); }
+  if (MS.checked || MS.open) return;
+  int settled = P.embKnown && !P.extLoading && !P.adxLoading;
+  int timed = now_() - MS.since >= 3.8;
+  if (!settled && !timed) return;
+  if (!P.started && !timed) return;
+  MS.checked = 1;
+  const char *pref[3]; int np = 0;
+  for (int i = 0; i < preflang_count() && np < 3; i++) if (preflang_at(i)[0]) pref[np++] = preflang_at(i);
+  if (np <= 0) return;
+  const char *have[48]; int nh = 0;
+  for (int i = 0; i < P.nEmb && nh < 48; i++) if (P.emb[i].lang[0]) have[nh++] = P.emb[i].lang;
+  for (int i = 0; i < P.nExt && nh < 48; i++) if (P.ext[i].lang[0]) have[nh++] = P.ext[i].lang;
+  for (int i = 0; i < P.nAdx && nh < 48; i++) if (P.adx[i].lang[0]) have[nh++] = P.adx[i].lang;
+  if (!mt_missing_preferred(pref, np, have, nh)) return;
+  const char *reason = (!settled && timed) ? "addon_error_or_timeout" : nh == 0 ? "no_subtitles_returned" : "only_non_preferred_languages";
+  mt_subtitle_missing(P.id, P.vid, P.type, P.name, P.season > 0 ? P.season : 0, P.episode > 0 ? P.episode : 0, reason, have, nh, P.saddon, P.sname);
+  if (mt_sub_remembered(P.id)) return;
+  if (!paused()) { video_pause(); save_progress(1); }
+  MS.open = 1; MS.sel = 0;
+}
 void player_key(int k, int down) {
   if (!down) { if (P.open && P.mode == 6 && k == K_OK) hub_ok_up(); return; } /* (the hub over the picture: OK let go, a tap; held, its streams) */
   if (!P.open) return; if (shrinkAt > 0) return; /* (going back into its box) */ app_touch();
+  if (miss_key(k)) return;
   if (P.pw.on && k != K_BACK) { if (k == K_OK) pw_end("Play now"); return; } /* (waiting for the previews: OK plays at once, Back closes, nothing else) */
   P.lastAct = now_(); if (P.ssOn) { ss_exit(); return; } /* the key that wakes the screensaver does nothing else */
   if (P.failed && P.canNext && k == K_OK) { try_next(); return; }
@@ -2762,6 +2813,8 @@ void player_away(int behind) {
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
   speed_tick(); taste_watch_tick(dt);
+  mt_watch_add(dt, P.open && !P.closing && !P.isTrailer && !paused() && video_state() == VID_PLAYING);
+  miss_tick();
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }
@@ -2989,6 +3042,7 @@ typedef struct { unsigned ser; int px; uint32_t col, ol; float bo; } SubStyle;
 static const SubStyle *sub_style(void) {
   static SubStyle st; if (st.ser == store_serial() && st.ser) return &st;
   st.ser = store_serial(); st.px = (int)(38 * SUB_SIZES[size_idx()] / 100.0f + 0.5f); st.col = hexcol(store_get("subsColor", "#ffffff")); st.ol = hexcol(store_get("subsOutlineColor", "#000000")); st.bo = (float)atof(SUB_BGS[bg_idx()]);
+  { const char *op = store_get("subsBgOpacity", ""); if (op[0] && bg_idx() > 0) st.bo = (float)atof(op); }
   { float k = atoi(SUB_BRIGHT[bright_idx()]) / 100.0f; st.col = col_dim(st.col, k); st.ol = col_dim(st.ol, k); asssubs_brightness(k); } /* (the brightness: plain, embedded and styled lines alike) */
   return &st;
 }
@@ -3005,13 +3059,16 @@ static const CueIx *cue_ix(void) {
 static int sub_is_arabic(void) { const char *l = ""; /* the subtitles on are Arabic (a file's, an addon's or the film's own) */
   if (!strncmp(P.curSub, "ext:", 4)) l = P.pick.lang; else if (!strncmp(P.curSub, "emb:", 4)) { int n = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) l = P.emb[i].lang; }
   return !strncasecmp(l, "ar", 2) && (!l[2] || l[2] == '-' || l[2] == '_' || !strcasecmp(l, "ara") || !strncasecmp(l, "arab", 4)); }
-static int subw(void) { return subfont_w(600); } /* (the subtitles' weight in the viewer's fonts) */
+static int subw(void) { return subfont_w(!strcmp(store_get("subsBold", "false"), "true") ? 700 : 600); } /* (the subtitles' weight in the viewer's fonts) */
+static uint32_t sub_bg_col(float bo) { /* the synced background colour, at the style's opacity */
+  const char *h = store_get("subsBgColor", "#000000"); uint32_t rgb = (h && h[0] == '#') ? (hexcol(h) & 0xffffffu) : 0;
+  int a = (int)(bo * 255.0f + 0.5f); if (a < 0) a = 0; if (a > 255) a = 255; return ((uint32_t)a << 24) | rgb; }
 static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo, int align) {
   float lh = px * 1.35f; char buf[1024]; snprintf(buf, sizeof buf, "%s", l->t); char *lp[12]; int n = 0; for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n")) lp[n++] = c;
   int an = l->an ? l->an : 2; float y = an >= 7 ? by : an >= 4 ? by - n * lh / 2 : by - n * lh; /* numpad: 7-9 hang from the point, 1-3 stand on it */
   if (l->color) col = 0xff000000u | (l->color & 0xffffff); /* a sign keeps its own colour */
   if (bo > 0 && n) { float mw = 0; for (int i = 0; i < n; i++) mw = fmaxf(mw, text_width(lp[i], px, subw(), 0)); float x0 = align == ALIGN_CENTER ? bx - mw / 2 : align == ALIGN_RIGHT ? bx - mw : bx;
-    gfx_rrect(x0 - 16, y - 2, mw + 32, n * lh + 4, 8, BLACK_A((int)(bo * 255))); } /* one box around the cue's lines, as an addon's (one per line overlapped by 4 px: a darker band between them) */
+    gfx_rrect(x0 - 16, y - 2, mw + 32, n * lh + 4, 8, sub_bg_col(bo)); } /* one box around the cue's lines, as an addon's (one per line overlapped by 4 px: a darker band between them) */
   for (int i = 0; i < n; i++) {
     text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
     for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(lp[i], bx + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), ol, 0, 0, align); }
@@ -3023,7 +3080,7 @@ static int subDrew; /* draw_subs put a line on screen this frame */
    film's lines, and the Player studio's sample ones: mw the widest line) */
 static void sub_lines_draw(char **lp, int lines, float mw, float y, int px, uint32_t col, uint32_t ol, float bo) {
   float lh = px * 1.35f;
-  if (bo > 0) gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, BLACK_A((int)(bo * 255))); /* one box around the lines, as the page's span */
+  if (bo > 0) gfx_rrect(SB_W / 2 - mw / 2 - 16, y - 2, mw + 32, lines * lh + 4, 8, sub_bg_col(bo)); /* one box around the lines, as the page's span */
   for (int i = 0; i < lines; i++) {
     text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
     for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(lp[i], SB_W / 2 + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), ol, 0, 0, ALIGN_CENTER); }
@@ -3106,7 +3163,7 @@ static void draw_subs_(void) {
   if (a <= 0.01f || subDrew) return;
   const SubStyle *st = sub_style(); int px = st->px; float lh = px * 1.35f, y = SB_H - P.subB.v - lh; const char *t = P.styK == 6 || sub_is_arabic() ? "\xd8\xb3\xd8\xaa\xd8\xb8\xd9\x87\xd8\xb1\x20\xd8\xa7\xd9\x84\xd8\xaa\xd8\xb1\xd8\xac\xd9\x85\xd8\xa9\x20\xd9\x87\xd9\x86\xd8\xa7" : T("Subtitles appear here"); /* (Arabic subtitles, or their font being set: the sample in Arabic) */ float tw = text_width(t, px, subw(), 0);
   gfx_opacity_push(a * 0.9f);
-  if (st->bo > 0) gfx_rrect(SB_W / 2 - tw / 2 - 16, y - 2, tw + 32, lh + 4, 8, BLACK_A((int)(st->bo * 255)));
+  if (st->bo > 0) gfx_rrect(SB_W / 2 - tw / 2 - 16, y - 2, tw + 32, lh + 4, 8, sub_bg_col(st->bo));
   text_flags_on(0); /* (the outline: words only, a flag once over the fill: #114) */
   for (int d = 0; d < 8; d++) { static const float ox[8] = { -2, 2, 0, 0, -1, 1, -1, 1 }, oy[8] = { 0, 0, -2, 2, -1, 1, 1, -1 }; text_draw(t, SB_W / 2 + ox[d], y + oy[d] + (lh - text_line_height(px)) / 2, px, subw(), st->ol, 0, 0, ALIGN_CENTER); }
   text_flags_on(1);
@@ -3848,6 +3905,7 @@ void player_draw(void) {
   else if (P.quiet && P.mode != 6) live_card_draw(); /* switching channels, nothing running yet: the corner pill alone */
   else if (P.artA.v < 0.999f) hand_draw();
   draw_art();
+  miss_draw();
   gfx_opacity_pop();
 }
 static void chapters_hook(const char *url, int p2p) { (void)url; (void)p2p; P.chapWant = 1; }

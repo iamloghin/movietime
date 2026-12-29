@@ -1,4 +1,4 @@
-# Install Stremio Original on a Samsung TV
+# Install MovieTime on a Samsung TV
 
 You switch the TV to Developer Mode once, then install one file from a computer on the same network. About ten minutes.
 
@@ -11,7 +11,7 @@ You switch the TV to Developer Mode once, then install one file from a computer 
 4. **Restart the TV** (hold the power button until it restarts, or unplug it for a moment). Apps now shows "Develop Mode" at the top.
 5. **On the computer, install [Apps2Samsung](https://github.com/Apps2Samsung/Apps2Samsung)** and open it. It finds the TVs on your network.
 6. **Choose your TV, then choose the `.tpk` file** you downloaded, and install. If it asks you to sign in to a Samsung account, do: that is how it makes the certificate your TV asks for.
-7. **On the TV, open Stremio Original** from Apps and sign in with your Stremio account.
+7. **On the TV, open MovieTime** from Apps and sign in with your Stremio account.
 
 ## Good to know
 - **2023 and later TVs (Tizen 7 and later)** only accept a package signed with a certificate made for that TV. Apps2Samsung makes one when you sign in to Samsung.

@@ -1,18 +1,18 @@
-![Stremio Original](docs/header-rounded.png)
+![MovieTime](docs/header-rounded.png)
 
 <p align="center">
-  <img src="docs/logo-pill.png" width="200" alt="Stremio Original" align="middle">
+  <img src="docs/logo-pill.png" width="200" alt="MovieTime" align="middle">
   &nbsp;&nbsp;&nbsp;&nbsp;
   <img src="docs/platform-samsung.svg" height="44" alt="Samsung" align="middle">
 </p>
 
-<h1 align="center">Stremio Original for Samsung and LG TVs</h1>
+<h1 align="center">MovieTime for Samsung and LG TVs</h1>
 
 <p align="center">A native app for Stremio addons, written in C.</p>
 
-<p align="center"><em>Stremio™ is a trademark of its owner. Stremio Original is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Samsung is a trademark of its owner; its logo only shows which platform this is for.</em></p>
+<p align="center"><em>Stremio™ is a trademark of its owner. MovieTime is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Samsung is a trademark of its owner; its logo only shows which platform this is for.</em></p>
 
-<p align="center">You bring your own Stremio account and your own addons. The app ships empty and plays only the stream links your addons return.</p>
+<p align="center">You connect with a MovieTime profile ID. Addons come from that profile, and the app plays only the stream links those addons return.</p>
 
 ## Features
 - Seek previews: a picture of the film on the seek bar, for debrid and direct links
@@ -51,17 +51,17 @@
 Turn on Developer Mode on the TV, then install the `.tpk` from [Releases](https://github.com/stremio-origin/tizen/releases) from a computer. [Step by step](docs/install.md).
 
 ## Compatibility
-One `.tpk` serves every Samsung TV (`StrOrigOg1`, app `StrOrigOg1.StremioOriginal`), so it installs beside official Stremio Origin. The same app builds for LG webOS as `tv.stremiooriginal.app` (`tools/package.sh`). Developed and tested on Tizen 5.5, and reported working on 4.0, 6.0 and 8.0 by users. Updating: the app shows a code to open on a phone or computer, and you install the new `.tpk` from there. [More](docs/compatibility.md).
+One `.tpk` serves every Samsung TV (`MovTime01`, app `MovTime01.MovieTime`), so it installs beside official Stremio and Stremio Original. The same app builds for LG webOS as `tv.movietime.app` (`tools/package.sh`). Developed and tested on Tizen 5.5, and reported working on 4.0, 6.0 and 8.0 by users. Updating: the app shows a code to open on a phone or computer, and you install the new `.tpk` from there. [More](docs/compatibility.md).
 
 ## Privacy
-- Sign-in goes directly to Stremio. Your account stays on the TV.
+- Connect uses a MovieTime profile ID against `https://movietime-sync.vercel.app`. The profile ID stays on the TV.
 - A short, scrubbed device report goes out once a day, and crash reports when the app crashes, so problems can be fixed per device. One switch turns them off: Settings > About. Never titles, links or accounts. [More](https://stremioorigin.com/privacy/)
 - Share logs are sent only when you press Share logs.
 
 ## Trakt
 Trakt is optional. You link it with a code and the sign-in stays on the TV. While it is linked, what you watch is added to your Trakt history. The app also reads your Trakt name and stats, history, watchlist, recommendations, watched marks and paused positions, only to show them in the app. Unlink any time: Settings > Trakt > Disconnect Trakt.
 
-Stremio Original uses Trakt but is not endorsed or certified by Trakt.
+MovieTime uses Trakt but is not endorsed or certified by Trakt.
 
 ## Support
 - <img src="docs/heart.svg" height="18" align="top"> Support the project / Request a feature: [Ko-fi](https://ko-fi.com/simussu) <img src="docs/heart.svg" height="18" align="top">

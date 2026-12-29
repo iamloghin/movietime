@@ -24,7 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 #ifndef SB_APP_ID
-#define SB_APP_ID "tv.stremiooriginal.app"
+#define SB_APP_ID "tv.movietime.app"
 #endif
 
 #ifndef SB_REPO
@@ -226,7 +226,7 @@ void update_install(void) {
 #ifdef SB_TIZEN
   /* a Samsung app cannot install a package itself (and each one is signed for its TV): the new package's address as a
      code, opened on a computer or a phone, and installed from there */
-  { char nm[96]; snprintf(nm, sizeof nm, "Stremio Original %s", U.avail.ver); fprintf(stderr, "[update] %s: its address as a code\n", U.avail.ver); app_open_external(U.avail.url, nm); return; }
+  { char nm[96]; snprintf(nm, sizeof nm, "MovieTime %s", U.avail.ver); fprintf(stderr, "[update] %s: its address as a code\n", U.avail.ver); app_open_external(U.avail.url, nm); return; }
 #endif
   U.state = UPD_INSTALLING; snprintf(U.msg, sizeof U.msg, "%s", T("Downloading…")); changed();
   fprintf(stderr, "[update] installing %s\n", U.avail.ver);

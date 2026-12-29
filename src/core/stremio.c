@@ -14,6 +14,7 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
+#include "core/movietime.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,7 +56,7 @@ static void replace_in(char *s, size_t cap, const char *from, const char *to) {
 /* ---- account ------------------------------------------------------------------------------ */
 int sb_init(void) { return 1; }
 const char *sb_auth_key(void) { return store_get("authKey", NULL); }
-int sb_signed_in(void) { return sb_auth_key() != NULL; }
+int sb_signed_in(void) { return mt_connected(); }
 /* the account's session ended elsewhere (a sign-out on the phone that signed this TV in, or any logout of the same
    key): Stremio's API answers {"error":{"code":1,"message":"Session does not exist"}}. Taken as signed out: the dead
    key goes, everything kept on this device stays (library, profiles, Trakt), and the app opens the sign-in with a word
@@ -97,8 +98,7 @@ void sb_finish_login(const char *ak, SbCb cb, void *ud) {
 }
 void sb_logout(void) {
   { extern void proflock_clear(void); proflock_clear(); }
-  const char *ak = sb_auth_key();
-  if (ak) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o); net_post_json(STREMIO_API "/api/logout", body, NULL, NULL); free(body); }
+  mt_disconnect();
   sb_forget_local();
 }
 static unsigned adGen; static int adGenOk; /* (see addon_gen) */
@@ -118,6 +118,7 @@ static unsigned addon_gen(void) {
    family: core/store.c), carried to their other devices with their profile (core/profsync.c), never the account's
    addon list. Off, it gives that person no rows, metadata, streams or new episodes */
 void sb_addon_key(const cJSON *a, char *out, size_t cap) { const char *id = js_str(js_obj(a, "manifest"), "id", NULL); copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", "")); }
+void sb_addons_replaced(void) { adGenOk = 0; }
 unsigned sb_addons_sig(void) { unsigned h = 2166136261u; cJSON *l = sb_addons(); const cJSON *a; if (l) cJSON_ArrayForEach(a, l) { if (!sb_addon_on(a)) continue; char k[300]; sb_addon_key(a, k, sizeof k); for (const char *p = k; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u; h = (h ^ 0x2c) * 16777619u; } return h; } /* the addons on now (the profile in use's), as one number */
 int sb_addon_on(const cJSON *a) { char k[300], sk[320]; sb_addon_key(a, k, sizeof k); snprintf(sk, sizeof sk, "adOn_%s", k); return strcmp(store_get(sk, "true"), "false") != 0; }
 typedef struct { void (*cb)(int, void *); void *ud; } ChBox;
@@ -141,6 +142,7 @@ static void on_addons(int st, const unsigned char *b, size_t n, void *ud) {
   net_json_free(j); if (x->cb) x->cb(changed, x->ud); free(x);
 }
 void sb_sync_addons(void (*cb)(int, void *), void *ud) {
+  if (mt_connected()) { mt_refresh(); if (cb) cb(0, ud); return; }
   const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(-2, ud); return; }
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddBoolToObject(o, "update", 1); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
   ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionGet", body, on_addons, x); free(body);
@@ -613,7 +615,7 @@ static void push_item(cJSON *it) { if (store_person_on()) { profcarry_lib_change
 /* an item of the real library (the root's lib, whoever is in use): kept and sent */
 static void root_save(cJSON *it) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; push_raw(it); }
 int sb_hidden_id(const char *id) { extern int profcarry_ours(const char *id); return id && profcarry_ours(id); } /* the app's own hidden entries in the account's library (profiles, part 6): never a title in any list */
-static void lib_store(cJSON *it, int push) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; store_set_node("lib", store_node("lib")); if (push) push_item(it); }
+static void lib_store(cJSON *it, int push) { char iso[40]; now_iso(iso, sizeof iso); cJSON_DeleteItemFromObjectCaseSensitive(it, "_mtime"); cJSON_AddStringToObject(it, "_mtime", iso); libVer++; store_set_node("lib", store_node("lib")); if (push) { if (mt_connected()) mt_history_push(it, 0, mt_watch_delta()); else push_item(it); } }
 void lib_save(cJSON *it) { lib_store(it, 1); }
 static void set_str(cJSON *o, const char *k, const char *v) { cJSON *n = cJSON_CreateString(v ? v : ""); if (!n) return; cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddItemToObject(o, k, n); } /* (the new copy first: v may be the old value's own text, freed by the delete. From taljeri's #121) */
 static void set_bool(cJSON *o, const char *k, int v) { cJSON_DeleteItemFromObjectCaseSensitive(o, k); cJSON_AddBoolToObject(o, k, v); }
@@ -1021,6 +1023,7 @@ static void on_pull_meta(int st, const unsigned char *b, size_t n, void *ud) {
   net_json_free(j); pull_next(r);
 }
 void sb_pull_library(void (*cb)(int, void *), void *ud) {
+  if (mt_connected()) { mt_refresh(); if (cb) cb(1, ud); return; }
   const char *ak = sb_auth_key(); if (!ak || libSyncing) { if (cb) cb(0, ud); return; }
   libSyncing = 1; libSyncT = SDL_GetTicks();
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddStringToObject(o, "collection", "libraryItem"); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);

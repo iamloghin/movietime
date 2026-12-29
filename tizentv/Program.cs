@@ -1,5 +1,5 @@
 // Adapted from the Tizen 4/5 host of Nuvio Legacy (github.com/iqui27/nuvio-native-legacy, tizen-tpk/NuvioTpk40/Program40.cs),
-// GPL-3.0, copyright the Nuvio Legacy authors. Modified for Stremio Original from 2026-11-08 (the app's own loader, keys,
+// GPL-3.0, copyright the Nuvio Legacy authors. Modified for MovieTime from 2026-11-08 (the app's own loader, keys,
 // player and window handling); see README.md, Credits. Licensed under the GPL-3.0, as the rest of this app.
 // The formatting is rough and I'm not going to bother. Pull requests that fix it are welcome; complaints without one help neither me nor the end user.
 using System;
@@ -182,7 +182,7 @@ namespace StremioOrigin
             if (!CarregaNativo(bundled, out falhaMemfd, out falhaElf))
             {
                 Log("Native load failed. Memfd: " + falhaMemfd + ", ELF: " + falhaElf);
-                Erro(FalhaCarga, "Stremio Original could not load native core.",
+                Erro(FalhaCarga, "MovieTime could not load native core.",
                      "memfd (syscall 385): " + falhaMemfd,
                      "ELF loader: " + falhaElf,
                      "mounts: " + Montagem(raiz));
@@ -192,13 +192,13 @@ namespace StremioOrigin
             try
             {
                 string art = Path.Combine(dir.Resource, "art");
-                Log("Initializing Stremio Original: art=" + art + ", data=" + dados);
+                Log("Initializing MovieTime: art=" + art + ", data=" + dados);
                 StartTrace.Mark("note", "begin init");
                 if (SbLib.Iniciar(art, dados, W, H) != 0)
                 {
                     string err = Marshal.PtrToStringAnsi(SbLib.Erro()) ?? "sb_host_init returned non-zero";
                     Log("Initialization failed: " + err);
-                    Erro(FalhaInicio, "Stremio Original initialization failed.", err);
+                    Erro(FalhaInicio, "MovieTime initialization failed.", err);
                     return;
                 }
                 Log("Initialization successful.");

@@ -41,8 +41,8 @@ def load_or_make(name):
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     subject = issuer = x509.Name([
         x509.NameAttribute(NameOID.COUNTRY_NAME, "RO"),
-        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "Stremio Original"),
-        x509.NameAttribute(NameOID.COMMON_NAME, "Stremio Original " + name),
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "MovieTime"),
+        x509.NameAttribute(NameOID.COMMON_NAME, "MovieTime " + name),
     ])
     now = datetime.now(timezone.utc)
     cert = (

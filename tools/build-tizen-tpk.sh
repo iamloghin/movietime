@@ -1,6 +1,6 @@
 #!/bin/bash
 # The formatting is rough and I'm not going to bother. Pull requests that fix it are welcome; complaints without one help neither me nor the end user.
-# Builds Stremio Original as a native shared library for Samsung Tizen 4/5 (ARMv7 softfp)
+# Builds MovieTime as a native shared library for Samsung Tizen 4/5 (ARMv7 softfp)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ORIGIN_BUILD="${ORIGIN_BUILD:-$HOME/origin-build}"   # the private build folder outside the repo: toolchain, SDK, signer, keys, dev tools
@@ -21,7 +21,7 @@ AR="$ZIG ar"
 # /toolchain/... (the same in tools/build-tizen-deps.sh; the package is checked for it at the end, tools/private-check.py)
 PMAP="-ffile-prefix-map=$HOME=/home -ffile-prefix-map=$ORIGIN_BUILD=/toolchain -ffile-prefix-map=$(cd "$ORIGIN_BUILD" && pwd -P)=/toolchain -ffile-prefix-map=$ROOT=/src"
 OPT="-O2 -fno-strict-aliasing -ffunction-sections -fdata-sections -fPIC $PMAP"
-APPID="${APPID:-StrOrigOg1.StremioOriginal}"
+APPID="${APPID:-MovTime01.MovieTime}"
 TFLAGS="${SB_NETLOG:+-DSB_TPK_NETLOG=\"$SB_NETLOG\"} ${SB_RELEASE:+-DSB_RELEASE=1} -DSB_REPO=\"tizen\" -DSB_PKG_PREFIX=\"stremio-origin-tizen-\" -DSB_PKG_SUFFIX=\".tpk\" -DSB_TPK=1 -DSB_TIZEN=1 -DSTBI_NO_THREAD_LOCALS -DSTBI_NO_THREAD_LOCAL -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -I$ROOT/build/tizen/deps/include -idirafter $SDK/usr/include" # (SDL and zlib: our own builds, linked in; tools/build-tizen-deps.sh. SB_RELEASE=1: a build for people, development switches such as the launch params devPlay left out)
 CFLAGS="$OPT -std=c11 -DSB_APP_ID=\"$APPID\" -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers $TFLAGS -I$ROOT/src -I$TP/freetype/include -I$TP/harfbuzz/src -I$TP/fribidi/lib -I$TP/config/fribidi -I$TP/cjson -I$TP/stb -I$TP/qrcodegen -I$TP/webp -I$TP/crypto -I$TP/libass -include $ROOT/src/platform/tizen/host_bridge.h"
 CFLAGS="$CFLAGS ${SB_EXTRA_CFLAGS:-}" # (as tools/build.sh: e.g. -DSB_SUMMARIES=1, device reports on)
@@ -120,7 +120,7 @@ for f in "$TP"/crypto/*.c; do
 done
 
 # Build app source files
-echo "== Compiling Stremio Original native C sources..."
+echo "== Compiling MovieTime native C sources..."
 DEVSRC=""; [ -n "${SB_NETLOG:-}" ] && DEVSRC="$ORIGIN_BUILD/tizen/dev/tpk_devnet.c" # (development tools: private, never in the repo)
 # An object is built again when its source, ANY header of ours, or the compile flags are newer than it. Objects kept from
 # before a header changed, or copied in from another folder with a fresh date, were linked as they were: a library that

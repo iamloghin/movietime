@@ -2,12 +2,12 @@
 # Builds the installable IPK of the native app into dist/ (tools/build.sh webos first when the binary is missing).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-APPID="${APPID:-tv.stremiooriginal.app}"; TITLE="${TITLE:-Stremio Original}"   # distinct webOS id so LG can install this beside official Stremio Origin
+APPID="${APPID:-tv.movietime.app}"; TITLE="${TITLE:-MovieTime}"   # distinct webOS id so LG can install this beside official Stremio
 BIN="$ROOT/build/webos/stremioorigin"
 APPID="$APPID" "$ROOT/tools/build.sh" webos
 STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/app/assets"
-sed -e "s/\"id\": \"tv.stremiooriginal.app\"/\"id\": \"$APPID\"/" -e "s/\"title\": \"Stremio Original\"/\"title\": \"$TITLE\"/" "$ROOT/pkg/appinfo.json" > "$STAGE/app/appinfo.json"
+sed -e "s/\"id\": \"tv.movietime.app\"/\"id\": \"$APPID\"/" -e "s/\"title\": \"MovieTime\"/\"title\": \"$TITLE\"/" "$ROOT/pkg/appinfo.json" > "$STAGE/app/appinfo.json"
 cp "$BIN" "$STAGE/app/stremioorigin"; chmod 755 "$STAGE/app/stremioorigin"
 if [ -f "$ROOT/build/webos/libsbengine.so" ]; then cp "$ROOT/build/webos/libsbengine.so" "$STAGE/app/"; else echo "note: no build/webos/libsbengine.so (tools/build-engine.sh webos): torrents will be unavailable"; fi
 if [ -f "$ROOT/build/webos/libsbdts.so" ] && ! grep -q sbd_prev_get "$ROOT/build/webos/libsbdts.so" && [ "${SBD_PREVIEW:-1}" != 0 ]; then

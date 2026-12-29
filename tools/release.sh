@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export SB_RELEASE=1 # (built for people: development-only switches, such as the launch params devPlay, are left out)
 VER="${1:?usage: tools/release.sh VERSION [site-dir]}"
 SITE="${2:-$ROOT/../stremioorigin-site}"
-ID=tv.stremiooriginal.app
+ID=tv.movietime.app
 BASE="https://stremio-origin.github.io/webos"
 SRC="https://github.com/stremio-origin/webos"
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must look like 1.0.1"; exit 1; }
@@ -45,7 +45,7 @@ site, pid, ver, sha, base, src, hb = sys.argv[1:]
 short = open(os.path.join(hb, 'shortDescription.txt'), encoding='utf-8').read().strip()
 full = open(os.path.join(hb, 'full_description.html'), encoding='utf-8').read()
 manifest = {
-  'id': pid, 'version': ver, 'type': 'native', 'title': 'Stremio Original',
+  'id': pid, 'version': ver, 'type': 'native', 'title': 'MovieTime',
   'appDescription': 'A native app for Stremio addons, written in C. You bring the account and addons; it ships empty. 28 languages. Unofficial.',
   'iconUri': base + '/icon.png', 'sourceUrl': src, 'rootRequired': False,
   'ipkUrl': '%s/%s_%s_arm.ipk' % (base, pid, ver), 'ipkHash': {'sha256': sha}}
@@ -54,7 +54,7 @@ os.makedirs(os.path.join(d, 'releases'), exist_ok=True)
 for f in (os.path.join(d, 'manifest.json'), os.path.join(d, 'releases', 'latest.json')):
     open(f, 'w').write(json.dumps(manifest, indent=2) + '\n')
 listing = {'paging': {'page': 1, 'count': 1, 'maxPage': 1, 'itemsTotal': 1}, 'packages': [{
-  'id': pid, 'title': 'Stremio Original', 'iconUri': base + '/icon.png', 'pool': 'main',
+  'id': pid, 'title': 'MovieTime', 'iconUri': base + '/icon.png', 'pool': 'main',
   'manifestUrl': '%s/api/apps/%s/manifest.json' % (base, pid), 'shortDescription': short,
   'fullDescriptionUrl': 'apps/%s/full_description.html' % pid, 'manifest': manifest}]}
 open(os.path.join(site, 'api', 'apps.json'), 'w').write(json.dumps(listing, indent=2) + '\n')

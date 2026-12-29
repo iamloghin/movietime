@@ -1,7 +1,7 @@
 /* The formatting is rough and I'm not going to bother. Pull requests that fix it are welcome; complaints without one help neither me nor the end user. */
 #include <stdint.h>
 #include <math.h>
-/* Stremio Original, native. The window, the GL context, the frame loop; everything else is in
+/* MovieTime, native. The window, the GL context, the frame loop; everything else is in
    core/, ui/ and screens/. */
 #include <SDL2/SDL.h>
 #include <stdio.h>
@@ -107,7 +107,7 @@ static int vsyncOn __attribute__((unused));   /* SB_VSYNC=1: let the driver wait
 #include <sys/stat.h>
 
 #ifndef SB_APP_ID
-#define SB_APP_ID "tv.stremiooriginal.app"
+#define SB_APP_ID "tv.movietime.app"
 #endif
 #define APP_ID SB_APP_ID   /* the package id: tools/build.sh APPID=... */
 
@@ -274,14 +274,14 @@ int main(int argc, char **argv) {
 #endif
     fprintf(stderr, "[start] %d MB of RAM, drawing size %s%s\n", memMb, light ? "720p light" : "full", ""); }
   crashrep_stage("window"); /* (where a start that never comes up stopped: the next start reports it) */
-  SDL_Window *win = SDL_CreateWindow("Stremio Original", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
+  SDL_Window *win = SDL_CreateWindow("MovieTime", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags);
   SDL_GLContext ctx = win ? SDL_GL_CreateContext(win) : NULL;
   /* a TV that refuses the surface asked for gets plainer ones (8-bit colour with alpha, then 16-bit), as apps known to
      start on the oldest sets do; a TV that takes the first never comes here */
   for (int i = 0; !ctx && i < 2; i++) {
     fprintf(stderr, "[start] surface refused (%s): trying %s\n", SDL_GetError(), i ? "RGB565" : "RGBA8888, nothing else");
     if (win) SDL_DestroyWindow(win);
-    gl_config(i ? 2 : 0); win = SDL_CreateWindow("Stremio Original", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags); ctx = win ? SDL_GL_CreateContext(win) : NULL;
+    gl_config(i ? 2 : 0); win = SDL_CreateWindow("MovieTime", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags); ctx = win ? SDL_GL_CreateContext(win) : NULL;
   }
 #ifdef SB_MAC
   if (win && getenv("SB_SHOW")) { SDL_ShowWindow(win); SDL_RaiseWindow(win); } /* (started from a terminal it could stay behind, a Dock icon with no window in view) */

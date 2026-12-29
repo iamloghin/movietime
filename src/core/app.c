@@ -164,7 +164,7 @@ static const uint32_t ACCENTS[18][4] = {
   { 0xf59e0b, 0xfcd34d, 0xfde68a, 0xb45309 },
   { 0xeab308, 0xfde047, 0xfef08a, 0xa16207 },
   { 0x84cc16, 0xbef264, 0xd9f99d, 0x4d7c0f },
-  { 0x22c55e, 0x86efac, 0xbbf7d0, 0x15803d },
+  { 0x33be61, 0x7ddea0, 0xb7f0cc, 0x1f8a48 },
   { 0x10b981, 0x6ee7b7, 0xa7f3d0, 0x047857 },
   { 0x14b8a6, 0x5eead4, 0xb5f5ea, 0x0f766e },
   { 0x06b6d4, 0x67e8f9, 0xcffafe, 0x0e7490 },
@@ -195,7 +195,7 @@ static void accent_tick(float dt) {
   ACC = col_mix(accFrom[0], accTo[0], k); ACC2 = col_mix(accFrom[1], accTo[1], k); ACC3 = col_mix(accFrom[2], accTo[2], k); ACC_D = col_mix(accFrom[3], accTo[3], k); ACC_FG = col_mix(accFrom[4], accTo[4], k);
 }
 uint32_t acc_a(float a) { return col_alpha(ACC, a); }
-static const char *accent_mode(void) { const char *a = store_get("accent", "logo"); if (!strcmp(a, "duo")) a = "adaptive"; return a; }
+static const char *accent_mode(void) { const char *a = store_get("accent", "green"); if (!strcmp(a, "duo")) a = "adaptive"; return a; }
 int accent_dynamic(void) { const char *a = accent_mode(); return !strcmp(a, "adaptive") || !strcmp(a, "logo"); }
 static const uint32_t *fixed_accent(void) { const char *a = accent_mode(); for (int i = 0; i < 18; i++) if (!strcmp(a, ACCENT_KEYS[i])) return ACCENTS[i]; return ACCENTS[0]; }
 /* a swatch made usable as an accent: its own hue and character, lightness/saturation brought into range */

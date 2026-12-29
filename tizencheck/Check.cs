@@ -160,7 +160,7 @@ namespace OriginCheck
             Add("player", () => Native.Syms("libcapi-media-player.so.0", "player_set_ecore_wl_display", "player_set_display", "player_set_video_roi_area", "player_set_display_roi_area", "player_set_roi_area"));
             Add("wayland", () => Native.Syms("libecore_wl2.so.1", "ecore_wl2_window_find", "ecore_wl2_window_keygrab_set") + " / " + Native.Syms("libecore_wayland.so.1", "ecore_wl_window_find"));
             Add("memfd", () => { int fd = Native.syscall(385, "check", 0); if (fd >= 0) { Native.close(fd); return "yes"; } return "no (" + Marshal.GetLastWin32Error() + ")"; });
-            Add("Stremio Original", () =>
+            Add("MovieTime", () =>
             {
                 try { var p = Tizen.Applications.PackageManager.GetPackage("StrOrigTV1"); return p == null ? "not installed" : p.Version + " installed (" + p.InstalledStorageType + ")"; }
                 catch (Exception e) { return "? " + e.GetType().Name; }
