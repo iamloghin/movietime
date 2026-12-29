@@ -23,7 +23,7 @@ int main(void) {
   ok(!mt_display_name_ok("123456789012345678901234567890123", name, sizeof name), "33 character name rejected");
   ok(mt_display_name_ok("Ștefan", name, sizeof name) && !strcmp(name, "Ștefan"), "accented name kept");
   ok(!mt_display_name_ok("bad\nname", name, sizeof name), "control character rejected");
-  ok(mt_avatar_preset_count() == 12 && mt_avatar_preset_ok("fox") && mt_avatar_preset_ok("robot") && !mt_avatar_preset_ok("dragon"), "twelve drawn presets");
+  ok(mt_avatar_preset_count() == 16 && mt_avatar_preset_ok("fox") && mt_avatar_preset_ok("robot") && mt_avatar_preset_ok("bunny") && mt_avatar_preset_ok("lion") && !mt_avatar_preset_ok("dragon"), "sixteen Origin face presets");
 
   unsigned char *rgb = malloc(400 * 300 * 3);
   for (int y = 0; y < 300; y++) for (int x = 0; x < 400; x++) {

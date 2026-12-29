@@ -18,6 +18,7 @@
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "cJSON.h"
+#include "core/json.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,7 +37,11 @@
 #ifndef SB_PKG_PREFIX
 #define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
 #endif
+#ifndef MOVIETIME_RELEASE
+#define MOVIETIME_RELEASE "v2026.12.29-2"
+#endif
 #define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
+#define UPD_MT "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
 typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
@@ -65,7 +70,13 @@ static void read_current(void) {
   const char *uv = store_get("updVer", "");
   if (*uv && U.cur[0] && ver_cmp(uv, U.cur) <= 0) store_remove("updVer");
 }
-const char *update_current(void) { read_current(); return U.cur; }
+const char *update_current(void) {
+#ifdef SB_PHONE
+  return MOVIETIME_RELEASE;
+#else
+  read_current(); return U.cur;
+#endif
+}
 const char *update_avail(void) { return U.has ? U.avail.ver : NULL; }
 int update_note_count(void) { return U.has ? U.avail.nnotes : 0; }
 const char *update_note(int i) { return U.has && i >= 0 && i < U.avail.nnotes ? U.avail.notes[i] : ""; }
@@ -73,6 +84,20 @@ int update_state(void) { return U.state; }
 const char *update_msg(void) { return U.msg; }
 unsigned update_serial(void) { return U.serial; }
 
+static int tag_parts(const char *t, int *y, int *m, int *d, int *n) {
+  if (!t || !*t) return 0;
+  if (*t == 'v' || *t == 'V') t++;
+  return sscanf(t, "%d.%d.%d-%d", y, m, d, n) == 4;
+}
+static int tag_cmp(const char *a, const char *b) {
+  int ay = 0, am = 0, ad = 0, an = 0, by = 0, bm = 0, bd = 0, bn = 0;
+  if (!tag_parts(a, &ay, &am, &ad, &an) || !tag_parts(b, &by, &bm, &bd, &bn)) return 0;
+  if (ay != by) return ay > by ? 1 : -1;
+  if (am != bm) return am > bm ? 1 : -1;
+  if (ad != bd) return ad > bd ? 1 : -1;
+  if (an != bn) return an > bn ? 1 : -1;
+  return 0;
+}
 static int ver_cmp(const char *a, const char *b) {
   for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
     if (x != y) return x > y ? 1 : -1;
@@ -145,6 +170,7 @@ __attribute__((unused)) static void on_manifest(int st, const unsigned char *bod
   done(ok ? &r : NULL, manual);
 }
 static int is_hex64(const char *s) { for (int i = 0; i < 64; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0; return !s[64]; }
+#ifndef SB_PHONE
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); lastSt = st;
   cJSON *list = st == 200 ? cJSON_Parse((const char *)body) : NULL, *r, *a;
@@ -172,13 +198,65 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   if (has) done(&best, manual); else { const char *mf = getenv("SB_UPD_MAN"); net_get_timeout(mf ? mf : UPD_MAN, 15000, on_manifest, ud); } /* (SB_UPD_MAN: development, another manifest) */
 #endif
 }
+#endif
+#ifdef SB_PHONE
+static void on_mt_release(int st, const unsigned char *body, size_t len, void *ud) {
+  (void)len; int manual = (int)(size_t)ud; lastSt = st; reached = 0;
+  if (st == 403 || st == 429) {
+    U.has = 0; U.state = UPD_ERROR; changed();
+    if (manual) toast(T("Could not check for updates"), 2200, NULL);
+    fprintf(stderr, "[update] GitHub rate limit or refused (HTTP %d)\n", st);
+    return;
+  }
+  cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
+  const char *tag = cJSON_IsObject(r) ? js_str(r, "tag_name", "") : "";
+  Rel best; memset(&best, 0, sizeof best); int has = 0;
+  if (cJSON_IsObject(r) && tag[0]) {
+    reached = 1;
+    snprintf(best.ver, sizeof best.ver, "%s", tag);
+    const cJSON *a;
+    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
+      const char *nm = js_str(a, "name", ""), *du = js_str(a, "browser_download_url", "");
+      if (strcmp(nm, "movietime-android.apk") || !du[0]) continue;
+      snprintf(best.url, sizeof best.url, "%s", du);
+      const char *dg = js_str(a, "digest", "");
+      if (!strncmp(dg, "sha256:", 7) && is_hex64(dg + 7)) snprintf(best.sha, sizeof best.sha, "%s", dg + 7);
+      has = 1; break;
+    }
+    const char *notes = js_str(r, "body", "");
+    best.nnotes = notes_from(notes, best.notes);
+    if (!best.nnotes && notes[0]) { snprintf(best.notes[0], 256, "%.240s", notes); best.nnotes = 1; }
+  }
+  cJSON_Delete(r);
+  { int y = 0, m = 0, d = 0, n = 0; int tagged = tag_parts(best.ver, &y, &m, &d, &n);
+  if (reached && tagged && tag_cmp(best.ver, MOVIETIME_RELEASE) > 0 && has && best.url[0]) {
+    U.avail = best; U.has = 1; U.state = UPD_AVAIL;
+    fprintf(stderr, "[update] %s available (running %s)\n", best.ver, MOVIETIME_RELEASE);
+    if (!manual) { if (player_open()) pillPend = 1; else pill_show(); }
+  } else if (reached && tagged && tag_cmp(best.ver, MOVIETIME_RELEASE) <= 0) {
+    U.has = 0; U.state = UPD_NONE;
+    if (manual) toast(T("You have the latest version"), 2000, NULL);
+    fprintf(stderr, "[update] up to date\n");
+  } else {
+    U.has = 0; U.state = UPD_ERROR;
+    if (manual) toast(T("Could not check for updates"), 2000, NULL);
+    fprintf(stderr, "[update] could not check\n");
+  }
+  }
+  changed();
+}
+#endif
 void update_check(int manual) {
   read_current();
   if (U.state == UPD_CHECKING || U.state == UPD_INSTALLING) return;
   const char *gh = getenv("SB_UPD_GH"); /* development: another release list (a local server) */
   if (!manual && !forceCheck && !gh && now_ms() - atof(store_get("updAt", "0")) < 6 * 3600000.0 && !*store_get("updVer", "")) { U.state = UPD_IDLE; return; }
   U.state = UPD_CHECKING; U.msg[0] = 0; changed();
+#ifdef SB_PHONE
+  net_get_timeout(gh ? gh : UPD_MT, 15000, on_mt_release, (void *)(size_t)manual);
+#else
   net_get_timeout(gh ? gh : UPD_GH, 15000, on_releases, (void *)(size_t)manual);
+#endif
 }
 
 /* ---- install ---- */

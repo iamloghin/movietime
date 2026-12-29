@@ -524,6 +524,8 @@ static void g_draw(void) {
   gfx_opacity_push(in);
   float cs = 148; clap_draw(SB_W / 2 - cs / 2, y, cs); y += cs + 18;
   text_draw("MovieTime", SB_W / 2, y, 64, 800, WHITE_A(255), -1.4f, W, ALIGN_CENTER); y += 78;
+  text_draw(T("Invite-only access"), X, y, F_H2, 800, TXT, -0.3f, W, ALIGN_START); y += 48;
+  { int nl = text_draw_wrapped(T("MovieTime is a private app. You need a profile ID from the administrator to use it."), X, y, W, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_START, 30); y += nl * 30 + 22; }
   text_draw(T("Enter your Profile ID"), X, y, F_BODY, 500, TXT2, 0, W, ALIGN_START); y += 56;
   g_field(X, y, W, T("Enter your Profile ID"), typing && G.field == 0, 0); y += 96;
   if (G.err[0] && G.errF == 0) { g_err_line(X, y, W); y += 52; }

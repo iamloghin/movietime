@@ -229,5 +229,21 @@
  "{n} on": "{n} active",
  "{n} peers · {r}": "{n} peeri · {r}",
  "{n} votes on {src}": "{n} voturi pe {src}",
- "{n} y ago": "acum {n} ani"
+ "{n} y ago": "acum {n} ani",
+ "Check for updates": "Caută actualizări",
+ "Download and install": "Descarcă și instalează",
+ "You have the newest version ({v})": "Ai cea mai nouă versiune ({v})",
+ "Based on Stremio (GPL-3.0) · Source code": "Bazat pe Stremio (GPL-3.0) · Cod sursă",
+ "Invite-only access": "Acces doar pe bază de invitație",
+ "MovieTime is a private app. You need a profile ID from the administrator to use it.": "MovieTime este o aplicație privată. Ai nevoie de un ID de profil primit de la administrator ca să o folosești.",
+ "Share logs": "Partajează jurnalele",
+ "As actor": "Ca actor",
+ "Screenwriter": "Scenarist",
+ "Creator": "Creator",
+ "Known for {d}": "Cunoscut pentru {d}",
+ "Remove avatar": "Elimină avatarul",
+ "Updates and logs": "Actualizări și jurnale",
+ "Could not check for updates": "Nu s-au putut verifica actualizările",
+ "Checking for updates…": "Se verifică actualizările…",
+ "Downloading…": "Se descarcă…"
 }
