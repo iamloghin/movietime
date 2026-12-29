@@ -1,0 +1,74 @@
+name: MovieTime Android signed candidates
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      matrix:
+        platform: [android-phone, android-tv]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+      - name: Build unsigned release variant
+        env:
+          SB_RELEASE: '1'
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          bash ci/native-test.sh "$PLATFORM"
+          if [[ $PLATFORM == android-tv ]]; then
+            project=android-tv/androidtv
+            apk=app-release-unsigned.apk
+            name=movietime-androidtv
+          else
+            project=android-phone/android-phone
+            apk=app-universal-release-unsigned.apk
+            name=movietime-android
+          fi
+          "$HOME/origin-build/android/gradle-8.11.1/bin/gradle" -p "$project" assembleRelease --console=plain
+          cp "$project/app/build/outputs/apk/release/$apk" "$name-unsigned.apk"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}-unsigned
+          path: '*-unsigned.apk'
+          if-no-files-found: error
+          retention-days: 1
+  sign:
+    needs: compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        include:
+          - platform: android-phone
+            key: MT_PHONE_P12
+            password: MT_PHONE_PASSWORD
+          - platform: android-tv
+            key: MT_TV_P12
+            password: MT_TV_PASSWORD
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: release
+      - uses: actions/download-artifact@v7
+        with:
+          name: ${{ matrix.platform }}-unsigned
+      - run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"'
+      - run: bash release/sign-android.sh "${{ matrix.platform }}"
+        env:
+          MT_P12: ${{ secrets[matrix.key] }}
+          MT_PASSWORD: ${{ secrets[matrix.password] }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}-signed-candidate
+          path: signed/*.apk
+          if-no-files-found: error
+          retention-days: 7
