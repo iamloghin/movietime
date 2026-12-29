@@ -172,6 +172,7 @@ static void draw_edit(float a) {
   float D = 200, cy = INS_T + 220 - W.es.pos; face_draw(W.seed, W.pal, SB_W / 2, cy, D, NULL, a);
   /* the name */
   float fy = cy + D / 2 + 36, fw = fminf(SB_W - 2 * PAD, 560), fx = SB_W / 2 - fw / 2;
+  if (KB_H > 1) { float limit = SB_H - KB_H - 16; if (fy + 92 > limit) fy = limit - 92; if (fy < INS_T + 120) fy = INS_T + 120; }
   gfx_rrect(fx, fy, fw, 92, 46, WHITE_A((int)((W.editing ? 30 : 16) * a))); if (W.editing) gfx_ring(fx, fy, fw, 92, 46, 2, col_alpha(ACC, a));
   if (ted_field(&W.ed, fx + 34, fy, fw - 68, 92, F_H2, 700, TXT, name_word(), WHITE_A(100), W.editing, 0)) ed_field(0, 0);
   hit_act(fx, fy, fw, 92, ed_field, 0, 0);

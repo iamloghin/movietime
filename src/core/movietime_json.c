@@ -1056,15 +1056,20 @@ const cJSON *mt_cinema_metas(const cJSON *body) {
   return metas;
 }
 
+/* Stremio Origin profile faces (src/ui/face.c): drawn live, no picture files. */
 static const char *const AVATAR_PRESETS[] = {
-  "fox", "owl", "cat", "robot", "bear", "panda", "frog", "lion", "penguin", "rabbit", "dog", "bird"
+  "cat", "dog", "bear", "bunny", "fox", "panda", "frog", "owl",
+  "penguin", "mouse", "pig", "koala", "chick", "monster", "alien", "robot"
 };
+/* earlier MovieTime presets still stored on a profile */
+static const char *const AVATAR_LEGACY[] = { "lion", "rabbit", "bird", NULL };
 
 int mt_avatar_preset_count(void) { return (int)(sizeof AVATAR_PRESETS / sizeof AVATAR_PRESETS[0]); }
 const char *mt_avatar_preset_id(int i) { return i >= 0 && i < mt_avatar_preset_count() ? AVATAR_PRESETS[i] : ""; }
 int mt_avatar_preset_ok(const char *id) {
   if (!id || !*id) return 0;
   for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(AVATAR_PRESETS[i], id)) return 1;
+  for (int i = 0; AVATAR_LEGACY[i]; i++) if (!strcmp(AVATAR_LEGACY[i], id)) return 1;
   return 0;
 }
 

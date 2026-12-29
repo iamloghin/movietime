@@ -301,7 +301,7 @@ public class MainActivity extends SDLActivity {
                         int pct = total > 0 ? (int) (got * 100 / total) : -1; if (pct != lastPct && pct % 5 == 0) { lastPct = pct; updSay("upd:downloading", pct); } }
                 }
                 StringBuilder hex = new StringBuilder(); for (byte x : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", x));
-                if (!hex.toString().equalsIgnoreCase(sha)) { apk.delete(); updFail("upd:checksum"); return; }
+                if (sha != null && sha.length() > 0 && !hex.toString().equalsIgnoreCase(sha)) { apk.delete(); updFail("upd:checksum"); return; }
                 updSay("upd:installing", -1);
                 install(a, apk);
             } catch (Throwable e) { updFail("upd:failed " + e); }

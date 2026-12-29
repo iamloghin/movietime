@@ -10,7 +10,6 @@
 #include "core/update.h"
 #include "core/subpref.h"
 #include "core/ratings.h"
-#include "core/secrets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,7 +170,6 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   sb_meta_system_sync();
   apply_history(history, x->connect);
   { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
-  secrets_refresh();
   store_flush();
   net_json_free(j);
   settingsDirty = historyDirty = pluginsDirty = 0;
@@ -230,7 +228,6 @@ void mt_sign_out(void) {
   store_remove("mtProfileId");
   store_remove("mtDisplayName");
   store_remove("mtAllowPlugins");
-  secrets_forget();
   mt_avatar_forget();
   store_remove("lib");
   store_remove("addons");

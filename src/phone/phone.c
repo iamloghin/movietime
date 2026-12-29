@@ -259,15 +259,20 @@ double ph_last_press(void) { return F.t0; } /* when the last (or current) finger
    under it (whose rim would show round its card). Gives its top; its card is the same place (12 in, h - INS_B + 10 tall) */
 int ph_sheet_shown(void) { return sheet || (closing && sheetA.v > 0.001f); } /* (a sheet drawn this frame: open, or still going) */
 float ph_sheet_pulled(void) { return (sheet || sheetA.v > 0.001f) && pull.pos < 0 ? -pull.pos : 0; } /* (also while it goes: the frame it is let go) */ /* (how far the open sheet is pulled down by the finger) */
+static float sheet_bot(void) { return KB_H > INS_B ? KB_H : INS_B; } /* the keyboard, when it is up: sheets sit above it */
 float sheet_panel_bare(float h, float a) {
-  float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = SB_H - INS_B - m - ch * e + pulled + (1 - e) * (INS_B + m);
+  float bot = sheet_bot(), m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10;
+  float maxCh = SB_H - bot - INS_T - 16; if (maxCh < 160) maxCh = 160; if (ch > maxCh) ch = maxCh;
+  float y = SB_H - bot - m - ch * e + pulled + (1 - e) * (bot + m);
   float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); if (c) col_on(); }
   hit_shield(m, y, SB_W - 2 * m, ch); dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull); return y; } /* (a finger anywhere while it is open moves the sheet, never the page under it) */
 /* a sheet with no card at all (Rate a few): the page dimmed and shut off under it, nothing pulled */
 void sheet_cover(float a) { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(236 * a))); hit_shield(0, 0, SB_W, SB_H); /* (deep: the page's own bars never show through) */ if (c) col_on(); dragFloor[cur] = nDrag[cur]; }
 static void sheet_glass(float top, int moving);
 float sheet_panel(float h, float a) {
-  float m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10, y = SB_H - INS_B - m - ch * e + pulled + (1 - e) * (INS_B + m);
+  float bot = sheet_bot(), m = 12, e = 1 - powf(1 - a, 3), pulled = pull.pos < 0 ? -pull.pos : 0, ch = h - INS_B + 10;
+  float maxCh = SB_H - bot - INS_T - 16; if (maxCh < 160) maxCh = 160; if (ch > maxCh) ch = maxCh;
+  float y = SB_H - bot - m - ch * e + pulled + (1 - e) * (bot + m);
   float dimK = a * (1 - (pulled / (ch + 1)) * 0.8f); { int c = colOn; col_off(); gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(130 * dimK))); hit_act(0, 0, SB_W, SB_H, dim_act, 0, 0); sheet_glass(y > 0 ? y : 0, a < 0.999f || pulled > 0.5f); if (c) col_on(); } lglass_old(m, y, SB_W - 2 * m, ch, 44, RGBA(20, 18, 28, 196)); hit_shield(m, y, SB_W - 2 * m, ch);
   dragFloor[cur] = nDrag[cur]; ph_drag_pull(0, 0, SB_W, SB_H, &pull); ph_drag_pull(m, y, SB_W - 2 * m, ch, &pull);
   gfx_rrect(SB_W / 2 - 30, y + 14, 60, 6, 3, WHITE_A(70));
@@ -665,7 +670,7 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; INS_R = r / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
   { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
-  { extern void ratings_tick(void); extern void secrets_tick(void); ratings_tick(); secrets_tick(); }
+  { extern void ratings_tick(void); ratings_tick(); }
   ph_nosub_tick();
   { extern int mt_session_lost_take(void); if (mt_session_lost_take() && SCR != SCR_LOGIN) { toast(T("This profile is disabled"), 3200, NULL); app_go(SCR_LOGIN, NULL, 1); } }
 }
