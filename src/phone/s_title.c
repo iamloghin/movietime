@@ -20,7 +20,7 @@
 #include "screens/faces.h"
 #include "core/coll.h"
 #include "core/credits.h"
-#define CASTN 12 /* the people: TMDB's, in billing order (directors and writers of a film first), as on the TV */
+#define CASTN 80 /* one row: directors, writers or creators, then the cast in billing order */
 #include "screens/detail.h"
 #include "core/rating.h"
 #include "core/subpref.h"
@@ -32,9 +32,7 @@ static void cine_prefetch_cancel(void);
 static void cine_prefetch_resume(void);
 typedef struct { const cJSON *v; char id[SB_VID], name[256], thumb[512], ov[700], date[32]; int ep, sn; } Ep;
 typedef struct { int sn, first, n; } Season;
-#define CREWN 6
-static struct { DetailParams p; Item it; cJSON *meta; int gotMeta, openStreams; unsigned gen; Ep *eps; int ne; Season seasons[64]; int ns, cur; int tab; ItemList sim; int simGot; Scroll v, sv, fv; char genres[200], facts[2][120]; char cast[CASTN][96]; char face[CASTN][512]; char faceId[CASTN][16]; char role[CASTN][96]; int tid[CASTN]; int ncast, faceGot, credOn, faceAsked; double castAt; Rating rate; int rateGot; int descOpen; int *watched; int fi; Timer1 in;
-  char crew[CREWN][96], crewId[CREWN][16], crewPhoto[CREWN][240], crewJob[CREWN][16]; int crewTid[CREWN], ncrew; } D;
+static struct { DetailParams p; Item it; cJSON *meta; int gotMeta, openStreams; unsigned gen; Ep *eps; int ne; Season seasons[64]; int ns, cur; int tab; ItemList sim; int simGot; Scroll v, sv, fv; char genres[200], facts[2][120]; char cast[CASTN][96]; char face[CASTN][512]; char faceId[CASTN][16]; char role[CASTN][96]; int tid[CASTN]; int ncast, faceGot, credOn, faceAsked; double castAt; Rating rate; int rateGot; int descOpen; int *watched; int fi; Timer1 in; } D;
 
 static int cmp_ep(const void *a, const void *b) { const Ep *x = a, *y = b; if ((x->sn == 0) != (y->sn == 0)) return x->sn == 0 ? 1 : -1; if (x->sn != y->sn) return x->sn - y->sn; return x->ep - y->ep; }
 static int is_series(void) { return D.ne > 0; }
@@ -60,11 +58,19 @@ static void build_eps(void) {
     if (pv[0]) for (int k = 0; k < D.ne; k++) if (!strcmp(D.eps[k].id, pv)) for (int s = 0; s < D.ns; s++) if (D.seasons[s].sn == D.eps[k].sn) D.cur = s; }
   free(D.watched); D.watched = watched_map(); (void)n;
 }
-static void on_face(int i, const char *id, const char *img, void *ud) { (void)ud; if (i >= 0 && i < D.ncast && !D.credOn) { snprintf(D.face[i], sizeof D.face[i], "%s", img ? img : ""); snprintf(D.faceId[i], sizeof D.faceId[i], "%s", id ? id : ""); D.faceGot++; } }
+static void on_face(int i, const char *id, const char *img, void *ud) { (void)ud; if (i < 0 || i >= D.ncast) return;
+  if (!D.face[i][0] && img && img[0]) snprintf(D.face[i], sizeof D.face[i], "%s", img);
+  if (!D.faceId[i][0] && id && id[0]) snprintf(D.faceId[i], sizeof D.faceId[i], "%s", id);
+  D.faceGot++; }
 /* the people as the TV gets them: TMDB's credits first (every photo, the part each plays, a film's director and
-   writers), waited for 2 s at most; with none, the details' names looked up one by one (photos found by name) */
+   writers), waited for 2 s at most; with none, the details' names looked up one by one (photos found by name).
+   MovieTime extras already name the row: keep that order and only fill a missing face. */
 static void cast_tick(void) {
-  if (!D.gotMeta || D.credOn) return;
+  if (!D.gotMeta) return;
+  if (D.credOn) {
+    if (!D.faceAsked) { int miss = 0; for (int i = 0; i < D.ncast; i++) if (!D.face[i][0]) miss = 1;
+      D.faceAsked = 1; if (miss) { const char *names[CASTN]; for (int i = 0; i < D.ncast; i++) names[i] = D.cast[i]; faces_find(names, D.ncast, D.it.name, on_face, NULL); } }
+    return; }
   const Credit *c = NULL; int n = credits_get(D.it.type, D.it.id, &c);
   if (n > 0) { faces_cancel(); int k = 0;
     for (int i = 0; i < n && k < CASTN; i++) { int dup = 0; for (int j = 0; j < k && !dup; j++) dup = !strcmp(D.cast[j], c[i].name); if (dup) continue;
@@ -90,6 +96,26 @@ static void take_ids(const cJSON *c, char *imdb, size_t cap, int *tid) {
   double n = js_numstr(c, "tmdb_id", 0);
   if (n > 0) *tid = (int)n;
 }
+static int cast_seen(const char *name, const char *imdb, int tid) {
+  for (int j = 0; j < D.ncast; j++) {
+    if (imdb && imdb[0] && D.faceId[j][0] && !strcmp(D.faceId[j], imdb)) return 1;
+    if (tid > 0 && D.tid[j] == tid) return 1;
+    if (name && name[0] && !strcmp(D.cast[j], name)) return 1;
+  }
+  return 0;
+}
+static void cast_add(const cJSON *c, const char *role) {
+  if (D.ncast >= CASTN || !cJSON_IsObject(c)) return;
+  const char *nm = js_str(c, "name", ""); if (!nm[0]) return;
+  char imdb[16] = ""; int tid = 0; take_ids(c, imdb, sizeof imdb, &tid);
+  if (cast_seen(nm, imdb, tid)) return;
+  int i = D.ncast++;
+  snprintf(D.cast[i], sizeof D.cast[0], "%s", nm);
+  snprintf(D.role[i], sizeof D.role[0], "%s", role ? role : "");
+  snprintf(D.face[i], sizeof D.face[0], "%s", js_str(c, "photo", ""));
+  snprintf(D.faceId[i], sizeof D.faceId[0], "%s", imdb);
+  D.tid[i] = tid;
+}
 static void on_rating(const Rating *r, void *ud) { if ((unsigned)(uintptr_t)ud != D.gen) return; if (r) D.rate = *r; D.rateGot = 1; }
 /* the facts under the genres, as on the TV: the awards in gold (their first phrase), then where it comes from */
 static int num_after(const char *s, const char *pre, const char *post) { /* "won 3 oscars" -> 3 */
@@ -108,18 +134,19 @@ static void on_meta(cJSON *m, void *ud) { if ((unsigned)(uintptr_t)ud != D.gen) 
   Item keep = D.it; sb_fill_item(&D.it, m, keep.type); if (!D.it.poster[0]) snprintf(D.it.poster, sizeof D.it.poster, "%s", keep.poster); if (!D.it.background[0]) snprintf(D.it.background, sizeof D.it.background, "%s", keep.background); if (!D.it.logo[0]) snprintf(D.it.logo, sizeof D.it.logo, "%s", keep.logo); D.it.progress = keep.progress; D.it.cw = keep.cw; snprintf(D.it.videoId, sizeof D.it.videoId, "%s", keep.videoId); /* the meta's own backdrop and logo, when it has them */
   D.genres[0] = 0; const cJSON *g; int k = 0; cJSON_ArrayForEach(g, js_arr(m, "genres")) if (cJSON_IsString(g) && k < 3) { size_t l = strlen(D.genres); snprintf(D.genres + l, sizeof D.genres - l, "%s%s", k ? "  \xc2\xb7  " : "", g->valuestring); k++; }
   facts_build(m);
-  D.ncast = 0; D.ncrew = 0; int rich = 0; const cJSON *c;
-  memset(D.faceId, 0, sizeof D.faceId); memset(D.tid, 0, sizeof D.tid);
-  cJSON_ArrayForEach(c, js_arr(js_obj(m, "app_extras"), "cast")) if (cJSON_IsObject(c) && D.ncast < CASTN) { const char *nm = js_str(c, "name", ""); if (!nm[0]) continue;
-    snprintf(D.cast[D.ncast], sizeof D.cast[0], "%s", nm); snprintf(D.role[D.ncast], sizeof D.role[0], "%s", js_str(c, "character", "")); snprintf(D.face[D.ncast], sizeof D.face[0], "%s", js_str(c, "photo", ""));
-    take_ids(c, D.faceId[D.ncast], sizeof D.faceId[0], &D.tid[D.ncast]); if (D.face[D.ncast][0]) rich = 1; D.ncast++; }
+  D.ncast = 0; int rich = 0, extras = 0; const cJSON *c;
+  memset(D.face, 0, sizeof D.face); memset(D.role, 0, sizeof D.role); memset(D.faceId, 0, sizeof D.faceId); memset(D.tid, 0, sizeof D.tid); memset(D.cast, 0, sizeof D.cast);
+  { const cJSON *ex = js_obj(m, "app_extras"); int series = !strcmp(D.it.type, "series");
+    cJSON_ArrayForEach(c, js_arr(ex, "directors")) cast_add(c, T("Director"));
+    if (series) { const cJSON *cr = js_arr(ex, "creators"); if (!cr || !cJSON_GetArraySize(cr)) cr = js_arr(ex, "writers");
+      cJSON_ArrayForEach(c, cr) cast_add(c, T("Creator")); }
+    else cJSON_ArrayForEach(c, js_arr(ex, "writers")) cast_add(c, T("Writer"));
+    for (int pass = 0; pass < 2; pass++) cJSON_ArrayForEach(c, js_arr(ex, "cast")) { /* main actors, then the rest, both in billing order */
+      const char *ch = js_str(c, "character", ""); if (pass == 0 ? !ch[0] : ch[0]) continue; cast_add(c, ch); }
+    extras = D.ncast > 0;
+    for (int i = 0; i < D.ncast; i++) if (D.face[i][0]) rich = 1; }
   if (!D.ncast) cJSON_ArrayForEach(c, js_arr(m, "cast")) if (cJSON_IsString(c) && D.ncast < CASTN) snprintf(D.cast[D.ncast++], 96, "%s", c->valuestring);
-  { const char *keys[2] = { "directors", "creators" }; const char *jobs[2] = { "director", "creator" };
-    for (int k = 0; k < 2; k++) cJSON_ArrayForEach(c, js_arr(js_obj(m, "app_extras"), keys[k])) if (cJSON_IsObject(c) && D.ncrew < CREWN) {
-      const char *nm = js_str(c, "name", ""); if (!nm[0]) continue;
-      snprintf(D.crew[D.ncrew], sizeof D.crew[0], "%s", nm); snprintf(D.crewPhoto[D.ncrew], sizeof D.crewPhoto[0], "%s", js_str(c, "photo", ""));
-      snprintf(D.crewJob[D.ncrew], sizeof D.crewJob[0], "%s", jobs[k]); take_ids(c, D.crewId[D.ncrew], sizeof D.crewId[0], &D.crewTid[D.ncrew]); D.ncrew++; } }
-  { int kept = D.ncast && D.role[0][0]; if (!rich) memset(D.face, 0, sizeof D.face); if (!kept) memset(D.role, 0, sizeof D.role); memset(&D.rate, 0, sizeof D.rate); D.rateGot = 0; rating_get(D.it.type, D.it.id, on_rating, (void *)(uintptr_t)D.gen); D.faceGot = rich ? D.ncast : 0; D.credOn = rich || kept; D.faceAsked = rich; D.castAt = app_now(); cast_tick(); }
+  { memset(&D.rate, 0, sizeof D.rate); D.rateGot = 0; rating_get(D.it.type, D.it.id, on_rating, (void *)(uintptr_t)D.gen); D.faceGot = rich ? D.ncast : 0; D.credOn = extras; D.faceAsked = extras && rich; D.castAt = app_now(); cast_tick(); }
   build_eps(); accent_scope(D.it.id, D.it.poster, D.it.logo);
   cine_prefetch_meta(m);
   if (D.openStreams) { D.openStreams = 0; extern void title_play(int a, int b); title_play(0, 0); }
@@ -176,9 +203,7 @@ static void trailer_act(int a, int b) { (void)a; (void)b; detail_trailer(D.it.ty
 static void mark_act(int a, int b) { (void)a; (void)b; int was = taste_mark(D.it.id), m = taste_next_mark(was); taste_set_mark(D.it.id, D.it.type, m); pplat_haptic_k(m == TASTE_NONE ? HK_TICK : HK_POP, 0.6f); ph_mark_toast(was, m); app_refresh_boards(); }
 static void seen_act(int a, int b) { (void)a; (void)b; lib_toggle_watched(&D.it, js_arr(D.meta, "videos")); toast(lib_is_marked_watched(&D.it) ? T("Marked as watched") : T("Marked as unwatched"), 1600, NULL); cJSON *lit = lib_get(D.it.id); if (lit && D.watched) lib_ep_watched_map(lit, js_arr(D.meta, "videos"), D.watched); app_refresh_boards(); }
 static void face_act(int i, int b) { (void)b; if (i < 0 || i >= D.ncast) return;
-  if (!D.faceId[i][0] && D.tid[i]) { open_person(NULL, D.tid[i], D.cast[i], D.face[i]); return; }
   open_person(D.faceId[i], D.tid[i], D.cast[i], D.face[i]); }
-static void crew_act(int i, int b) { (void)b; if (i < 0 || i >= D.ncrew) return; open_person(D.crewId[i], D.crewTid[i], D.crew[i], D.crewPhoto[i]); }
 static void similar_act(int a, int b) { (void)a; (void)b; DetailParams p; memset(&p, 0, sizeof p); p.it = D.it; app_go(SCR_SIM, &p, 0); }
 static void desc_act(int a, int b) { (void)a; (void)b; D.descOpen = !D.descOpen; }
 static void reviews_act(int a, int b);
@@ -299,7 +324,7 @@ static int ep_hid(int k) { if (!spoil_mode() || k < 0 || k >= D.ne || !D.eps[k].
 static void ep_act(int k, int b) { (void)b; if (k < 0 || k >= D.ne || hold_ended()) return; if (ep_hid(k)) { spoil_reveal(D.eps[k].id); pplat_haptic_k(HK_TICK, 0.6f); return; } Ep *e = &D.eps[k]; char nm[300]; snprintf(nm, sizeof nm, "S%d E%d  %s", e->sn, e->ep, e->name); extern int best_on(void); extern void player_choose_best(const char *type, const char *id, const char *vid); if (best_on()) player_choose_best(D.it.type, D.it.id, e->id); else ph_streams_show(&D.it, e->id, nm); } /* the best fit at once when that is on */
 
 static struct { Item it; float pos; int tab; } H[12]; static int nh, leftPage;
-static void load(const Item *it, int openStreams) { cine_prefetch_cancel(); D.gen++; D.it = *it; D.meta = NULL; D.gotMeta = 0; D.openStreams = openStreams; D.ne = 0; D.ns = 0; D.tab = 0; D.descOpen = 0; D.ncast = 0; D.ncrew = 0; D.simGot = 0; itemlist_clear(&D.sim); memset(&D.v, 0, sizeof D.v); memset(&D.sv, 0, sizeof D.sv); memset(&D.fv, 0, sizeof D.fv); D.fi = -1;
+static void load(const Item *it, int openStreams) { cine_prefetch_cancel(); D.gen++; D.it = *it; D.meta = NULL; D.gotMeta = 0; D.openStreams = openStreams; D.ne = 0; D.ns = 0; D.tab = 0; D.descOpen = 0; D.ncast = 0; D.simGot = 0; itemlist_clear(&D.sim); memset(&D.v, 0, sizeof D.v); memset(&D.sv, 0, sizeof D.sv); memset(&D.fv, 0, sizeof D.fv); D.fi = -1;
   accent_scope(it->id, it->poster, it->logo); ratings_want(it->id); /* the colour now, from what the card had */ sb_meta(it->type, it->id, on_meta, (void *)(uintptr_t)D.gen); }
 static void enter(const void *params) {
   const DetailParams *p = params; bg_clear(); timer_start(&D.in, 0.35f);
@@ -363,14 +388,6 @@ static void draw(void) { ph_fly_ready(&D.it);
       for (int i = 0; i < 2; i++) { if (!D.facts[i][0]) continue; uint32_t col = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(190);
         icon_draw(i == 0 ? "d_award" : "d_country", fx, y + (36 - is) / 2 - 4, is, i == 0 ? col : WHITE_A(150));
         fx += is + 10 + text_draw(D.facts[i], fx + is + 10, y, F_SMALL, i == 0 ? 600 : 500, col, 0, SB_W - PAD - fx - is - 10, ALIGN_START) + 34; }
-      y += 40; }
-    if (D.ncrew) { float fx = PAD; /* directors and creators: a tap opens the person */
-      for (int i = 0; i < D.ncrew; i++) { const char *job = !strcmp(D.crewJob[i], "creator") ? T("Creator") : T("Director");
-        char line[140]; snprintf(line, sizeof line, "%s  %s", job, D.crew[i]);
-        float tw = text_width(line, F_SMALL, 600, 0); if (fx > PAD && fx + tw > SB_W - PAD) { fx = PAD; y += 36; }
-        int pr = ph_pressed(fx - 4, y - 4, tw + 8, 36);
-        text_draw(line, fx, y, F_SMALL, 600, WHITE_A(pr ? 255 : 210), 0, SB_W - PAD - fx, ALIGN_START);
-        hit_act(fx - 4, y - 4, tw + 8, 36, crew_act, i, 0); fx += tw + 28; }
       y += 40; }
     { tween_to(&CL.a, CL.line[0] ? 1 : 0, 0.35f, EASE_WEB); tween_tick(&CL.a, phDt); float ck = CL.a.v; /* the collection: its own line, fading in as it is known */
       if (ck > 0.01f && CL.line[0]) { float is = F_SMALL + 4, lw = text_width(CL.line, F_SMALL, 600, 0); gfx_opacity_push(ck); int pr = ph_pressed(PAD - 8, y - 4, lw + is + 30, 40);

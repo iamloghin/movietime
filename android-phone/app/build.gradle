@@ -18,7 +18,7 @@ android {
         applicationId 'app.movietime.phone'
         minSdk 24
         targetSdk 35
-        versionCode 10203 /* above the last phone build, so this APK updates it in place */
+        versionCode 10204 /* above the last phone build, so this APK updates it in place */
         versionName '1.2.2'
     }
 
