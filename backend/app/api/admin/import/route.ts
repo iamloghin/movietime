@@ -1,0 +1,115 @@
+import { isAdmin } from "@/lib/auth";
+import { updateDb } from "@/lib/db";
+import { json, options, readJson } from "@/lib/http";
+import type { Database, HistoryItem, MissingSubtitleEvent, Plugin, Profile, Settings } from "@/lib/types";
+import { MAX_MISSING_SUBTITLE_EVENTS } from "@/lib/missing-subtitles";
+import { applyWatchStatus } from "@/lib/watch-status";
+import { defaultSettings } from "@/lib/db";
+import { mergeSettings } from "@/lib/mutate";
+
+export const dynamic = "force-dynamic";
+export function OPTIONS() { return options(); }
+
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value as T[]) : [];
+}
+
+export async function POST(req: Request) {
+  if (!(await isAdmin(req))) return json({ error: "Unauthorized" }, 401);
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed = await readJson(req);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const backup = (body.backup && typeof body.backup === "object" ? body.backup : body) as Record<string, unknown>;
+  const mode = String(body.mode ?? "merge").toLowerCase() === "replace" ? "replace" : "merge";
+  const incoming: Database = {
+    version: 1,
+    profiles: asArray<Profile>(backup.profiles),
+    settings: asArray<Settings>(backup.settings).map((s) => {
+      if (!s || typeof s !== "object") return s;
+      const base = { ...defaultSettings(String(s.user_profile_id ?? "")), ...s };
+      return mergeSettings(base, s as unknown as Record<string, unknown>);
+    }),
+    plugins: asArray<Plugin>(backup.plugins),
+    history: asArray<HistoryItem>(backup.history).map((h) => (h && typeof h === "object" ? applyWatchStatus({ ...h }) : h)),
+    missing_subtitle_events: [],
+  };
+  const incomingMissingRaw = backup.missing_subtitle_events ?? backup.missingSubtitleEvents;
+  const incomingMissing = asArray<MissingSubtitleEvent>(incomingMissingRaw).filter(
+    (e) => e && typeof e === "object" && typeof e.id === "string" && typeof e.user_profile_id === "string",
+  );
+  const hasMissing = Array.isArray(incomingMissingRaw);
+  if (!incoming.profiles.length && !incoming.settings.length && !incoming.plugins.length && !incoming.history.length && !incomingMissing.length) {
+    return json({ error: "Backup contains no profiles, settings, plugins, or history" }, 400);
+  }
+
+  const counts = await updateDb((db) => {
+    // Exports never contain TorBox API keys, so keep the stored key/token when a backup omits them.
+    const previous = new Map(db.profiles.map((p) => [p.user_profile_id.toUpperCase(), p]));
+    incoming.profiles = incoming.profiles.map((p) => {
+      const prev = previous.get(String(p.user_profile_id).toUpperCase());
+      const next = { ...p };
+      if ((next.torbox_api_key === undefined || next.torbox_api_key === null) && prev?.torbox_api_key) {
+        next.torbox_api_key = prev.torbox_api_key;
+      }
+      if ((next.torbox_addon_token === undefined || next.torbox_addon_token === null) && prev?.torbox_addon_token) {
+        next.torbox_addon_token = prev.torbox_addon_token;
+      }
+      return next;
+    });
+    if (mode === "replace") {
+      db.profiles = incoming.profiles;
+      db.settings = incoming.settings;
+      db.plugins = incoming.plugins;
+      db.history = incoming.history;
+      if (hasMissing) db.missing_subtitle_events = incomingMissing;
+    } else {
+      for (const p of incoming.profiles) {
+        const i = db.profiles.findIndex((x) => x.user_profile_id.toUpperCase() === String(p.user_profile_id).toUpperCase());
+        if (i >= 0) db.profiles[i] = p;
+        else db.profiles.push(p);
+      }
+      for (const s of incoming.settings) {
+        const i = db.settings.findIndex((x) => x.user_profile_id.toUpperCase() === String(s.user_profile_id).toUpperCase());
+        if (i >= 0) db.settings[i] = s;
+        else db.settings.push(s);
+      }
+      for (const p of incoming.plugins) {
+        const i = db.plugins.findIndex((x) => x.id === p.id);
+        if (i >= 0) db.plugins[i] = p;
+        else db.plugins.push(p);
+      }
+      for (const h of incoming.history) {
+        const i = db.history.findIndex(
+          (x) => x.user_profile_id.toUpperCase() === String(h.user_profile_id).toUpperCase() && x.item_id === h.item_id,
+        );
+        if (i >= 0) db.history[i] = h;
+        else db.history.push(h);
+      }
+    }
+    if (mode !== "replace") {
+      if (!Array.isArray(db.missing_subtitle_events)) db.missing_subtitle_events = [];
+      for (const e of incomingMissing) {
+        const i = db.missing_subtitle_events.findIndex((x) => x.id === e.id);
+        if (i >= 0) db.missing_subtitle_events[i] = e;
+        else db.missing_subtitle_events.push(e);
+      }
+    }
+    db.missing_subtitle_events = (db.missing_subtitle_events ?? [])
+      .slice()
+      .sort((a, b) => (b.created_at || "").localeCompare(a.created_at || ""))
+      .slice(0, MAX_MISSING_SUBTITLE_EVENTS);
+    return {
+      missing_subtitle_events: db.missing_subtitle_events.length,
+      profiles: db.profiles.length,
+      settings: db.settings.length,
+      plugins: db.plugins.length,
+      history: db.history.length,
+    };
+  });
+
+  return json({ ok: true, mode, counts });
+}

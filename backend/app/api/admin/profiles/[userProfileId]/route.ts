@@ -1,0 +1,76 @@
+import { isAdmin } from "@/lib/auth";
+import { canonicalId, findProfile, historyFor, nowIso, pluginsFor, readDb, settingsFor, updateDb } from "@/lib/db";
+import { asBool, asString, json, options, pick, readJson } from "@/lib/http";
+import { publicHistory, publicPlugin, publicProfile, publicSettings } from "@/lib/serialize";
+import { applyWatchStatus } from "@/lib/watch-status";
+import { torboxStatus } from "@/lib/torbox-fallback";
+
+export const dynamic = "force-dynamic";
+
+export function OPTIONS() {
+  return options();
+}
+
+export async function GET(req: Request, ctx: { params: Promise<{ userProfileId: string }> }) {
+  if (!(await isAdmin(req))) return json({ error: "Unauthorized" }, 401);
+  const { userProfileId } = await ctx.params;
+  const db = await updateDb((current) => {
+    // Persist normalized watch_status / completed on stored history rows.
+    for (const h of current.history) applyWatchStatus(h);
+    return current;
+  });
+  const profile = findProfile(db, userProfileId);
+  if (!profile) return json({ error: "Profile not found" }, 404);
+  return json({
+    profile: publicProfile(profile),
+    settings: publicSettings(settingsFor(db, profile.user_profile_id)),
+    plugins: pluginsFor(db, profile.user_profile_id).map(publicPlugin),
+    history: historyFor(db, profile.user_profile_id).map(publicHistory),
+    torbox_fallback: torboxStatus(db, profile),
+  });
+}
+
+export async function PATCH(req: Request, ctx: { params: Promise<{ userProfileId: string }> }) {
+  if (!(await isAdmin(req))) return json({ error: "Unauthorized" }, 401);
+  const { userProfileId } = await ctx.params;
+  let body: Record<string, unknown> = {};
+  try {
+    const parsed = await readJson(req);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+  const result = await updateDb((db) => {
+    const profile = findProfile(db, userProfileId);
+    if (!profile) return null;
+    const name = pick<unknown>(body, "display_name", "displayName");
+    if (name !== undefined) profile.display_name = asString(name, profile.display_name);
+    const notes = pick<unknown>(body, "notes");
+    if (notes !== undefined) profile.notes = asString(notes);
+    const active = pick<unknown>(body, "is_active", "isActive");
+    if (active !== undefined) profile.is_active = asBool(active, profile.is_active);
+    const edits = pick<unknown>(body, "allow_user_plugin_edits", "allowUserPluginEdits");
+    if (edits !== undefined) profile.allow_user_plugin_edits = asBool(edits, profile.allow_user_plugin_edits);
+    profile.updated_at = nowIso();
+    return publicProfile(profile);
+  });
+  if (!result) return json({ error: "Profile not found" }, 404);
+  return json({ profile: result });
+}
+
+export async function DELETE(req: Request, ctx: { params: Promise<{ userProfileId: string }> }) {
+  if (!(await isAdmin(req))) return json({ error: "Unauthorized" }, 401);
+  const { userProfileId } = await ctx.params;
+  const id = canonicalId(userProfileId);
+  const removed = await updateDb((db) => {
+    const before = db.profiles.length;
+    db.profiles = db.profiles.filter((p) => p.user_profile_id.toUpperCase() !== id);
+    db.settings = db.settings.filter((p) => p.user_profile_id.toUpperCase() !== id);
+    db.plugins = db.plugins.filter((p) => p.user_profile_id.toUpperCase() !== id);
+    db.history = db.history.filter((p) => p.user_profile_id.toUpperCase() !== id);
+    db.missing_subtitle_events = (db.missing_subtitle_events ?? []).filter((e) => e.user_profile_id.toUpperCase() !== id);
+    return db.profiles.length !== before;
+  });
+  if (!removed) return json({ error: "Profile not found" }, 404);
+  return json({ ok: true });
+}

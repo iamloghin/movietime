@@ -1,0 +1,23 @@
+# Portable PostgreSQL for MovieTime.
+# The live Vercel deployment stores the same data as JSON in a private Blob store.
+# Use Admin Panel -> Backup & Migration -> Export SQL Dump, then load it here:
+#   docker compose up -d
+#   docker compose exec -T postgres psql -U movietime -d movietime < movietime-dump.sql
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: movietime-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: movietime
+      POSTGRES_PASSWORD: movietime
+      POSTGRES_DB: movietime
+    ports:
+      - "5432:5432"
+    volumes:
+      - movietime_pg:/var/lib/postgresql/data
+      - ./schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+
+volumes:
+  movietime_pg:
