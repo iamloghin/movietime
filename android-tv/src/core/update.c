@@ -27,17 +27,11 @@
 #define SB_APP_ID "tv.stremioorigin.app"
 #endif
 
-#ifndef SB_REPO
-#define SB_REPO "webos"            /* the platform's repository (tools/build.sh sets it per target) */
+#ifndef MOVIETIME_RELEASE
+#define MOVIETIME_RELEASE "v2026.12.29-2" /* embedded at build time: vYYYY.MM.DD-N */
 #endif
-#ifndef SB_PKG_SUFFIX
-#define SB_PKG_SUFFIX "_arm.ipk"   /* this build's own package kind: <appid>_<x.y.z><suffix> */
-#endif
-#ifndef SB_PKG_PREFIX
-#define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
-#endif
-#define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
-#define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
+#define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
+#define UPD_APK "movietime-androidtv.apk"
 typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
   char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
@@ -52,12 +46,13 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
+  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
   for (int i = 0; i < 2 && !U.cur[0]; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
     FILE *f = fopen(p, "rb"); if (!f) continue; char b[4096]; size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f);
     cJSON *j = cJSON_Parse(b); cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
-    if (cJSON_IsString(v) && v->valuestring) { snprintf(U.cur, sizeof U.cur, "%s", v->valuestring); snprintf(U.appinfo, sizeof U.appinfo, "%s", p); }
+    if (cJSON_IsString(v) && v->valuestring) snprintf(U.appinfo, sizeof U.appinfo, "%s", p); /* the running release is MOVIETIME_RELEASE */
     cJSON_Delete(j);
   }
   { char w[1200], sh[1200]; snprintf(w, sizeof w, "%s/relaunch.wait", plat_data_dir()); snprintf(sh, sizeof sh, "%s/relaunch.sh", plat_data_dir()); if (access(w, F_OK)) unlink(sh); } /* the script that opened the app again after its update: done once it stops waiting */
@@ -73,7 +68,19 @@ int update_state(void) { return U.state; }
 const char *update_msg(void) { return U.msg; }
 unsigned update_serial(void) { return U.serial; }
 
+static int rel_parts(const char *s, int *y, int *m, int *d, int *n) {
+  if (!s || !*s) return 0; if (*s == 'v' || *s == 'V') s++;
+  return sscanf(s, "%d.%d.%d-%d", y, m, d, n) == 4;
+}
 static int ver_cmp(const char *a, const char *b) {
+  int ay = 0, am = 0, ad = 0, an = 0, by = 0, bm = 0, bd = 0, bn = 0;
+  if (rel_parts(a, &ay, &am, &ad, &an) && rel_parts(b, &by, &bm, &bd, &bn)) {
+    if (ay != by) return ay > by ? 1 : -1;
+    if (am != bm) return am > bm ? 1 : -1;
+    if (ad != bd) return ad > bd ? 1 : -1;
+    if (an != bn) return an > bn ? 1 : -1;
+    return 0;
+  }
   for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
     if (x != y) return x > y ? 1 : -1;
     a = a ? strchr(a, '.') : NULL; if (a) a++; b = b ? strchr(b, '.') : NULL; if (b) b++; }
@@ -128,49 +135,35 @@ static void done(const Rel *best, int manual) {
   }
   changed();
 }
-static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel r; memset(&r, 0, sizeof r); int ok = 0; lastSt = st;
-  cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL; if (cJSON_IsObject(m)) reached = 1;
-  cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "version"), *u = cJSON_GetObjectItemCaseSensitive(m, "ipkUrl"), *h = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "ipkHash"), "sha256");
-  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && *v->valuestring && *u->valuestring && *h->valuestring) {
-    size_t ul = strlen(u->valuestring);
-    size_t sl = strlen(SB_PKG_SUFFIX);
-    if (ul > sl && !strcmp(u->valuestring + ul - sl, SB_PKG_SUFFIX)) { /* the listing may name another build under the same id: only this package's kind */
-      ok = 1; snprintf(r.ver, sizeof r.ver, "%s", v->valuestring); snprintf(r.url, sizeof r.url, "%s", u->valuestring); snprintf(r.sha, sizeof r.sha, "%s", h->valuestring);
-      cJSON *ns = cJSON_GetObjectItemCaseSensitive(m, "notes"), *x;
-      if (cJSON_IsArray(ns)) { cJSON_ArrayForEach(x, ns) if (r.nnotes < 5 && cJSON_IsString(x)) snprintf(r.notes[r.nnotes++], 256, "%s", x->valuestring); }
-      else { cJSON *rn = cJSON_GetObjectItemCaseSensitive(m, "releaseNotes"); r.nnotes = notes_from(cJSON_IsString(rn) ? rn->valuestring : NULL, r.notes); } }
-  }
-  cJSON_Delete(m);
-  done(ok ? &r : NULL, manual);
-}
 static int is_hex64(const char *s) { for (int i = 0; i < 64; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0; return !s[64]; }
+static void notes_plain(const char *md, Rel *r) {
+  r->nnotes = notes_from(md, r->notes);
+  if (r->nnotes || !md) return;
+  for (const char *l = md; *l && r->nnotes < 5; ) {
+    const char *e = strchr(l, '\n'); size_t len = e ? (size_t)(e - l) : strlen(l);
+    while (len && (l[0] == ' ' || l[0] == '\r' || l[0] == '\t')) { l++; len--; }
+    if (len) { if (len > 255) len = 255; memcpy(r->notes[r->nnotes], l, len); r->notes[r->nnotes][len] = 0; r->nnotes++; }
+    if (!e) break; l = e + 1;
+  }
+}
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud) {
   (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); lastSt = st;
-  cJSON *list = st == 200 ? cJSON_Parse((const char *)body) : NULL, *r, *a;
-  const char *pre = SB_PKG_PREFIX; size_t pl = strlen(pre);
-  cJSON *arr = cJSON_IsArray(list) ? list : NULL; reached = arr != NULL;
-  cJSON_ArrayForEach(r, arr) {
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) continue;
+  cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
+  reached = cJSON_IsObject(r);
+  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+    cJSON *tag = cJSON_GetObjectItemCaseSensitive(r, "tag_name"), *a;
+    const char *ver = cJSON_IsString(tag) ? tag->valuestring : "";
     cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
-      cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url");
-      if (!cJSON_IsString(nm) || !cJSON_IsString(dg) || !cJSON_IsString(du)) continue;
-      const char *n = nm->valuestring; int x, y, z, used = 0;
-      if (strncmp(n, pre, pl) || sscanf(n + pl, "%d.%d.%d%n", &x, &y, &z, &used) != 3 || strcmp(n + pl + used, SB_PKG_SUFFIX)) continue; /* ^<appid>_(\d+\.\d+\.\d+)<suffix>$ */
-      { const char *q = n + pl; for (int i = 0; i < used; i++) if (!((q[i] >= '0' && q[i] <= '9') || q[i] == '.')) used = -1; if (used < 0) continue; }
-      if (strncmp(dg->valuestring, "sha256:", 7) || !is_hex64(dg->valuestring + 7)) continue;
-      char ver[24]; snprintf(ver, sizeof ver, "%.*s", used, n + pl);
-      if (has && ver_cmp(ver, best.ver) <= 0) continue;
-      memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
-      cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
+      cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest");
+      if (!cJSON_IsString(nm) || !cJSON_IsString(du) || strcmp(nm->valuestring, UPD_APK)) continue;
+      has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring);
+      if (cJSON_IsString(dg) && !strncmp(dg->valuestring, "sha256:", 7) && is_hex64(dg->valuestring + 7)) snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
+      cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); notes_plain(cJSON_IsString(b) ? b->valuestring : NULL, &best);
+      break;
     }
   }
-  cJSON_Delete(list);
-#ifdef SB_ANDROIDTV
-  done(has ? &best : NULL, manual); (void)on_manifest; /* (Android TV: its releases only; the Homebrew manifest holds a webOS package) */
-#else
-  if (has) done(&best, manual); else { const char *mf = getenv("SB_UPD_MAN"); net_get_timeout(mf ? mf : UPD_MAN, 15000, on_manifest, ud); } /* (SB_UPD_MAN: development, another manifest) */
-#endif
+  cJSON_Delete(r);
+  done(has ? &best : NULL, manual);
 }
 void update_check(int manual) {
   read_current();

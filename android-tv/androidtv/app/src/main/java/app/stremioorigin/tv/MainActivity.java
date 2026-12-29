@@ -178,7 +178,7 @@ public class MainActivity extends SDLActivity {
         updCancel = false;
         if (Build.VERSION.SDK_INT >= 26 && !a.getPackageManager().canRequestPackageInstalls()) {
             askUrl = url; askSha = sha;
-            updateQ.add("{\"returnValue\":false,\"permission\":true,\"errorText\":" + q("Allow Stremio Origin in the list that opened, then come back: the update goes on by itself") + "}");
+            updateQ.add("{\"returnValue\":false,\"permission\":true,\"errorText\":" + q("Allow MovieTime in the list that opened, then come back: the update goes on by itself") + "}");
             log("[update] the leave to install apps is not given: its list opened");
             a.runOnUiThread(() -> openInstallList(a));
             return;
@@ -217,7 +217,7 @@ public class MainActivity extends SDLActivity {
                         int pct = total > 0 ? (int) (got * 100 / total) : -1; if (pct != lastPct && pct % 5 == 0) { lastPct = pct; updSay("Downloading…", pct); } }
                 }
                 StringBuilder hex = new StringBuilder(); for (byte x : md.digest()) hex.append(String.format(Locale.ROOT, "%02x", x));
-                if (!hex.toString().equalsIgnoreCase(sha)) { apk.delete(); updFail("The download does not match its checksum"); return; }
+                if (sha != null && sha.length() > 0 && !hex.toString().equalsIgnoreCase(sha)) { apk.delete(); updFail("The download does not match its checksum"); return; }
                 updSay("Installing…", -1);
                 install(a, apk);
             } catch (Throwable e) { updFail("The update failed: " + e.getMessage()); }

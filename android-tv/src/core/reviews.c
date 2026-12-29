@@ -5,6 +5,9 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "core/json.h"
+#include "core/reviews_parse.h"
+#include "core/mtsync.h"
+#include "core/ratings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,8 +135,33 @@ static void meta_in(Reviews *r, const cJSON *m) {
   else if (tmdb_has_key()) { char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id); Ask *a = ask_new(r, SRC_FIND); sent(r, tmdb_request(p, on_find, a), a); }
 }
 static void on_meta(cJSON *m, void *ud) { Ask *a = ud; Reviews *r = find(a->key); if (r) { r->pending--; if (m) meta_in(r, m); touched(r); } free(a); }
+static void on_backend(int st, const unsigned char *body, size_t len, void *ud) {
+  Ask *a = ud; Reviews *r = find(a->key);
+  if (r) {
+    r->pending--;
+    if (st == 200 && body) {
+      RpPack p;
+      if (reviews_parse_backend((const char *)body, len, &p)) {
+        if (p.trakt) { char s[12]; snprintf(s, sizeof s, "%d%%", (int)(p.rating * 10 + 0.5f)); tile(r, RK_TRAKT, "Trakt", s); score(r, RK_TRAKT, p.rating, p.votes, "Trakt");
+          if (p.hasDist) { memcpy(r->dist, p.dist, sizeof r->dist); r->hasDist = 1; } }
+        for (int i = 0; i < p.nc; i++) comment(r, p.c[i].from, p.c[i].user, p.c[i].text, p.c[i].score, p.c[i].likes, 0, p.c[i].spoiler, p.c[i].date);
+      }
+    } else fprintf(stderr, "[reviews] backend status %d\n", st);
+    touched(r);
+  }
+  free(a);
+}
 static void start(Reviews *r) {
   Who w; who_of(r, &w); r->asked = 1;
+  if (!w.s && sb_is_imdb(w.id)) { /* title page: the MovieTime backend, never TMDB or Trakt keys */
+    ratings_want(w.id);
+    char hdr[160]; mtsync_profile_header(hdr, sizeof hdr);
+    if (hdr[0]) {
+      char url[420]; snprintf(url, sizeof url, "%s/api/v1/reviews/%s/%s", mtsync_sync_url(), !strcmp(w.type, "series") ? "series" : "movie", w.id);
+      Ask *a = ask_new(r, SRC_TRATE); sent(r, net_get_hdr(url, hdr, on_backend, a), a);
+    }
+    touched(r); return;
+  }
   if (sb_is_imdb(w.id)) { if (!w.s) ask_wiki(r); ask_trakt(r); }
   cJSON *m = sb_meta_cached(w.type, w.id);
   if (m) meta_in(r, m); else { Ask *a = ask_new(r, SRC_META); r->pending++; sb_meta(w.type, w.id, on_meta, a); }

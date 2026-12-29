@@ -9,6 +9,7 @@
 #include "core/mtsync.h"
 #include "core/addons.h"
 #include "core/stremio.h"
+#include "core/i18n.h"
 #include "core/hit.h"
 #include "core/anim.h"
 #include "ui/gfx.h"
@@ -107,6 +108,7 @@ int nosubui_visible(void) {
 }
 
 int nosubui_open_p(void) { return ST.open; }
+void nosubui_hold(void) { if (ST.open && app_overlay != &scr) { if (!U.under) U.under = app_overlay; app_overlay = &scr; } }
 
 void nosubui_cancel(void) {
   if (ST.open) {
@@ -197,18 +199,21 @@ static void draw(void) {
   if (!nosubui_visible()) return;
   float a = U.in.v > 0.001f ? U.in.v : 1.0f; gfx_opacity_push(a);
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A((int)(160 * a)));
-  float h = 88 + 56 + 2 * (BH + 12) + 28;
-  float x = (SB_W - NW) / 2, y = (SB_H - h) / 2;
-  gfx_rrect(x, y, NW, h, 24, MT_BG);
-  gfx_ring(x, y, NW, h, 24, 2.0f, MT_GN);
-  text_draw("Vrei să continui fără subtitrare?", x + PX, y + 36, 32, 700, WHITE_A(255), 0, NW - 2 * PX, ALIGN_LEFT);
-  float yy = y + 108;
-  const char *lb[2] = { "Da, continuă", "Anulează" };
+  float nw = SB_W * 0.60f; if (nw > 1152) nw = 1152;
+  const char *title = T("Continue without subtitles?");
+  int lines = text_wrap_count(title, nw - 2 * PX, 3, 32, 700, 0); if (lines < 1) lines = 1;
+  float h = 36 + lines * 40 + 28 + 2 * (BH + 12) + 28;
+  float x = (SB_W - nw) / 2, y = (SB_H - h) / 2;
+  gfx_rrect(x, y, nw, h, 24, MT_BG);
+  gfx_ring(x, y, nw, h, 24, 2.0f, MT_GN);
+  text_draw_wrapped(title, x + PX, y + 36, nw - 2 * PX, 3, 32, 700, WHITE_A(255), 0, ALIGN_LEFT, 40);
+  float yy = y + 36 + lines * 40 + 28;
+  const char *lb[2] = { T("Yes, continue"), T("Cancel") };
   for (int i = 0; i < 2; i++) {
     int f = i == ST.focus;
-    gfx_rrect(x + PX, yy, NW - 2 * PX, BH, 16, f ? MT_GN : WHITE_A(18));
+    gfx_rrect(x + PX, yy, nw - 2 * PX, BH, 16, f ? MT_GN : WHITE_A(18));
     text_draw(lb[i], x + PX + 24, yy + 20, 28, f ? 700 : 600, f ? RGB(0x0f, 0x11, 0x15) : WHITE_A(240), 0, 0, ALIGN_LEFT);
-    hit_add(x + PX, yy, NW - 2 * PX, BH, NULL, btn_act, i, 0);
+    hit_add(x + PX, yy, nw - 2 * PX, BH, NULL, btn_act, i, 0);
     yy += BH + 12;
   }
   gfx_opacity_pop();
@@ -219,4 +224,5 @@ static Screen scr = { NULL, NULL, key, tick, draw, NULL, NULL, NULL, NULL, NULL 
 void nosubui_tick(void) {
   if ((ST.open || app_overlay == &scr) && !on_detail() && !player_open()) nosubui_cancel();
   else if (!ST.open && app_overlay == &scr) drop_overlay();
+  else if (ST.open) nosubui_hold();
 }

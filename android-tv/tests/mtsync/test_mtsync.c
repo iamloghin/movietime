@@ -49,6 +49,8 @@ void profiles_set_ask_at_start(int on) { (void)on; }
 void lib_invalidate(void) {}
 void sb_addons_replaced(void) {}
 void sb_forget_local(void) { ids[0] = 0; }
+void sb_meta_system_sync(void) {}
+void ratings_pref_apply(const char *csv) { (void)csv; }
 const char *prefsubs_at(int i) { return i == 0 ? "ron" : i == 1 ? "eng" : ""; }
 int prefsubs_only(void) { return 1; }
 int contsync_enabled(void) { return 1; }

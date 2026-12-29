@@ -64,6 +64,14 @@ int main(int argc, char **argv) {
     ok(strstr(src, "{ \"reduceAnim\", OO, 2, \"true\" }") != NULL, "Reduce animations is on by default");
     ok(strstr(src, "__support") == NULL && strstr(src, "Support the project") == NULL, "About has no support or donate row");
     ok(strstr(src, "\"__source\"") != NULL && strstr(src, "welcome_github_url()") != NULL, "About keeps the upstream source link");
+    ok(strstr(src, "Check for updates") != NULL && strstr(src, "Share logs") != NULL, "About keeps update check and Share logs");
+    ok(strstr(src, "Based on Stremio (GPL-3.0)") != NULL, "About keeps the GPL source line");
+    {       const char *ab = strstr(src, "static int about_opts(void)"); const char *ae = ab ? strstr(ab, "return n;\n}") : NULL;
+      char about[800]; about[0] = 0; if (ab && ae && (size_t)(ae - ab) < sizeof about) { memcpy(about, ab, (size_t)(ae - ab)); about[ae - ab] = 0; }
+      const char *cats = strstr(src, "Cat c[] = {"); const char *ce = cats ? strstr(cats, "};") : NULL;
+      ok(about[0] && !strstr(about, "__discord") && !strstr(about, "nerdStats") && !strstr(about, "crashReports") && strstr(about, "__check") && strstr(about, "__logs") && strstr(about, "__source"), "About rows are only update, logs and source");
+      ok(cats && ce && strstr(cats, "\"Rating sources\"") && strstr(cats, "\"Rating sources\"") < ce && !(strstr(cats, "\"Trakt\"") && strstr(cats, "\"Trakt\"") < ce), "Rating sources stay and Trakt account is hidden"); }
+    ok(strstr(src, "/secrets") == NULL && strstr(src, "Chei API") == NULL, "Settings does not call profile secrets");
     ok(strstr(src, "\"User profile ID\"") != NULL && strstr(src, "__mtid") != NULL, "Account shows the profile id");
     ok(strstr(src, "\"Display name\"") != NULL && strstr(src, "mtsync_set_display_name") != NULL, "Account edits the display name");
     ok(strstr(src, "\"__mtavatar\"") != NULL && strstr(src, "Remove avatar") != NULL, "Account has the avatar picker");

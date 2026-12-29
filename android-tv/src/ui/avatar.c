@@ -12,7 +12,9 @@ static const unsigned COL[AVATAR_N] = {
   0xe07a3d, 0x6b5b95, 0xd4a017, 0x4f8fbf, 0x8d5a3c, 0x6d7b8a, 0x3d3d3d, 0xc4842a, 0x3f9b57, 0x2c3e50, 0xc97b84, 0xa56b3c
 };
 
+int avatar_preset_count(void) { return AVATAR_N; }
 const char *avatar_preset_id(int i) { return i >= 0 && i < AVATAR_N ? IDS[i] : ""; }
+const char *avatar_preset_url(int i) { (void)i; return ""; }
 
 static int preset_index(const char *id) {
   if (!id) return -1;

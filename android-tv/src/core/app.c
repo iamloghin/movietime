@@ -1086,7 +1086,7 @@ static void key_core(int k, int down, int repeat) {
   if (down) keyHeld = repeat != 0;
   if (k == K_OK) okDown = down;
   if (player_open() && streams_over_player()) { if (down && !(k == K_OK && repeat)) streams_over_key(k); return; } /* a channel's streams over the picture: the sheet has the keys */
-  if (player_open() && nosubui_open_p() && app_overlay && app_overlay->key) { if (down && !(k == K_OK && repeat)) app_overlay->key(k); return; }
+  if (player_open() && nosubui_open_p()) { nosubui_hold(); if (down && !(k == K_OK && repeat) && app_overlay && app_overlay->key) app_overlay->key(k); return; }
   if (player_open()) { if (!(k == K_OK && repeat && down)) player_key(k, down); return; }
   if (!down) { if (k == K_OK) ok_up(); return; }
   /* the pointer appearing or hiding is the TV's own doing (it hides by itself, and shows when the remote is
@@ -1182,7 +1182,7 @@ void app_tick(float dt) {
     int q = po && !player_page_morphing(); if (q != wasQ) { wasQ = q; sound_quiet(q); } { extern int hub_on(void); sound_keep(hub_on() && !po); } } /* into the player: one faint sound, then the film has the audio alone (let go once a preview has grown: closing the sound device mid-move cost the TV a frame) */
   if (lateUp) castlink_tick(dt); search_link_tick(); /* (a phone drives the film too: before the app rests under it) */
   if (lateUp) player_tick(dt); if (lateUp && player_open()) cineui_cancel(); /* trailer chooser gone before / while the film plays */
-  if (player_open() && player_cover() >= 0.999f) { if (nosubui_open_p() && app_overlay && app_overlay->tick) app_overlay->tick(dt); return; } /* the app rests while the film plays (not while the player fades over it or away from it) */
+  if (player_open() && player_cover() >= 0.999f) { if (nosubui_open_p()) { nosubui_hold(); if (app_overlay && app_overlay->tick) app_overlay->tick(dt); } return; } /* the app rests while the film plays (not while the player fades over it or away from it) */
   if (screens[SCR] && screens[SCR]->tick) screens[SCR]->tick(dt);
   /* every overlay that has shown keeps ticking after it lets go (its closing motion plays out, and its state settles:
      frozen half-closed, the next opening was taken for a reopening mid-close and skipped its entrance) */
@@ -1356,7 +1356,7 @@ void app_draw(void) {
         int g = (int)(255 * pa + .5f); /* (its picture darkened in one pass: the same as black laid over it, one full-screen layer instead of two) */
         if (pgSnapOk) gfx_image(pgSnap.tex, 0, 0, SB_W, SB_H, 0, RGBA(g, g, g, 255), 0, 1, 1, 0);
         else { if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_rect(0, 0, SB_W, SB_H, BLACK_A(255 - g)); } }
-      else { if (pa < 0.999f) gfx_opacity_push(pa); if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_opacity_pop(); } } sx_layer(1); player_draw(); whos_player_badge(); streams_over_frame(app_dt()); if (nosubui_open_p() && app_overlay && app_overlay->draw) app_overlay->draw(); sx_layer(0); sx_flush(); toast_draw(); saver_draw(); return; }
+      else { if (pa < 0.999f) gfx_opacity_push(pa); if (pa > 0.003f) page_draw(); if (pa < 0.999f) gfx_opacity_pop(); } } sx_layer(1); player_draw(); whos_player_badge(); streams_over_frame(app_dt()); if (nosubui_open_p()) { nosubui_hold(); if (app_overlay && app_overlay->draw) app_overlay->draw(); } sx_layer(0); sx_flush(); toast_draw(); saver_draw(); return; }
   if (saver_covers()) { saver_draw(); return; } /* nothing under it is seen: not drawn */
   page_draw();
   sx_flush(); /* a logo or poster on its way from the last page */

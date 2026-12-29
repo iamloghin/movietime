@@ -137,11 +137,13 @@ static void draw(void) {
   float k1 = L.revealed ? ease_apply(EASE_OUT, inX) : 0;
   if (!L.done) {
     gfx_opacity_push(k1 < 0.004f ? 0.004f : k1); gfx_offset_push(0, 18 * (1 - k1));
-    static char icon[600]; if (!icon[0]) snprintf(icon, sizeof icon, "file://%s/icon.png", plat_asset_dir());
-    float asp; GLuint ic = img_get(icon, 160, 160, &asp); if (ic) gfx_image(ic, SB_W / 2 - 48, by - 20, 96, 96, 0, WHITE_A(255), 0, 0, 1, 1);
-    text_draw("MovieTime", SB_W / 2, by + 86, 46, 800, WHITE_A(255), -0.8f, 0, ALIGN_CENTER);
-    text_draw(T("Enter your User Profile ID"), SB_W / 2, by + 140, 26, 500, WHITE_A(200), 0, 0, ALIGN_CENTER);
-    float fW = 520, fx = SB_W / 2 - fW / 2, y = by + 190, lin = 18 * 2 + text_line_height(28);
+    static char icon[600]; if (!icon[0]) snprintf(icon, sizeof icon, "file://%s/logo.png", plat_asset_dir());
+    float asp; GLuint ic = img_get(icon, 220, 220, &asp); if (ic) { float lw = 120, lh = asp > 0 ? lw / asp : 120; if (lh > 120) { lh = 120; lw = lh * asp; } gfx_image(ic, SB_W / 2 - lw / 2, by - 150, lw, lh, 0, WHITE_A(255), 0, 0, 1, 1); }
+    text_draw("MovieTime", SB_W / 2, by - 20, 46, 800, WHITE_A(255), -0.8f, 0, ALIGN_CENTER);
+    text_draw(T("Invite-only access"), SB_W / 2, by + 36, 30, 800, WHITE_A(255), 0, 640, ALIGN_CENTER);
+    text_draw_wrapped(T("MovieTime is a private app. You need a profile ID from the administrator to use it."), SB_W / 2 - 320, by + 78, 640, 3, 24, 500, WHITE_A(210), 0, ALIGN_CENTER, 30);
+    text_draw(T("Enter your User Profile ID"), SB_W / 2, by + 176, 26, 500, WHITE_A(200), 0, 0, ALIGN_CENTER);
+    float fW = 520, fx = SB_W / 2 - fW / 2, y = by + 216, lin = 18 * 2 + text_line_height(28);
     { int foc = L.zone == 0; float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, 0, 0); lpill(fx + nx, y + ny, fW, lin, lin / 2, foc, 4);
       if (L.id[0]) text_draw(L.id, fx + 26 + nx, y + 18 + ny, 28, 700, WHITE_A(255), 1.2f, fW - 52, ALIGN_LEFT);

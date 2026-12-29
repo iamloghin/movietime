@@ -57,6 +57,8 @@ void mtsync_connect(const char *profileId, MtCb cb, void *ud);       /* initial 
 void mtsync_sync(int replaceHistory, MtCb cb, void *ud);             /* launch / resume / Sync Now */
 void mtsync_sync_force(void);                                       /* the next sync asks the server even if the kept bootstrap is fresh */
 void mtsync_set_display_name(const char *name, MtCb cb, void *ud);
+void mtsync_set_rating_sources(const char *csv, MtCb cb, void *ud);
+void mtsync_profile_header(char *out, size_t cap); /* "X-MovieTime-Profile: id", or empty when signed out */
 void mtsync_set_avatar_preset(const char *id, MtCb cb, void *ud);
 void mtsync_clear_avatar(MtCb cb, void *ud);
 void mtsync_push_settings(void);
