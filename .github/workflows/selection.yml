@@ -17,3 +17,7 @@ jobs:
           touch stubs/ui/gfx.h stubs/core/net.h stubs/screens/player.h
           gcc -g -fsanitize=address,undefined -I. -Istubs -Iandroid-phone/src -Iandroid-phone/third_party/cjson ci/selection.c android-phone/src/core/hit.c android-phone/third_party/cjson/cJSON.c -lm -o selection
           ./selection
+          mkdir -p baseline/shared
+          git show HEAD:ci/previous.h > baseline/shared/discover_cloud.h
+          gcc -g -fsanitize=address,undefined -Ibaseline -I. -Istubs -Iandroid-phone/src -Iandroid-phone/third_party/cjson ci/previous.c android-phone/src/core/hit.c android-phone/third_party/cjson/cJSON.c -lm -o previous
+          ./previous
