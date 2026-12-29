@@ -24,7 +24,33 @@ typedef struct {
   char name[120];
   int allow_plugin_edits; /* 0 unless the profile says otherwise */
   int disabled;
+  int avatar_present;     /* the profile object included avatar, even when it was null */
+  char avatar_kind[12];   /* "", "preset", "image" */
+  char avatar_id[24];     /* preset id */
 } MtProfile;
+
+/* Display name: trimmed, 1 to 32 characters, no control characters. out receives the trimmed name. */
+int mt_display_name_ok(const char *in, char *out, size_t cap);
+int mt_avatar_preset_ok(const char *id);
+int mt_avatar_preset_count(void);
+const char *mt_avatar_preset_id(int i);
+/* The profile's avatar object, or NULL when the key is absent. A JSON null is returned as a null item. */
+const cJSON *mt_profile_avatar(const cJSON *body);
+/* PATCH error text. Prefers the server's JSON error. 405 without one means the route is unavailable. */
+void mt_patch_message(int status, const unsigned char *body, size_t n, char *out, size_t cap);
+/* PATCH bodies. The caller owns the returned object. */
+cJSON *mt_patch_name_body(const char *name);
+cJSON *mt_patch_avatar_preset_body(const char *id);
+cJSON *mt_patch_avatar_image_body(const char *data_url);
+cJSON *mt_patch_avatar_clear_body(void);
+/* Image avatar data URL from a profile or PATCH reply, snake_case or camelCase. "" when absent. */
+const char *mt_avatar_data_url_of(const cJSON *body);
+/* Standard base64, with padding. Returns the written length, or 0. */
+size_t mt_b64_encode(const unsigned char *in, size_t n, char *out, size_t cap);
+size_t mt_b64_decode(const char *in, unsigned char *out, size_t cap);
+/* data:image/jpeg;base64,... for a JPEG that is already within the avatar limit. */
+int mt_avatar_data_url(const unsigned char *jpeg, size_t n, char *out, size_t cap);
+#define MT_AVATAR_MAX 153600 /* 150 KB */
 
 /* 1 when the body is a bootstrap object. profile, settings, plugins and history may be absent. */
 int mt_parse_bootstrap(const cJSON *body, MtProfile *profile, const cJSON **settings, const cJSON **plugins, const cJSON **history);

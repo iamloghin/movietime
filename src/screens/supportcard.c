@@ -69,7 +69,7 @@ void supportcard_choose(int i) { close_card(i == 1); } /* (the phone's sheet: 0 
 void supportcard_sheet_gone(void) { if (C.open && !C.closing) close_card(0); finish(); } /* (pulled down or tapped beside: as Maybe later) */
 #endif
 
-void supportcard_start(int autoReload) { supc_start(supc_store(), autoReload); if (getenv("SB_SUPPORTCARD")) C.forceAt = 3; } /* (development: SB_SUPPORTCARD=1, on Home after 3 s whatever is due) */
+void supportcard_start(int autoReload) { (void)autoReload; } /* private fork: the support card is not shown */
 int  supportcard_open(void) { return C.open; }
 /* fully in: its frosted picture of the page (solid, the whole screen) hides the page, which need not be drawn under it
    (on the TV the page under it cost ~19 ms a frame, the card 20 fps instead of 48) */
@@ -85,6 +85,7 @@ static void selftest(void) {
     fprintf(stderr, "[supcard-selftest] %s: the close fade drew %d frames; closed, it added %d hit areas\n", ok ? "passed" : "FAILED", fadeDraws, added); exit(ok ? 0 : 3); }
   else if (app_now() > 40) { fprintf(stderr, "[supcard-selftest] FAILED: the card did not show and close\n"); exit(3); } }
 void supportcard_tick(void) {
+  return; /* private fork: no support card, and no start counting */
   selftest();
   if (C.open && !C.closing && player_open()) { close_card(0); /* a film started under it (the card opened as Continue Watching was tapped): it goes, as Maybe later; over the player it could not be touched */
 #ifdef SB_PHONE

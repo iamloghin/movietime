@@ -297,7 +297,7 @@ static void coll_check(void) {
   int ix = coll_index(c, D.it.id); snprintf(CL.key, sizeof CL.key, "%s", key); snprintf(CL.name, sizeof CL.name, "%s", c->name[0] ? c->name : nm); CL.n = c->n; CL.ix = ix;
   if (ix >= 0) { char a[16], b[16]; snprintf(a, sizeof a, "%d", ix + 1); snprintf(b, sizeof b, "%d", c->n); snprintf(CL.line, sizeof CL.line, "%s \xc2\xb7 %s", T2("Part {n} of {m}", "n", a, "m", b), CL.name); } else snprintf(CL.line, sizeof CL.line, "%s", CL.name); }
 static void tick(float dt) { coll_check(); timer_tick(&D.in, dt); faces_tick(); cast_tick();
-  if (D.it.id[0]) { subpref_watch(D.it.type, play_vid()); if (!strcmp(D.it.type, "movie")) cinema_watch(D.it.type, D.it.id); }
+  if (D.it.id[0]) { subpref_watch(D.it.type, play_vid()); if (!strcmp(D.it.type, "movie")) cinema_detail_ask(D.it.id); }
   { static unsigned lv; unsigned lvNow = lib_version() + (tw_ver() * 2u + (unsigned)tw_on()) * 7919u; /* (Trakt's marks move it too) */ if (lv != lvNow) { lv = lvNow; if (D.ne && D.meta) { int *w = watched_map(); if (w) { free(D.watched); D.watched = w; } } } } } /* (watched marks follow the library: a film finished, the series caught up, earlier ones rewatched) */
 static void draw(void) { ph_fly_ready(&D.it);
   ph_drag(0, 0, SB_W, SB_H - INS_B - BAR_H, &D.v, 1); scroll_tick(&D.v);
@@ -322,11 +322,10 @@ static void draw(void) { ph_fly_ready(&D.it);
     tween_to(&ma, D.it.metaLine[0] || D.genres[0] ? 1 : 0, 0.35f, EASE_CSS_EASE); tween_tick(&ma, phDt); gfx_opacity_push(ma.v);
     if (D.it.metaLine[0]) meta_line_draw(&D.it, PAD, y, F_SMALL + 1, WHITE_A(215)); y += 36;
     if (D.genres[0]) text_draw(D.genres, PAD, y, F_SMALL, 500, WHITE_A(140), 0, SB_W - 2 * PAD, ALIGN_START); y += 36;
-    if (!strcmp(D.it.type, "movie") && D.meta) { time_t t0 = time(NULL); struct tm tm_; localtime_r(&t0, &tm_); int today = (tm_.tm_year + 1900) * 10000 + (tm_.tm_mon + 1) * 100 + tm_.tm_mday;
-      int st = cinema_status("movie", js_str(D.meta, "released", ""), js_str(D.meta, "dvdRelease", ""), atoi(js_str(D.meta, "year", js_str(D.meta, "releaseInfo", "0"))), today, cinema_digital_seen(D.it.id));
-      char badge[160]; cinema_badge(st, !strcmp(i18n_lang(), "ro"), js_str(D.meta, "dvdRelease", ""), today, badge, sizeof badge);
-      if (badge[0]) { float bw = text_width(badge, F_SMALL, 800, 0) + 28, bh = 44; if (bw > SB_W - 2 * PAD) bw = SB_W - 2 * PAD;
-        gfx_rrect(PAD, y, bw, bh, bh / 2, RGBA(180, 70, 40, 230)); text_draw(badge, PAD + 14, y + bh / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 800, WHITE_A(255), 0, bw - 28, ALIGN_START); y += bh + 12; } }
+    if (!strcmp(D.it.type, "movie")) { cinema_detail_ask(D.it.id); char badge[180]; cinema_release_label(D.it.id, !strcmp(i18n_lang(), "ro"), badge, sizeof badge);
+      if (badge[0]) { float maxw = SB_W - 2 * PAD, bw = text_width(badge, F_SMALL, 800, 0) + 28; if (bw > maxw) bw = maxw;
+        int nl = text_wrap_count(badge, bw - 28, 2, F_SMALL, 800, 0); if (nl < 1) nl = 1; float bh = nl > 1 ? 72 : 44;
+        gfx_rrect(PAD, y, bw, bh, 22, RGBA(180, 70, 40, 230)); text_draw_wrapped(badge, PAD + 14, y + (bh - nl * text_line_height(F_SMALL)) / 2.0f, bw - 28, 2, F_SMALL, 800, WHITE_A(255), 0, ALIGN_START, text_line_height(F_SMALL)); y += bh + 12; } }
     { static Tween fh; static unsigned fg2; int has = D.facts[0][0] || D.facts[1][0]; if (fg2 != D.gen) { fg2 = D.gen; tween_set(&fh, 40); } /* the line's room kept from the start; none after all: it closes softly */
       if (D.gotMeta) tween_to(&fh, has ? 40 : 0, 0.3f, EASE_WEB); tween_tick(&fh, phDt); if (!has) y += fh.v; }
     if (D.facts[0][0] || D.facts[1][0]) { float fx = PAD, is = F_SMALL + 4; /* the awards in gold, the country */

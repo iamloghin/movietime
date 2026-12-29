@@ -75,6 +75,14 @@ int mt_parse_bootstrap(const cJSON *body, MtProfile *profile, const cJSON **sett
     if (!allow) allow = cJSON_GetObjectItemCaseSensitive(p, "allowUserPluginEdits");
     profile->allow_plugin_edits = cJSON_IsTrue(allow) || (cJSON_IsString(allow) && allow->valuestring && !strcmp(allow->valuestring, "true"));
     profile->disabled = js_bool(p, "disabled", 0) || (cJSON_GetObjectItemCaseSensitive(p, "enabled") && !js_bool(p, "enabled", 1));
+    const cJSON *av = cJSON_GetObjectItemCaseSensitive(p, "avatar");
+    if (av) {
+      profile->avatar_present = 1;
+      if (cJSON_IsObject(av)) {
+        snprintf(profile->avatar_kind, sizeof profile->avatar_kind, "%s", pick_str(av, "kind", "type", ""));
+        snprintf(profile->avatar_id, sizeof profile->avatar_id, "%s", pick_str(av, "id", "preset", ""));
+      }
+    }
   }
   if (settings) {
     const cJSON *s = cJSON_GetObjectItemCaseSensitive(body, "settings");
@@ -1046,4 +1054,156 @@ int mt_foryou_title(const char *title) {
 const cJSON *mt_cinema_metas(const cJSON *body) {
   const cJSON *metas = js_arr(body, "metas");
   return metas;
+}
+
+static const char *const AVATAR_PRESETS[] = {
+  "fox", "owl", "cat", "robot", "bear", "panda", "frog", "lion", "penguin", "rabbit", "dog", "bird"
+};
+
+int mt_avatar_preset_count(void) { return (int)(sizeof AVATAR_PRESETS / sizeof AVATAR_PRESETS[0]); }
+const char *mt_avatar_preset_id(int i) { return i >= 0 && i < mt_avatar_preset_count() ? AVATAR_PRESETS[i] : ""; }
+int mt_avatar_preset_ok(const char *id) {
+  if (!id || !*id) return 0;
+  for (int i = 0; i < mt_avatar_preset_count(); i++) if (!strcmp(AVATAR_PRESETS[i], id)) return 1;
+  return 0;
+}
+
+static int u8_chars(const char *s) {
+  int n = 0;
+  for (const unsigned char *p = (const unsigned char *)s; *p; p++) if ((*p & 0xc0) != 0x80) n++;
+  return n;
+}
+
+int mt_display_name_ok(const char *in, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!in || !out || cap < 2) return 0;
+  while (*in && (unsigned char)*in <= 32) in++;
+  size_t n = strlen(in);
+  while (n && (unsigned char)in[n - 1] <= 32) n--;
+  if (!n || n >= cap) return 0;
+  memcpy(out, in, n); out[n] = 0;
+  for (const unsigned char *p = (const unsigned char *)out; *p; p++) if (*p < 32) return 0;
+  int chars = u8_chars(out);
+  return chars >= 1 && chars <= 32;
+}
+
+const cJSON *mt_profile_avatar(const cJSON *body) {
+  if (!cJSON_IsObject(body)) return NULL;
+  const cJSON *p = js_obj(body, "profile");
+  if (!p) p = body;
+  return cJSON_GetObjectItemCaseSensitive(p, "avatar");
+}
+
+void mt_patch_message(int status, const unsigned char *body, size_t n, char *out, size_t cap) {
+  if (!out || !cap) return;
+  out[0] = 0;
+  if (body && n) {
+    char *tmp = malloc(n + 1);
+    if (tmp) {
+      memcpy(tmp, body, n); tmp[n] = 0;
+      cJSON *j = cJSON_Parse(tmp);
+      free(tmp);
+      if (j) {
+        const char *msg = js_str(j, "error", NULL);
+        if (!msg || !*msg) msg = js_str(j, "message", NULL);
+        if (!msg || !*msg) msg = js_str(js_obj(j, "error"), "message", NULL);
+        if (msg && *msg) snprintf(out, cap, "%s", msg);
+        cJSON_Delete(j);
+      }
+    }
+  }
+  if (out[0]) return;
+  if (status == 405) snprintf(out, cap, "%s", "Profile update is not available yet");
+  else if (status == 404) snprintf(out, cap, "%s", "Profile not found");
+  else if (status == 413) snprintf(out, cap, "%s", "Image is larger than 150 KB");
+  else if (status == 400) snprintf(out, cap, "%s", "That profile change was rejected");
+  else snprintf(out, cap, "%s", mt_status_message(status));
+}
+
+cJSON *mt_patch_name_body(const char *name) {
+  cJSON *o = cJSON_CreateObject();
+  if (o) cJSON_AddStringToObject(o, "display_name", name ? name : "");
+  return o;
+}
+cJSON *mt_patch_avatar_preset_body(const char *id) {
+  cJSON *o = cJSON_CreateObject(), *av = cJSON_CreateObject();
+  if (!o || !av) { cJSON_Delete(o); cJSON_Delete(av); return NULL; }
+  cJSON_AddStringToObject(av, "kind", "preset");
+  cJSON_AddStringToObject(av, "id", id ? id : "");
+  cJSON_AddItemToObject(o, "avatar", av);
+  return o;
+}
+cJSON *mt_patch_avatar_image_body(const char *data_url) {
+  cJSON *o = cJSON_CreateObject(), *av = cJSON_CreateObject();
+  if (!o || !av) { cJSON_Delete(o); cJSON_Delete(av); return NULL; }
+  cJSON_AddStringToObject(av, "kind", "image");
+  cJSON_AddStringToObject(av, "data_url", data_url ? data_url : "");
+  cJSON_AddItemToObject(o, "avatar", av);
+  return o;
+}
+cJSON *mt_patch_avatar_clear_body(void) {
+  cJSON *o = cJSON_CreateObject();
+  if (o) cJSON_AddNullToObject(o, "avatar");
+  return o;
+}
+const char *mt_avatar_data_url_of(const cJSON *body) {
+  const cJSON *av = mt_profile_avatar(body);
+  if (!cJSON_IsObject(av)) return "";
+  return pick_str(av, "data_url", "dataUrl", "dataURL");
+}
+
+static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+size_t mt_b64_encode(const unsigned char *in, size_t n, char *out, size_t cap) {
+  size_t need = ((n + 2) / 3) * 4;
+  if (!out || cap <= need) return 0;
+  size_t o = 0;
+  for (size_t i = 0; i < n; i += 3) {
+    unsigned v = (unsigned)in[i] << 16;
+    if (i + 1 < n) v |= (unsigned)in[i + 1] << 8;
+    if (i + 2 < n) v |= in[i + 2];
+    out[o++] = B64[(v >> 18) & 63];
+    out[o++] = B64[(v >> 12) & 63];
+    out[o++] = i + 1 < n ? B64[(v >> 6) & 63] : '=';
+    out[o++] = i + 2 < n ? B64[v & 63] : '=';
+  }
+  out[o] = 0;
+  return o;
+}
+
+static int b64_val(unsigned char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+
+size_t mt_b64_decode(const char *in, unsigned char *out, size_t cap) {
+  if (!in || !out) return 0;
+  size_t o = 0;
+  int val = 0, bits = 0;
+  for (const unsigned char *p = (const unsigned char *)in; *p; p++) {
+    if (*p == '=' || *p == '\n' || *p == '\r') continue;
+    int v = b64_val(*p);
+    if (v < 0) return 0;
+    val = (val << 6) | v; bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (o >= cap) return 0;
+      out[o++] = (unsigned char)((val >> bits) & 255);
+    }
+  }
+  return o;
+}
+
+int mt_avatar_data_url(const unsigned char *jpeg, size_t n, char *out, size_t cap) {
+  if (!jpeg || n < 4 || n > MT_AVATAR_MAX || jpeg[0] != 0xff || jpeg[1] != 0xd8) return 0;
+  const char *pre = "data:image/jpeg;base64,";
+  size_t plen = strlen(pre);
+  if (!out || cap <= plen) return 0;
+  memcpy(out, pre, plen);
+  size_t wrote = mt_b64_encode(jpeg, n, out + plen, cap - plen);
+  return wrote ? 1 : 0;
 }

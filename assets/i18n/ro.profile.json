@@ -1,0 +1,19 @@
+{
+  "Avatar": "Avatar",
+  "Choose from gallery": "Alege din galerie",
+  "Remove avatar": "Elimină avatarul",
+  "Copied": "Copiat",
+  "Saved": "Salvat",
+  "Saving…": "Se salvează…",
+  "Photo": "Fotografie",
+  "None": "Niciunul",
+  "Name must be 1 to 32 characters": "Numele trebuie să aibă între 1 și 32 de caractere",
+  "Could not read that photo": "Fotografia nu a putut fi citită",
+  "Profile update is not available yet": "Actualizarea profilului nu este disponibilă încă",
+  "Profile not found": "Profilul nu a fost găsit",
+  "Image is larger than 150 KB": "Imaginea este mai mare de 150 KB",
+  "That profile change was rejected": "Modificarea profilului a fost respinsă",
+  "Source code": "Cod sursă",
+  "Upstream source and credits": "Sursa originală și creditele",
+  "Version, updates and logs": "Versiune, actualizări și jurnale"
+}

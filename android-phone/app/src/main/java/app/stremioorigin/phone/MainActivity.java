@@ -665,8 +665,33 @@ public class MainActivity extends SDLActivity {
     public static void pickFolder() { final MainActivity a = self; if (a == null) return; pickState = 1;
         a.runOnUiThread(() -> { try { a.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 7701); } catch (Throwable e) { pickState = 3; } }); }
     public static String folderTake() { int st = pickState; if (st == 2) { pickState = 0; return pickedDir; } if (st == 3) { pickState = 0; return "!"; } return ""; }
+    /* a profile photo: the system's picker, then a 256 px JPEG in the cache. No storage permission. */
+    static volatile String pickedPhoto; static volatile int photoState; /* 0 nothing, 1 picking, 2 done, 3 refused */
+    public static void pickPhoto() { final MainActivity a = self; if (a == null) return; photoState = 1;
+        a.runOnUiThread(() -> { try { Intent i = new Intent(Intent.ACTION_GET_CONTENT); i.setType("image/*"); i.addCategory(Intent.CATEGORY_OPENABLE); a.startActivityForResult(i, 7703); } catch (Throwable e) { photoState = 3; } }); }
+    public static String photoTake() { int st = photoState; if (st == 2) { photoState = 0; return pickedPhoto; } if (st == 3) { photoState = 0; return "!"; } if (st == 4) { photoState = 0; return "-"; } return ""; }
+    static String saveAvatar(Uri uri) {
+        try {
+            android.graphics.BitmapFactory.Options probe = new android.graphics.BitmapFactory.Options(); probe.inJustDecodeBounds = true;
+            try (InputStream in = self.getContentResolver().openInputStream(uri)) { android.graphics.BitmapFactory.decodeStream(in, null, probe); }
+            int sample = 1; int big = Math.max(probe.outWidth, probe.outHeight); while (big / sample > 1024) sample *= 2;
+            android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options(); opt.inSampleSize = sample;
+            android.graphics.Bitmap src; try (InputStream in = self.getContentResolver().openInputStream(uri)) { src = android.graphics.BitmapFactory.decodeStream(in, null, opt); }
+            if (src == null) return null;
+            int side = Math.min(src.getWidth(), src.getHeight()); int x = (src.getWidth() - side) / 2, y = (src.getHeight() - side) / 2;
+            android.graphics.Bitmap crop = android.graphics.Bitmap.createBitmap(src, x, y, side, side);
+            android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(crop, 256, 256, true);
+            byte[] jpeg = null;
+            for (int q = 80; q >= 40; q -= 10) { java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream(); scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, bos); jpeg = bos.toByteArray(); if (jpeg.length <= 150 * 1024) break; }
+            if (jpeg == null || jpeg.length > 150 * 1024) return null;
+            File out = new File(self.getCacheDir(), "avatar-pick.jpg"); try (FileOutputStream o = new FileOutputStream(out)) { o.write(jpeg); }
+            return out.getAbsolutePath();
+        } catch (Throwable e) { return null; }
+    }
     static boolean writable(String dir) { try { java.io.File d = new java.io.File(dir); d.mkdirs(); java.io.File t = new java.io.File(d, ".sbtest"); java.io.FileOutputStream o = new java.io.FileOutputStream(t); o.write(1); o.close(); t.delete(); return true; } catch (Throwable e) { return false; } }
     @Override protected void onActivityResult(int req, int res, Intent data) { super.onActivityResult(req, res, data);
+        if (req == 7703) { if (res != RESULT_OK || data == null || data.getData() == null) { photoState = 4; return; }
+            String path = saveAvatar(data.getData()); if (path == null) photoState = 3; else { pickedPhoto = path; photoState = 2; } return; }
         if (req != 7701) return; if (res != RESULT_OK || data == null || data.getData() == null) { pickState = 0; return; }
         String path = null; try { String id = android.provider.DocumentsContract.getTreeDocumentId(data.getData()); int c = id.indexOf(':'); String vol = c >= 0 ? id.substring(0, c) : id, rel = c >= 0 ? id.substring(c + 1) : "";
             String root = "primary".equalsIgnoreCase(vol) ? android.os.Environment.getExternalStorageDirectory().getAbsolutePath() : "/storage/" + vol; path = rel.isEmpty() ? root : root + "/" + rel; } catch (Throwable e) { }

@@ -38,6 +38,8 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "screens/whos.h"
 #include "core/movietime.h"
 #include "core/movietime_json.h"
+#include "core/movietime_avatar.h"
+#include "phone/avatar.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -202,7 +204,6 @@ static void addon_open(int i, int b) { (void)b; adSel = i; ph_sheet_open(&adShee
 static void check_act(int a, int b) { (void)a; (void)b; update_check(1); }
 static void install_act(int a, int b) { (void)a; (void)b; update_install(); } /* downloaded, its SHA-256 checked, handed to the system's installer */
 static void news_act(int a, int b) { (void)a; (void)b; void ph_whatsnew_show(void); ph_whatsnew_show(); }
-static void url_act(int a, int b) { (void)b; const char *u = a == 2 ? "https://discord.gg/SJEtyV3kW6" : a ? welcome_github_url() : welcome_support_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); }
 static void swatch_act(int i, int b) { (void)b; store_set("accent", i == 0 ? "logo" : i == 1 ? "adaptive" : ACCENT_KEYS[i - 2]); accent_apply(); }
 /* Share logs, as on the TV: the logs sealed (only the developer can open them) and left on the relay; the 4-letter
    code finds them. A sheet says so, shows the code (the same one for 10 minutes), and opens a new issue with it in */
@@ -552,18 +553,14 @@ static float main_list(float y) {
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
-      int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; y += head(y, T("Account and system")); grp(y, 4);
-      { const char *nm = mt_display_name(); nav_row(y, "st_user", TINT_GREEN, T("Account"), nm[0] ? nm : mt_profile_id(), P_ACCOUNT); y += RH; }
+      y += head(y, T("Account and system")); grp(y, 4);
+      { const char *nm = mt_display_name(); nav_row(y, "st_user", TINT_GREEN, T("Account"), nm[0] ? nm : mt_profile_id(), P_ACCOUNT); ph_avatar_draw(gx + 26, y + RH / 2 - 22, 44); y += RH; }
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
       { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
-      { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates, logs and support"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
+      { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates and logs"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
       y = grp_end();
-      { y += head(y, T("Support the project")); grp(y, 1 + sup + gh); /* under About, on the first page, with its own heading */
-        act_row(y, "discord", RGB(0x58, 0x65, 0xf2), T("Join our Discord"), NULL, url_act, 2); y += RH;
-        if (sup) { act_row(y, "ph_heart", TINT_PINK, T("Support on Ko-fi"), NULL, url_act, 0); y += RH; }
-        if (gh) { act_row(y, "ph_star", TINT_GOLD, T("Star on GitHub"), NULL, url_act, 1); y += RH; } y = grp_end(); }
       /* the account at the foot: the address, and on its right the way out (or in) */
-      { grp(y, 1); const char *em = mt_active() ? (mt_display_name()[0] ? mt_display_name() : mt_profile_id()) : T("Not signed in"); float x = gx + 26; icon_draw("st_user", x, y + RH / 2 - 22, 44, WHITE_A(215));
+      { grp(y, 1); const char *em = mt_active() ? (mt_display_name()[0] ? mt_display_name() : mt_profile_id()) : T("Not signed in"); float x = gx + 26; ph_avatar_draw(x, y + RH / 2 - 22, 44);
         text_draw(em, x + 70, y + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 700, TXT, 0, gw - 26 - 80 - 110, ALIGN_START);
         float bx = gx + gw - 26 - 34, by = y + RH / 2, pk = press_k(bx - 40, by - 40, 80, 80); gfx_circle(bx, by, 34, in ? col_alpha(RGB(0xe5, 0x48, 0x48) | 0xff000000u, 0.2f + 0.2f * pk) : col_alpha(ACC, 0.35f + 0.2f * pk));
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
@@ -594,6 +591,62 @@ static float trakt_page(float y) { int st = scrobble_state();
     if (rows) { sw_row(y, T("Trakt rows on Home"), NULL, "traktRows", 1); y += RH; }
     act_row(y, NULL, 0, T("Disconnect Trakt"), NULL, tk_off, 0); return grp_end(); }
   grp(y, 1); act_row(y, "trakt", RGB(0x64, 0x38, 0xd0), st == TRAKT_RELINK ? T("Connect Trakt again") : T("Connect Trakt"), NULL, tk_link, 0); return grp_end(); }
+/* ---- profile: the id is read-only, the display name and avatar are edited here ---- */
+void pplat_pick_photo(void); int pplat_photo_take(char *out, size_t cap);
+static struct { TEd ed; char name[80]; char err[200]; int saving, picking, naming; } PF;
+static void pf_done(int ok, const char *err, void *ud) { (void)ud; PF.saving = 0;
+  if (ok) { PF.err[0] = 0; ph_sheet_close(); toast(T("Saved"), 1600, NULL); }
+  else snprintf(PF.err, sizeof PF.err, "%s", err && *err ? err : "Could not reach the sync server. Try again."); }
+static void id_copy(int a, int b) { (void)a; (void)b; const char *id = mt_profile_id(); if (!id[0]) return; SDL_SetClipboardText(id); toast(T("Copied"), 1400, NULL); }
+static void name_save(int a, int b) { (void)a; (void)b; if (PF.saving) return; char clean[80];
+  if (!mt_display_name_ok(PF.name, clean, sizeof clean)) { snprintf(PF.err, sizeof PF.err, "%s", T("Name must be 1 to 32 characters")); return; }
+  PF.saving = 1; PF.err[0] = 0; mt_set_display_name(clean, pf_done, NULL); }
+static void name_cancel(int a, int b) { (void)a; (void)b; if (!PF.saving) ph_sheet_close(); }
+static void name_focus(int a, int b) { (void)a; (void)b; phone_keyboard(1); }
+static int name_key(int k) { if (k == K_BACK) { if (PF.name[0]) { ted_backspace(&PF.ed); return 1; } return 0; } if (k == K_OK) { name_save(0, 0); return 1; } return ted_key(&PF.ed, k); }
+static void name_gone(void) { phone_keyboard(0); PF.saving = 0; PF.naming = 0; }
+static void name_draw(float a) { float h = 460 + INS_B, y = sheet_panel(h, a);
+  text_draw(T("Display name"), PAD, y + 46, F_H2, 800, TXT, -0.2f, 0, ALIGN_START);
+  gfx_rrect(PAD, y + 110, SB_W - 2 * PAD, 88, 22, WHITE_A(16));
+  if (ted_field(&PF.ed, PAD + 24, y + 110, SB_W - 2 * PAD - 48, 88, F_BODY + 2, 600, TXT, T("Display name"), WHITE_A(110), 1, 0)) name_focus(0, 0);
+  if (PF.err[0]) text_draw_wrapped(T(PF.err), PAD, y + 214, SB_W - 2 * PAD, 3, F_SMALL, 500, RGB(0xf0, 0x7a, 0x7a), 0, ALIGN_START, 28);
+  button(PAD, y + 300, SB_W - 2 * PAD, 80, NULL, PF.saving ? T("Saving…") : T("Save"), 1, name_save, 0, 0);
+  button(PAD, y + 392, SB_W - 2 * PAD, 72, NULL, T("Cancel"), 0, name_cancel, 0, 0); }
+static const PhSheet nameSheet = { name_draw, name_key, name_gone };
+static void name_open(int a, int b) { (void)a; (void)b; memset(&PF.ed, 0, sizeof PF.ed); snprintf(PF.name, sizeof PF.name, "%s", mt_display_name()); PF.err[0] = 0; PF.saving = 0;
+  PF.ed.s = PF.name; PF.ed.cap = sizeof PF.name; PF.ed.kind = TED_NAME; PF.ed.maxCh = 32; ted_reset(&PF.ed); PF.naming = 1; ph_sheet_open(&nameSheet); phone_keyboard(1); }
+static void av_done(int ok, const char *err, void *ud) { (void)ud; PF.saving = 0;
+  if (ok) { PF.err[0] = 0; ph_sheet_close(); toast(T("Saved"), 1600, NULL); }
+  else { snprintf(PF.err, sizeof PF.err, "%s", err && *err ? err : "Could not reach the sync server. Try again."); toast(T(PF.err), 2600, NULL); } }
+static void av_preset(int i, int b) { (void)b; if (PF.saving || i < 0 || i >= mt_avatar_preset_count()) return; PF.saving = 1; mt_set_avatar_preset(mt_avatar_preset_id(i), av_done, NULL); }
+static void av_gallery(int a, int b) { (void)a; (void)b; if (PF.saving) return; PF.picking = 1; pplat_pick_photo(); }
+static void av_clear(int a, int b) { (void)a; (void)b; if (PF.saving) return; PF.saving = 1; mt_clear_avatar(av_done, NULL); }
+static void av_draw(float a) { float h = 860 + INS_B, y = sheet_panel(h, a);
+  text_draw(T("Avatar"), PAD, y + 42, F_H2, 800, TXT, -0.2f, 0, ALIGN_START);
+  int n = mt_avatar_preset_count(), cols = 4; float d = 112, gap = 18, grid = cols * d + (cols - 1) * gap, x0 = (SB_W - grid) / 2;
+  for (int i = 0; i < n; i++) { float xx = x0 + (i % cols) * (d + gap), yy = y + 100 + (i / cols) * (d + gap);
+    int on = !strcmp(mt_avatar_kind(), "preset") && !strcmp(mt_avatar_id(), mt_avatar_preset_id(i));
+    ph_avatar_preset_draw(mt_avatar_preset_id(i), xx, yy, d); if (on) gfx_ring(xx - 6, yy - 6, d + 12, d + 12, (d + 12) / 2, 3, WHITE_A(230));
+    hit_act(xx, yy, d, d, av_preset, i, 0); }
+  float by = y + 100 + 3 * (d + gap) + 8;
+  button(PAD, by, SB_W - 2 * PAD, 80, NULL, T("Choose from gallery"), 1, av_gallery, 0, 0);
+  button(PAD, by + 96, SB_W - 2 * PAD, 72, NULL, T("Remove avatar"), 0, av_clear, 0, 0); }
+static const PhSheet avSheet = { av_draw, NULL, NULL };
+static void av_open(int a, int b) { (void)a; (void)b; PF.err[0] = 0; PF.saving = 0; ph_sheet_open(&avSheet); }
+static void photo_poll(void) { if (!PF.picking) return; char path[700]; int r = pplat_photo_take(path, sizeof path); if (!r) return; PF.picking = 0;
+  if (r == -2) return; if (r < 0) { toast(T("Could not read that photo"), 2200, NULL); return; }
+  FILE *f = fopen(path, "rb"); if (!f) { toast(T("Could not read that photo"), 2200, NULL); return; }
+  fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET);
+  if (n <= 0 || n > 12 * 1024 * 1024) { fclose(f); toast(T("Could not read that photo"), 2200, NULL); return; }
+  unsigned char *raw = malloc((size_t)n); size_t got = raw ? fread(raw, 1, (size_t)n, f) : 0; fclose(f);
+  size_t jn = 0; unsigned char *jpg = raw && got ? mt_avatar_jpeg_file(raw, got, &jn) : NULL; free(raw);
+  if (!jpg || jn > MT_AVATAR_MAX) { free(jpg); toast(T("Could not read that photo"), 2200, NULL); return; }
+  PF.saving = 1; mt_set_avatar_jpeg(jpg, jn, av_done, NULL); free(jpg); }
+static void prof_value_row(float y, const char *icon, const char *label, const char *value, HitFn act) {
+  rowSubOk = 1; row_base(y, icon, TINT_GREEN, label, value && value[0] ? value : "—", RH);
+  if (act) { icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, act, 0, 0); } }
+static void src_act(int a, int b) { (void)a; (void)b; const char *u = welcome_github_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); }
+
 static float page_body(int pg, float y, const char **titleOut) { const char *title = *titleOut;
   switch (pg) {
     case P_MAIN: y = main_list(y);
@@ -711,9 +764,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
       if (keyRow) y = gTop + gH + 30; break; }
     case P_ACCOUNT: { title = T("Account");
-      grp(y, 2); row_base(y, "st_user", TINT_GREEN, T("User Profile ID"), mt_profile_id(), RH); y += RH;
-      row_base(y, NULL, 0, T("Display name"), mt_display_name()[0] ? mt_display_name() : "—", RH); y = grp_end();
-      grp(y, 1); row_base(y, NULL, 0, T("Sync Server URL"), mt_base_url(), RH); y = grp_end();
+      grp(y, 3); prof_value_row(y, "st_user", T("User Profile ID"), mt_profile_id(), id_copy); y += RH;
+      prof_value_row(y, NULL, T("Display name"), mt_display_name(), name_open); y += RH;
+      rowSubOk = 1; row_base(y, NULL, 0, T("Avatar"), !strcmp(mt_avatar_kind(), "preset") ? mt_avatar_id() : !strcmp(mt_avatar_kind(), "image") ? T("Photo") : T("None"), RH);
+      ph_avatar_draw(gx + gw - 26 - 32 - 56, y + RH / 2 - 24, 48); icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, av_open, 0, 0); y = grp_end();
+      grp(y, 1); rowSubOk = 1; row_base(y, NULL, 0, T("Sync Server URL"), mt_base_url(), RH); y = grp_end();
       grp(y, 2); act_row(y, "st_addon", TINT_GREEN, S.syncing ? T("Syncing…") : T("Sync Now"), T("Refresh plugins, settings and watch history"), sync_act, 0); y += RH;
       act_row(y, "st_out", TINT_RED, T("Change Profile ID / Sign Out"), T("Disconnect this profile and enter a different ID"), logout_act, 0); y = grp_end();
       break; }
@@ -735,6 +790,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       act_row(y, "st_update", TINT_BLUE, T("Check for updates"), st == UPD_CHECKING ? T("Checking for updates…") : st == UPD_ERROR ? T("Could not check for updates") : av ? T1("Version {v} is available", "v", av) : st == UPD_NONE ? T("You have the latest version") : "", check_act, 0); y += RH;
       act_row(y, "st_new", TINT_PURPLE, T("What\xe2\x80\x99s new"), T1("Version {v}", "v", update_current()), news_act, 0); y += RH;
       act_row(y, "st_logs", TINT_GREY, T("Share logs"), S.code[0] ? T1("Code {c}: give it with what happened", "c", S.code) : T("Share the code and describe the issue"), logs_act, 0); if (cr) { y += RH; sw_row(y, T("Send crash and device reports"), NULL, "crashReports", 1); } y = grp_end(); /* (one switch, on unless switched off: crash reports and the device reports, the owner, 2026-12-01) */ /* (a build that can send them: only after a crash, sealed, kept 30 days) */
+      grp(y, 1); act_row(y, "ph_star", TINT_GOLD, T("Source code"), T("Upstream source and credits"), src_act, 0); y = grp_end();
       { /* the fine print, in short points: what it is, what it is not, TMDB's credit (their logo and their words) */
         static const char *PTS[] = { "Unofficial client for Stremio addons. Stremio is a trademark of its owner; this app is not affiliated with it.",
           "This product uses the TMDB API but is not endorsed or certified by TMDB",
@@ -745,7 +801,12 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       break; }
   }  *titleOut = title; return y; }
 static Scroll sb; static int sbWas, sbGo, sbLanded; static float sbX; /* sb: a swipe back on a sub-page (its pos goes negative as the finger moves right); Back runs the same slide */
+static void s_text(const char *u) { if (!PF.naming || !ph_sheet_on() || !u) return;
+  for (const char *p = u; *p; ) { int l = 1; unsigned char c = (unsigned char)*p; if (c >= 0xf0) l = 4; else if (c >= 0xe0) l = 3; else if (c >= 0xc0) l = 2; if (c < 0x20) { p += l; continue; }
+    int n = 0; for (const unsigned char *q = (const unsigned char *)PF.name; *q; q++) if ((*q & 0xc0) != 0x80) n++;
+    if (n >= 32) break; char one[8]; memcpy(one, p, (size_t)l); one[l] = 0; ted_insert(&PF.ed, one); p += l; } }
 static void s_draw(void) {
+  photo_poll();
   nsw = nch = 0; Scroll *v = &S.v[S.page]; ph_drag(0, 0, SB_W, SB_H - INS_B - BAR_H, v, 1); scroll_tick(v);
   /* a sub-page comes in from the right, the list goes back to the left */
   if (S.page != P_MAIN && !sbGo) { ph_drag(0, INS_T, SB_W, SB_H - INS_T - INS_B - BAR_H, &sb, 0); sb.free = 1; sb.max = 0; } /* (opened from elsewhere: the same slide, that page under it) */
@@ -776,7 +837,7 @@ static int s_key(int k) { if (k == K_BACK) { if (ph_sheet_on()) return 0; if (di
 static void phSet_out(float k) { phone_out(s_draw, k); }
 static void s_leave(void) { direct = 0; }
 int ph_settings_direct(void) { return direct; }
-Screen phSet = { s_enter, s_leave, s_key, NULL, s_draw, NULL, NULL, NULL, NULL, phSet_out };
+Screen phSet = { s_enter, s_leave, s_key, NULL, s_draw, NULL, NULL, s_text, NULL, phSet_out };
 void ph_settings_arrange_from_home(const char *title) { arOpenPress = ph_last_press(); snprintf(arWant, sizeof arWant, "%s", title ? title : ""); phSettingsPage = P_ROWS; dscP = &phHome; dscId = SCR_HOME; arMode = 1; arSeen = app_now() + 1; pplat_haptic_k(HK_PICK, 0.9f); app_go(SCR_SET, NULL, 0); }
 void ph_settings_open_about(void) { app_go(SCR_SET, NULL, 0); S.page = P_ABOUT; }
 void ph_settings_open_rows(void) { app_go(SCR_SET, NULL, 0); S.page = P_ROWS; if (getenv("SB_ROWS_MODE")) { arMode = 1; arSeen = app_now() + 5; } } /* (development: SB_OPEN=rows, SB_ROWS_MODE=1 in arrange mode) */
