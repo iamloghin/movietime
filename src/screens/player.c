@@ -2080,7 +2080,7 @@ static void back(void) {
 static void ss_exit(void) { P.ssOn = 0; P.lastAct = now_(); }
 static void try_next(void);
 static void miss_close_yes(void) { mt_sub_remember(P.id); MS.open = 0; if (paused()) play_on(); }
-static void miss_close_no(void) { MS.open = 0; close_player(0, 0); }
+static void miss_close_no(void) { MS.open = 0; if (paused()) play_on(); }
 static int miss_key(int k) {
   if (!MS.open) return 0;
   if (k == K_LEFT || k == K_RIGHT) { MS.sel = MS.sel ? 0 : 1; return 1; }
@@ -2091,12 +2091,16 @@ static int miss_key(int k) {
 static void miss_draw(void) {
   if (!MS.open) return;
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A(160));
-  float w = 820, h = 280, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
+  const char *title = T("Vrei să continui fără subtitrare?");
+  float w = SB_W * 0.56f; if (w > 1080) w = 1080;
+  int lines = text_wrap_count(title, w - 80, 3, 34, 700, 0); if (lines < 1) lines = 1;
+  float h = 56 + lines * 42 + 36 + 68 + 40, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
   gfx_rrect(x, y, w, h, 28, RGBA(18, 20, 26, 240)); gfx_ring(x, y, w, h, 28, 1.5f, WHITE_A(40));
-  text_draw("Vrei să continui fără subtitrare?", SB_W / 2, y + 48, 34, 700, WHITE_A(255), 0, w - 60, ALIGN_CENTER);
-  const char *lb[2] = { "Da, continuă", "Anulează" };
+  text_draw_wrapped(title, SB_W / 2, y + 40, w - 80, 3, 34, 700, WHITE_A(255), 0, ALIGN_CENTER, 42);
+  const char *lb[2] = { T("Da, continuă"), T("Anulează") };
+  float by = y + h - 40 - 68;
   for (int i = 0; i < 2; i++) {
-    float bw = 280, bh = 68, bx = SB_W / 2 + (i ? 20 : -bw - 20), by = y + 160;
+    float bw = 280, bh = 68, bx = SB_W / 2 + (i ? 20 : -bw - 20);
     if (MS.sel == i) lglass_accent(bx, by, bw, bh, bh / 2, 1); else { gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A(22)); gfx_ring(bx, by, bw, bh, bh / 2, 1, WHITE_A(40)); }
     text_draw(lb[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, MS.sel == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER);
   }

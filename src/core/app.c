@@ -923,7 +923,9 @@ void app_open_item(const Item *it) {
        a series only with its episode known, else the title page as before */
     if (best_on() && it->videoId[0] && (strcmp(it->type, "series") || strcmp(it->videoId, it->id))) {
       fprintf(stderr, "[app] Continue Watching: no stream kept for %s on this TV, the best one\n", it->videoId); player_choose_best(it->type, it->id, it->videoId); return; } }
-  DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.openStreams = it->cw && it->newEp && it->videoId[0]; app_go(SCR_DETAIL, &p, 0); /* a new episode: its streams at once */
+  DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.openStreams = it->cw && it->newEp && it->videoId[0];
+  p.fromCinema = (SCR == SCR_HOME && board_from_cinema());
+  app_go(SCR_DETAIL, &p, 0); /* a new episode: its streams at once */
 }
 /* whether OK on this card goes straight to playing (as app_open_item does it): a channel (not All channels); a Continue
    Watching card with its stream kept on this TV, or with best stream on and its episode known. Worked out again only when
@@ -948,8 +950,8 @@ static int home_play_key(const Item *it) {
   if (strcmp(it->type, "series")) { fprintf(stderr, "[app] Play from Home: %s, the best stream\n", it->id); player_choose_best(it->type, it->id, it->id); return 1; }
   const cJSON *st = js_obj(lib_get(it->id), "state"); const char *v = st && js_num(st, "timeOffset", 0) > 0 ? js_str(st, "video_id", "") : "";
   if (v[0] && strcmp(v, it->id)) { fprintf(stderr, "[app] Play from Home: %s at %s, the best stream\n", it->id, v); player_choose_best(it->type, it->id, v); return 1; }
-  DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.playNow = 1; app_go(SCR_DETAIL, &p, 0); return 1; }
-static void home_hold_page(const Item *it) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); }
+  DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.playNow = 1; p.fromCinema = (SCR == SCR_HOME && board_from_cinema()); app_go(SCR_DETAIL, &p, 0); return 1; }
+static void home_hold_page(const Item *it) { DetailParams p; memset(&p, 0, sizeof p); p.it = *it; p.fromCinema = (SCR == SCR_HOME && board_from_cinema()); app_go(SCR_DETAIL, &p, 0); }
 /* long-press OK on any card opens its menu; a short tap does its normal action */
 #define HOLD_MS 550
 static struct { int down, menu; Item item; double at; int has; Screen *ov; } okHold; /* ov: held on an overlay's card (All channels) */ static int menuGuard;

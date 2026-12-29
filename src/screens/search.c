@@ -21,6 +21,8 @@
 #include "core/app.h"
 #include "core/json.h"
 #include "core/stremio.h"
+#include "core/mtratings.h"
+#include "platform/plat.h"
 #include "screens/player.h"
 #include <strings.h>
 #include <math.h>
@@ -284,6 +286,9 @@ static void tick(float dt) {
   float x, y, w; key_rect(key_at(S.kr, S.kc), &x, &y, &w);
   if (!S.kfShown) { tween_set(&S.kfx, x); tween_set(&S.kfy, y); tween_set(&S.kfw, w); S.kfShown = 1; } else { tween_to(&S.kfx, x, 0.14f, EASE_OUT); tween_to(&S.kfy, y, 0.14f, EASE_OUT); tween_to(&S.kfw, w, 0.14f, EASE_OUT); }
   int row = S.ri / SGC; tween_to(&S.gridY, -(row > 1 ? (row - 1) * SROWH : 0), 0.3f, EASE_OUT);
+  if (fabsf(S.gridY.v - S.gridY.to) > 0.4f) mt_ratings_scroll();
+  { int i0 = S.ri > SGC ? S.ri - SGC : 0, i1 = S.ri + SGC * 3; if (i1 > S.items.n) i1 = S.items.n;
+    for (int i = i0; i < i1; i++) mt_ratings_note(S.items.items[i].id); }
   if (act && S.zone == 2 && S.ri < S.items.n) { float gx = (app_rtl() ? SB_W - RIGHT_X - 236 - (S.ri % SGC) * 272 : RIGHT_X + (S.ri % SGC) * 272), gy = row * SPITCH; ring_to(&S.ring, gx, gy, 0); } else ring_hide(&S.ring);
 }
 static void ptr_off(void) { if (topNav.active) topNav.active = 0; }
@@ -356,6 +361,7 @@ static void draw(void) {
   GLuint tex[SMAX]; const char *srcs[SMAX];
   for (int i = 0; i < S.items.n && i < SMAX; i++) { const Item *it = &S.items.items[i]; const TmdbLoc *L = is_coll(it) || is_lnk(it) ? NULL : tmdb_loc(it->type, it->id, 1); /* translated poster and name, in place when they land */
     srcs[i] = is_lnk(it) ? "" : L && L->poster && L->poster[0] ? L->poster : S.pu[i]; tex[i] = srcs[i][0] ? img_get_shaped(srcs[i], 236, 354, 16, 0) : 0;
+    if (!tex[i] && srcs[i][0] && img_shaped_failed(srcs[i], 236, 354, 16, 0)) { char fb[512]; const char *alt = mt_poster_fallback(srcs[i], fb, sizeof fb); if (alt && *alt) { snprintf(S.pu[i], sizeof S.pu[i], "%s", alt); srcs[i] = S.pu[i]; tex[i] = img_get_shaped(srcs[i], 236, 354, 16, 0); } }
     int in = tex[i] || !srcs[i][0] || img_shaped_failed(srcs[i], 236, 354, 16, 0);
     if (!S.cs[i].revealAt && in) { double prev = i ? S.cs[i - 1].revealAt : 0; if (!i || prev > 0 || now - S.swapAt > 1.2) S.cs[i].revealAt = fmax(fmax(now, S.born[i]), prev + 0.05); } }
   for (int g = 0; g < S.ngh; g++) { float ga = 1 - (float)((now - S.gh[g].goneAt) / 0.18); if (ga <= 0) continue; /* (leaving: a short fade where it was) */
@@ -375,6 +381,7 @@ static void draw(void) {
     else if (gone && ra > 0) card_standin(it, x, y, 236, 354, 16, 0, is_coll(it) ? 44 : 0); /* (a collection: its tag stays clear) */
     else if (ra < 1 && !is_lnk(it)) { if (gone) ph_surface(x, y, 236, 354, 16); else ph_picture(0, x, y, 236, 354, 16, WHITE_A(255)); } /* (its turn not come: the waiting surface) */
     if (ra > 0 && tex[i]) { if (ra < 1) gfx_opacity_push(ra); ph_picture(tex[i], x, y, 236, 354, 16, WHITE_A(255)); if (ra < 1) gfx_opacity_pop(); }
+    if (!is_lnk(it) && !is_coll(it)) mt_ratings_draw_bar(it->id, x, y, 236, 354);
     if (is_coll(it)) { const char *tg = T("Collection"); float fs = 18, tw = text_width(tg, fs, 700, 0.2f), h = 32, w = 12 + 8 + 8 + tw + 12, px = rtl ? x + 236 - 12 - w : x + 12, py = y + 354 - 12 - h; /* a collection: the app's glass tag on its poster */
       gfx_rrect(px, py, w, h, h / 2, BLACK_A(165)); gfx_ring(px, py, w, h, h / 2, 1.2f, WHITE_A(44)); gfx_circle(px + 12 + 4, py + h / 2, 4, ACC2 | 0xff000000u); text_draw(tg, px + 12 + 8 + 8, py + (h - text_line_height(fs)) / 2, fs, 700, WHITE_A(240), 0.2f, 0, ALIGN_LEFT); }
     if (pass && hp > 0 && !is_coll(it)) hold_trace_draw(x, y, 236, 354, 16, ease_apply(EASE_IN_OUT, hp));

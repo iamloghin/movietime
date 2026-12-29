@@ -8,6 +8,7 @@
 #include "ui/icon.h"
 #include "ui/atlas.h"
 #include "core/app.h"
+#include "core/mtratings.h"
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/live.h"
@@ -221,7 +222,11 @@ static void card_art(const char *src, float x, float y, float w, float h, float 
   int fit = wide ? 1 : 0; GLuint tex = 0;                 /* posters fill the card as they are; wide art is cover-cropped */
   if (src && *src && (loadArt || img_shaped_loaded(src, (int)w, (int)h, r, fit))) tex = img_get_shaped(src, (int)w, (int)h, r, fit);
   if (!src || !*src) { ph_surface(x, y, w, h, r); return; }
-  if (!tex && img_shaped_failed(src, (int)w, (int)h, r, fit)) { ph_surface(x, y, w, h, r); *shown = -1; return; } /* nothing is coming: the surface stays still */
+  if (!tex && img_shaped_failed(src, (int)w, (int)h, r, fit)) {
+    char fb[512]; const char *alt = mt_poster_fallback(src, fb, sizeof fb);
+    if (alt && *alt) { tex = img_get_shaped(alt, (int)w, (int)h, r, fit); if (!tex && !img_shaped_failed(alt, (int)w, (int)h, r, fit)) { ph_surface(x, y, w, h, r); return; } }
+    if (!tex) { ph_surface(x, y, w, h, r); *shown = -1; return; } /* nothing is coming: the surface stays still */
+  }
   if (tex && !wide && cardKey[0] && !ph_hold() && gfx_tex_fade(tex) >= 1) { sx_image(cardKey, tex, x, y, w, h, 0, WHITE_A(255), 0, 0, 1, 1); *shown = 1; return; } /* named: it can fly */
   if (ph_picture(tex, x, y, w, h, r, WHITE_A(255))) *shown = 1; /* corners are in the picture: the plain program */
 }
@@ -316,6 +321,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
      page) a disc of the same make with a bookmark, beside it: the accent lit from above, a fine light edge, a soft
      shadow, the marks in the accent's own contrast colour */
   int rtl = app_rtl(); if (!wide) card_marks(it, rtl ? x + 12 : x + w - 12 - 42, y + 12, rtl ? 1 : -1);
+  if (!wide && it->id[0]) mt_ratings_draw_bar(it->id, x, y, w, h);
   if (live_type(it->type)) { /* a channel: LIVE, small, on dark glass in the top corner */
     static float lw; static unsigned lg; if (!lw || lg != i18n_gen()) { lg = i18n_gen(); lw = text_width(T("LIVE"), 20, 800, 1.2f); }
     float cw = 12 + 10 + 8 + lw + 13, ch = 8 + text_line_height(20), cx = rtl ? x + w - 12 - cw : x + 12;

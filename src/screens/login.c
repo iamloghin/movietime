@@ -63,7 +63,7 @@ static void append_id(const char *s) {
 
 static int key(int k) {
   if (L.done || L.busy) return 1;
-  if (L.editing && L.osk.open) { int r = osk_key(&L.osk, k, L.id, 40);
+  if (L.editing && L.osk.open && !plat_ime_up()) { int r = osk_key(&L.osk, k, L.id, 40);
     if (r == 2) { osk_close(&L.osk); L.editing = 0; L.zone = 1; } else if (!r && k == K_UP) { osk_close(&L.osk); L.editing = 0; }
     for (char *p = L.id; *p; p++) if (*p >= 'a' && *p <= 'z') *p = (char)(*p - 32);
     return 1; }
@@ -78,7 +78,7 @@ static int key(int k) {
   if (k == K_DOWN) L.zone = 1;
   else if (k == K_UP) L.zone = 0;
   else if (k == K_OK) {
-    if (L.zone == 0) { L.editing = 1; if (plat_text_input()) SDL_StartTextInput(); else osk_open(&L.osk); }
+    if (L.zone == 0) { L.editing = 1; SDL_StartTextInput(); if (!plat_text_input()) osk_open(&L.osk); }
     else do_connect();
   }
   return 1;
@@ -90,7 +90,7 @@ static void text(const char *s) {
   append_id(s);
 }
 static void tick(float dt) {
-  timer_tick(&L.in, dt); nudge_tick(&L.nudge, dt); osk_tick(&L.osk, dt);
+  timer_tick(&L.in, dt); nudge_tick(&L.nudge, dt); if (plat_ime_up() && L.osk.open) osk_close(&L.osk); osk_tick(&L.osk, dt);
   if (!L.revealed && app_now() >= L.revealAt) reveal();
   if (L.done) { timer_tick(&L.doneT, dt);
     if (!L.restarting && app_now() - L.doneAt > 1.2) { L.restarting = 1; timer_start(&L.restart, 0.4f); }
@@ -127,14 +127,19 @@ void login_backdrop_draw(void) {
 static void draw(void) {
   login_backdrop_draw();
   float k = L.revealed ? ease_apply(EASE_OUT, timer_x(&L.in)) : 0;
-  float cx = SB_W / 2, y = 150;
+  float cx = SB_W / 2, y = plat_ime_up() ? 48 : 88;
   gfx_opacity_push(k < 0.004f ? 0.004f : k);
   static char logo[1100]; if (!logo[0]) snprintf(logo, sizeof logo, "file://%s/movietime-logo.png", plat_asset_dir());
   float asp; GLuint t = img_get(logo, 512, 512, &asp);
-  if (t) gfx_image(t, cx - 90, y, 180, 180, 28, WHITE_A(255), 0, 0, 1, 1);
-  y += 200;
-  text_draw("MovieTime", cx, y, 48, 800, WHITE_A(255), -0.6f, 0, ALIGN_CENTER); y += text_line_height(48) + 8;
-  text_draw(T("Enter your profile ID"), cx, y, 26, 400, WHITE_A(190), 0, 0, ALIGN_CENTER); y += text_line_height(26) + 36;
+  float logoS = plat_ime_up() ? 96 : 140;
+  if (t) gfx_image(t, cx - logoS / 2, y, logoS, logoS, 22, WHITE_A(255), 0, 0, 1, 1);
+  y += logoS + 16;
+  text_draw("MovieTime", cx, y, 40, 800, WHITE_A(255), -0.6f, 0, ALIGN_CENTER); y += text_line_height(40) + 10;
+  text_draw(T("Invite-only access"), cx, y, 32, 800, WHITE_A(255), -0.3f, SB_W - 160, ALIGN_CENTER); y += text_line_height(32) + 10;
+  { const char *inv = T("MovieTime is a private app. You need a profile ID from the administrator to use it.");
+    int n = text_wrap_count(inv, 920, 3, 24, 400, 0); if (n < 1) n = 1;
+    text_draw_wrapped(inv, cx, y, 920, 3, 24, 400, WHITE_A(200), 0, ALIGN_CENTER, 32); y += n * 32 + 18; }
+  text_draw(T("Enter your profile ID"), cx, y, 26, 400, WHITE_A(190), 0, 0, ALIGN_CENTER); y += text_line_height(26) + 22;
   float fW = 560, lin = 18 * 2 + text_line_height(36), fx = cx - fW / 2;
   int foc = L.zone == 0; float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
   hit_add(fx, y, fW, lin, zone_focus, NULL, 0, 0);
@@ -150,7 +155,7 @@ static void draw(void) {
   text_draw(lbl, cx + nx, y + 16 + ny, 29, 700, WHITE_A(255), 0.2f, 0, ALIGN_CENTER);
   y += bh + 18;
   if (L.err[0]) text_draw(L.err, cx, y, 24, 400, RGB(0xff, 0x9a, 0x9a), 0, 0, ALIGN_CENTER);
-  if (L.osk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&L.osk, cx - kw / 2, y + 40, kw); }
+  if (L.osk.a.v > 0.001f && !plat_ime_up()) { float kw = 10 * 76 + 9 * 8; osk_draw(&L.osk, cx - kw / 2, y + 28, kw); }
   gfx_opacity_pop();
   if (L.done) login_loading_draw(L.doneAt, 1);
 }

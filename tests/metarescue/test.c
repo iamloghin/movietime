@@ -21,6 +21,10 @@ static int runMs = -1, key = 1, diskOk, diskWrites, calls; static cJSON *addons,
 static unsigned enq(int kind, int first, const char *url, NetCb cb, void *ud) { assert(np < 64); pend[np] = (Pending){ kind, 0, first, nextId++, cb, ud, "" }; snprintf(pend[np].url, sizeof pend[np].url, "%s", url); return pend[np++].id; }
 static int kind_of(const char *url) { return strstr(url, "cinemeta.test") ? CINE : ADDON; }
 static unsigned net_get(const char *url, NetCb cb, void *ud) { return enq(kind_of(url), 0, url, cb, ud); }
+static unsigned net_get_hdr(const char *url, const char *h, NetCb cb, void *ud) { (void)h; return net_get(url, cb, ud); }
+void mt_profile_hdr(char *out, size_t cap) { if (out && cap) out[0] = 0; }
+void mt_meta_manifest(char *out, size_t cap) { if (out && cap) out[0] = 0; }
+int mt_is_meta_addon(const cJSON *addon) { (void)addon; return 0; }
 static unsigned net_get_first(const char *url, NetCb cb, void *ud) { assert(kind_of(url) == CINE); return enq(CINE, 1, url, cb, ud); }
 static unsigned net_file(const char *path, NetCb cb, void *ud) { return enq(DISK, 0, path, cb, ud); }
 static int net_running_ms(unsigned id) { for (int i = np - 1; i >= 0; i--) if (pend[i].id == id) return pend[i].used ? -1 : runMs; return -1; }

@@ -36,6 +36,8 @@ namespace StremioOrigin
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate int TextoPedidoDel();
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void TextoDel(IntPtr utf8);
         public static TextoPedidoDel TextoPedido; public static TextoDel Texto; // (optional: the TV's own keyboard, see TvKeyboard)
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] public delegate void ImePanelDel(int shown);
+        public static ImePanelDel ImePanel; // (optional: Samsung IME shown or hidden)
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void WindowDel(IntPtr native);
         public static WindowDel Window; // (optional: the host's window, for the player's picture)
@@ -251,7 +253,7 @@ namespace StremioOrigin
             // the TV's own keyboard while the app asks for typed text (Search's keyboard button)
             if (SbLib.TextoPedido != null && janelaId != uint.MaxValue)
             {
-                if (!tecladoLigado) { tecladoLigado = true; TvKeyboard.Log = Log; TvKeyboard.Typed = p => { try { SbLib.Texto(p); } catch { } }; TvKeyboard.Key = k => { try { SbLib.Tecla(k, 1); SbLib.Tecla(k, 0); } catch { } }; }
+                if (!tecladoLigado) { tecladoLigado = true; TvKeyboard.Log = Log; TvKeyboard.Typed = p => { try { SbLib.Texto(p); } catch { } }; TvKeyboard.Key = k => { try { SbLib.Tecla(k, 1); SbLib.Tecla(k, 0); } catch { } }; TvKeyboard.Panel = s => { try { if (SbLib.ImePanel != null) SbLib.ImePanel(s); } catch { } }; }
                 try { TvKeyboard.Tick(SbLib.TextoPedido() != 0, janelaId); } catch (Exception e) { if (!clearSaid) { clearSaid = true; Log("TV keyboard: " + e.Message); } }
             }
             return true;
@@ -642,6 +644,8 @@ namespace StremioOrigin
             if (pVida != IntPtr.Zero) SbLib.Vida = Marshal.GetDelegateForFunctionPointer<SbLib.VidaDel>(pVida);
             IntPtr pTp = resolve("sb_host_text_wanted"), pTx = resolve("sb_host_text");
             if (pTp != IntPtr.Zero && pTx != IntPtr.Zero) { SbLib.TextoPedido = Marshal.GetDelegateForFunctionPointer<SbLib.TextoPedidoDel>(pTp); SbLib.Texto = Marshal.GetDelegateForFunctionPointer<SbLib.TextoDel>(pTx); }
+            IntPtr pIme = resolve("sb_host_ime_panel");
+            if (pIme != IntPtr.Zero) SbLib.ImePanel = Marshal.GetDelegateForFunctionPointer<SbLib.ImePanelDel>(pIme);
             IntPtr pWin = resolve("sb_host_window");
             if (pWin != IntPtr.Zero) SbLib.Window = Marshal.GetDelegateForFunctionPointer<SbLib.WindowDel>(pWin);
             if (pIni == IntPtr.Zero) { qualFaltou = "sb_host_init"; return false; }

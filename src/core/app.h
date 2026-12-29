@@ -21,7 +21,7 @@ typedef struct {
 } Screen;
 
 /* parameters for the title page */
-typedef struct { Item it; int openStreams, playNow; } DetailParams; /* (playNow: Play from Home on a series with no episode known yet: the page plays its Play once it knows it) */
+typedef struct { Item it; int openStreams, playNow, fromCinema; } DetailParams; /* (playNow: Play from Home on a series with no episode known yet: the page plays its Play once it knows it; fromCinema: opened from the În cinema row) */
 
 extern Scr SCR;
 extern Screen *screens[SCR_N];

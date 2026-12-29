@@ -38,6 +38,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
 const char *plat_device_name(void) { return "Mac preview"; }
 
 int plat_text_input(void) { return getenv("SB_NO_TEXTINPUT") ? 0 : 1; } /* SB_NO_TEXTINPUT=1: preview the TV's own keyboard */
+int plat_ime_up(void) { return 0; }
+void plat_ime_set(int up) { (void)up; }
 
 void plat_thread_background(int nice) { (void)nice; }
 int plat_mem_total_mb(void) { return getenv("SB_MEMMB") ? atoi(getenv("SB_MEMMB")) : 0; } /* SB_MEMMB=641: act like a small TV */

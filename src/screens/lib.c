@@ -18,6 +18,7 @@
 #include "ui/sound.h"
 #include "core/hit.h"
 #include "core/coll.h"
+#include "core/mtratings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -285,6 +286,9 @@ static void tick(float dt) {
   for (int i = 0; i < NB; i++) { tween_tick(&L.bx[i], dt); tween_tick(&L.la[i], dt); tween_tick(&L.bw[i], dt); }
   pill_tick(&L.pc, dt); pill_tick(&L.ps, dt); pill_tick(&L.pf, dt); timer_tick(&L.press, dt); nudge_tick(&L.nudge, dt);
   tween_tick(&L.gridY, dt); tween_tick(&L.sortDot, dt); tween_tick(&L.fsc, dt); tween_tick(&L.osc, dt); tween_tick(&L.ringA, dt); timer_tick(&L.ringPop, dt); timer_tick(&L.gridIn, dt); timer_tick(&L.headIn, dt); timer_tick(&L.factsIn, dt);
+  if (fabsf(L.gridY.v - L.gridY.to) > 0.4f) mt_ratings_scroll();
+  { int r0 = L.idx / COLS, i0 = (r0 > 0 ? r0 - 1 : 0) * COLS, i1 = (r0 + 3) * COLS; if (i1 > L.n) i1 = L.n;
+    for (int i = i0; i < i1; i++) { const LibIt *o = at(i); if (o) mt_ratings_note(o->it.id); } }
   head_tick();
 }
 static float col_x(int c) { float x = GRID_X + c * LSTEP; return app_rtl() ? SB_W - x - LW : x; }
@@ -294,8 +298,11 @@ static void card_focus(int i, int b) { (void)b; int was = topNav.active; topNav.
 static void draw_card(const LibIt *o, float x, float y, int load) {
   const char *src = o->poster; GLuint t = src[0] && (load || img_shaped_loaded(src, (int)LW, (int)LH, CARD_R, 0)) ? img_get_shaped(src, (int)LW, (int)LH, CARD_R, 0) : 0;
   int failed = !t && (!src[0] || img_shaped_failed(src, (int)LW, (int)LH, CARD_R, 0));
+  if (failed && src[0]) { char fb[512]; const char *alt = mt_poster_fallback(src, fb, sizeof fb);
+    if (alt && *alt) { t = img_get_shaped(alt, (int)LW, (int)LH, CARD_R, 0); failed = !t && img_shaped_failed(alt, (int)LW, (int)LH, CARD_R, 0); } }
   if (!failed) ph_picture(t, x, y, LW, LH, CARD_R, WHITE_A(255)); /* the waiting look until the poster has faded in over it (corners are in the picture) */
   else card_standin(&o->it, x, y, LW, LH, CARD_R, 0, 0); /* the art failed: its stand-in, never an empty card */
+  mt_ratings_draw_bar(o->it.id, x, y, LW, LH);
   if (o->done) { float bx = app_rtl() ? x + 12 : x + LW - 12 - 46; gfx_shadow(bx, y + 14, 46, 46, 23, 10, BLACK_A(140)); gfx_circle(bx + 23, y + 12 + 23, 23, acc_a(0.96f)); icon_draw("check", bx + 9, y + 12 + 9, 28, WHITE_A(255)); }
   if (o->cw) { gfx_rrect(x + 12, y + LH - 12 - 5, LW - 24, 5, 2.5f, WHITE_A(64)); float pw = (LW - 24) * clampf(o->pct, 0, 1); if (pw > 1) gfx_rrect(app_rtl() ? x + LW - 12 - pw : x + 12, y + LH - 12 - 5, pw, 5, 2.5f, WHITE_A(255)); }
 }

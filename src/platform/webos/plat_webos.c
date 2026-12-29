@@ -115,6 +115,8 @@ int plat_map_key(const SDL_KeyboardEvent *e) {
 const char *plat_device_name(void) { return devName; }
 
 int plat_text_input(void) { return 0; } /* the remote has no keyboard: the app draws one */
+int plat_ime_up(void) { return 0; }
+void plat_ime_set(int up) { (void)up; }
 
 #include <sys/resource.h>
 #include <sys/syscall.h>

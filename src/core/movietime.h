@@ -70,4 +70,12 @@ int  mt_avatar_face(const char *id); /* face kind for a preset, or -1 */
 void mt_set_display_name(const char *name, MtCb cb, void *ud);
 void mt_set_avatar_preset(const char *id, MtCb cb, void *ud);
 void mt_clear_avatar(MtCb cb, void *ud);
+void mt_profile_hdr(char *out, size_t cap); /* "X-MovieTime-Profile: …", or "" when there is no profile */
+void mt_set_rating_sources(const char *const *ids, int n, MtCb cb, void *ud);
+const char *mt_avatar_preset_url(int i); /* image URL for a preset, or "" when the picker draws its face */
+int  mt_avatar_preset_known(const char *id);
+void mt_meta_manifest(char *out, size_t cap); /* per-profile MovieTime Meta manifest, or "" */
+int  mt_is_meta_addon(const cJSON *addon);
+void mt_meta_ensure(void); /* keep MovieTime Meta first in the stored addon list */
+int  mt_release_cmp(const char *a, const char *b); /* vYYYY.MM.DD-N: >0 when a is newer */
 #endif
