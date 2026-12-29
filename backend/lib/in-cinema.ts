@@ -1,5 +1,6 @@
+import { digitalFields, fetchMovieReleases, summarizeReleases } from "./digital-release";
 import { KNOWN_RO_TITLES } from "./in-cinema-titles";
-// "În cinema": movies currently playing in Romanian cinemas that are still theatrical-only.
+// "În cinema": recent movies currently playing in Romanian cinemas, with known digital release dates.
 
 export const CINEMAGIA_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -18,6 +19,12 @@ export type InCinemaMeta = {
   releaseInfo: string;
   description: string;
   imdbRating: string;
+  digital_release_date?: string | null;
+  digitalReleaseDate?: string | null;
+  digital_status?: "released" | "announced" | "unknown";
+  digitalStatus?: "released" | "announced" | "unknown";
+  theatrical_release_date?: string | null;
+  theatricalReleaseDate?: string | null;
 };
 
 export type InCinemaPayload = { title: string; updatedAt: string; metas: InCinemaMeta[] };
@@ -272,28 +279,60 @@ export async function buildInCinema(now = new Date()): Promise<InCinemaPayload> 
       description: meta ? str(meta.description) : "",
       imdbRating: meta ? str(meta.imdbRating) : "",
     };
-    return { item, premiere: premiere ? premiere.getTime() : 0, showtimes: cand.showtimes };
+    return {
+      item,
+      premiere: premiere ? premiere.getTime() : 0,
+      localPremiere: Boolean(page.premiereRo),
+      moviedbId: meta?.moviedb_id,
+      showtimes: cand.showtimes,
+    };
   });
 
   const seen = new Set<string>();
-  const metas: InCinemaMeta[] = [];
+  const selected: NonNullable<(typeof resolved)[number]>[] = [];
   for (const r of resolved) {
     if (!r || seen.has(r.item.id)) continue;
     seen.add(r.item.id);
-    metas.push(r.item);
-    if (metas.length >= MAX_ITEMS) break;
+    selected.push(r);
+    if (selected.length >= MAX_ITEMS) break;
   }
-  return { title: "În cinema", updatedAt: new Date().toISOString(), metas };
+  let incomplete = false;
+  const metas = await mapLimit(selected, 3, async (r) => {
+    const fetched = await fetchMovieReleases(r.item.id, r.moviedbId);
+    const releases = summarizeReleases(fetched ?? []);
+    if (fetched === null) {
+      incomplete = true;
+      const previous = g.__inCinemaCache?.payload.metas.find((m) => m.id === r.item.id);
+      if (previous?.digital_release_date) releases.digital = previous.digital_release_date;
+    }
+    const sourceDate = r.premiere ? new Date(r.premiere).toISOString().slice(0, 10) : null;
+    const theatrical = (r.localPremiere ? sourceDate : null) ?? releases.theatricalRo ?? sourceDate ?? releases.theatrical;
+    const item: InCinemaMeta = { ...r.item, ...digitalFields(releases.digital, now) };
+    if (theatrical) {
+      item.theatrical_release_date = theatrical;
+      item.theatricalReleaseDate = theatrical;
+    }
+    return item;
+  });
+  const payload: InCinemaPayload = { title: "În cinema", updatedAt: new Date().toISOString(), metas };
+  if (incomplete) incompletePayloads.add(payload);
+  return payload;
 }
 
 type CacheState = { payload: InCinemaPayload; at: number };
 const g = globalThis as unknown as { __inCinemaCache?: CacheState; __inCinemaInflight?: Promise<InCinemaPayload> };
 
+const incompletePayloads = new WeakSet<InCinemaPayload>();
+
 function refresh(): Promise<InCinemaPayload> {
   if (!g.__inCinemaInflight) {
     g.__inCinemaInflight = buildInCinema()
       .then((payload) => {
-        if (payload.metas.length > 0) g.__inCinemaCache = { payload, at: Date.now() };
+        if (payload.metas.length > 0) {
+          // Normal TTL, but try again after 5 minutes if some TMDB lookups failed.
+          const at = incompletePayloads.has(payload) ? Date.now() - FRESH_MS + 5 * 60 * 1000 : Date.now();
+          g.__inCinemaCache = { payload, at };
+        }
         return payload;
       })
       .finally(() => {
@@ -303,7 +342,22 @@ function refresh(): Promise<InCinemaPayload> {
   return g.__inCinemaInflight;
 }
 
-export async function getInCinema(): Promise<{ payload: InCinemaPayload; cache: "hit" | "stale" | "miss" }> {
+type CinemaResult = { payload: InCinemaPayload; cache: "hit" | "stale" | "miss" };
+
+export async function getInCinema(): Promise<CinemaResult> {
+  const result = await getCachedInCinema();
+  // A cached future date may have arrived since the catalog was refreshed.
+  const now = new Date();
+  return {
+    cache: result.cache,
+    payload: {
+      ...result.payload,
+      metas: result.payload.metas.map((m) => ({ ...m, ...digitalFields(m.digital_release_date, now) })),
+    },
+  };
+}
+
+async function getCachedInCinema(): Promise<CinemaResult> {
   const cached = g.__inCinemaCache;
   const age = cached ? Date.now() - cached.at : Infinity;
   if (cached && age < FRESH_MS) return { payload: cached.payload, cache: "hit" };
