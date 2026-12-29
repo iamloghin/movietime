@@ -33,6 +33,7 @@ static void take_credits(PersonPage *o, int row, const cJSON *arr) {
     snprintf(d->poster, sizeof d->poster, "%s", js_str(c, "poster", ""));
     snprintf(d->role, sizeof d->role, "%s", js_str(c, "character", js_str(c, "job", "")));
     d->year = (int)js_num(c, "year", 0);
+    d->popularity = (float)js_num(c, "popularity", 0);
     if (!d->poster[0]) snprintf(d->poster, sizeof d->poster, "https://images.metahub.space/poster/small/%s/img", id);
   }
 }
@@ -66,6 +67,32 @@ int person_parse(const char *json, PersonPage *out) {
   out->ok = out->name[0] != 0;
   cJSON_Delete(j);
   return out->ok;
+}
+
+static int cred_before(const PersonCred *a, const PersonCred *b) {
+  if (a->popularity != b->popularity) return a->popularity > b->popularity;
+  if (a->year != b->year) return a->year > b->year;
+  return strcmp(a->name, b->name) < 0;
+}
+
+int person_flat(const PersonPage *p, PersonCred *out, int max) {
+  int n = 0;
+  if (!p || !out || max <= 0) return 0;
+  for (int row = 0; row < PERSON_ROWS; row++) {
+    for (int i = 0; i < p->n[row]; i++) {
+      const PersonCred *c = &p->row[row][i];
+      int at = -1;
+      for (int k = 0; k < n; k++) if (!strcmp(out[k].id, c->id)) { at = k; break; }
+      if (at >= 0) { if (c->popularity > out[at].popularity) out[at] = *c; continue; }
+      if (n < max) out[n++] = *c;
+    }
+  }
+  for (int i = 1; i < n; i++) {
+    PersonCred t = out[i]; int j = i;
+    while (j > 0 && cred_before(&t, &out[j - 1])) { out[j] = out[j - 1]; j--; }
+    out[j] = t;
+  }
+  return n;
 }
 
 typedef struct { void (*cb)(const PersonPage *, void *); void *ud; char id[24]; } PReq;

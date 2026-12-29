@@ -23,7 +23,7 @@ android {
         minSdk 21
         targetSdk 35
         /* MovieTime release tag vYYYY.MM.DD-N, embedded as MOVIETIME_RELEASE */
-        def ver = System.getenv('MOVIETIME_RELEASE') ?: 'v2026.12.29-2'
+        def ver = System.getenv('MOVIETIME_RELEASE') ?: 'v2026.12.29-3'
         def m = (ver =~ /^v(\d+)\.(\d+)\.(\d+)-(\d+)$/)
         versionName ver
         versionCode m.matches() ? ((m[0][1] as int) * 1000000 + (m[0][2] as int) * 10000 + (m[0][3] as int) * 100 + (m[0][4] as int)) : 1

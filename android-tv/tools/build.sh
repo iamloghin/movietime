@@ -43,7 +43,7 @@ case "$TARGET" in
     PM="-ffile-prefix-map=$ROOT=."   # no build-machine paths in the published library
     CC="$NBIN/clang --target=$TRIPLE -fPIC $PM"; CXX="$NBIN/clang++ --target=$TRIPLE -fPIC $PM"; AR="$NBIN/llvm-ar"; WEBPCC="$CC"
     D="$B/deps"; [ -f "$D/lib/libSDL2.so" ] || { echo "no $D/lib/libSDL2.so: run tools/androidtv/build-deps.sh $ABI first"; exit 1; }
-    TFLAGS="-DSB_ANDROIDTV=1 -DSTBI_NEON -D_FILE_OFFSET_BITS=64 -I$D/include -include $ROOT/src/platform/androidtv/compat.h -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.29-2}\""   # updates: GitHub latest, asset movietime-androidtv.apk
+    TFLAGS="-DSB_ANDROIDTV=1 -DSTBI_NEON -D_FILE_OFFSET_BITS=64 -I$D/include -include $ROOT/src/platform/androidtv/compat.h -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.29-3}\""   # updates: GitHub latest, asset movietime-androidtv.apk
     APPID="${APPID:-app.movietime.tv}"   # (androidtv/app/build.gradle's applicationId)
     LIBS="-L$D/lib -lSDL2 -lGLESv2 -lEGL -llog -landroid -lz -lm -ldl -static-libstdc++"
     PLAT=androidtv ;;
