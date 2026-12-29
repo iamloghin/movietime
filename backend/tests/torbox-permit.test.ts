@@ -12,7 +12,10 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   const token="a".repeat(48);
   const profile={ torbox_redirect_secret:null as string|null, user_profile_id:"TEST", is_active:true, torbox_api_key:"test-only", torbox_addon_token:token, torbox_library_enabled:false };
   const plugin={ user_profile_id:"TEST", enabled:true, manifest_url:"https://movietime-sync.vercel.app/api/addons/torbox-fallback/"+token+"/manifest.json" };
-  const save=()=>writeFile(dir+"/db.json",JSON.stringify({profiles:[profile],plugins:[plugin]}));
+  const otherToken="e".repeat(48);
+  const other={...profile,user_profile_id:"PARTNER",torbox_api_key:"fiction-partner",torbox_addon_token:otherToken,torbox_library_enabled:true};
+  const otherPlugin={...plugin,user_profile_id:"PARTNER",manifest_url:plugin.manifest_url.replace(token,otherToken)};
+  const save=()=>writeFile(dir+"/db.json",JSON.stringify({profiles:[profile,other],plugins:[plugin,otherPlugin]}));
   const post=(body:object,id="TEST",key=token)=>POST(new Request("https://example.invalid/",{
     method:"POST", headers:{authorization:"Bearer "+key,"x-movietime-profile":id},body:JSON.stringify(body)
   }));
@@ -50,6 +53,27 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   const select=()=>post({play:"torrent:9:0"});
   assert.equal((await select()).status,502);
   assert.equal((await legacy()).status,302);
+  process.env.MOVIETIME_ADMIN_PASSWORD="synthetic-admin-only";
+  const {POST:configure}=await import("../app/api/admin/profiles/[userProfileId]/torbox-fallback/route");
+  const configureTest=(trust:boolean,auth:string)=>configure(new Request("https://example.invalid/",{
+    method:"POST",headers:{"Content-Type":"application/json",authorization:"Bearer "+auth},
+    body:JSON.stringify({trusted_redirect:trust})
+  }),{params:Promise.resolve({userProfileId:"TEST"})});
+  assert.equal((await configureTest(true,"wrong")).status,401);
+  const saved=await configureTest(true,"synthetic-admin-only");
+  assert.equal(saved.status,200);
+  assert.equal((await saved.json()).trusted_redirect,true);
+  const adminTicket=(await (await select()).json()).url;
+  assert.ok(adminTicket.includes("/play/torrent/9/0"));
+  assert.equal((await post({play:"torrent:9:0"},"PARTNER",token)).status,403);
+  assert.equal((await post({play:"torrent:9:0"},"TEST",otherToken)).status,403);
+  answer=()=>Response.json({success:true,data:"https://fixture.tb-cdn.io/clip?token=fiction-partner"});
+  const partner=await post({play:"torrent:9:0"},"PARTNER",otherToken);
+  assert.equal(partner.status,502);
+  answer=()=>Response.json({success:true,data:"https://fixture.tb-cdn.io/clip?token=test-only"});
+  assert.equal((await configureTest(false,"synthetic-admin-only")).status,200);
+  assert.equal((await legacy(new URL(adminTicket).pathname.split("/")[4])).status,404);
+  assert.equal(links,3);
   profile.torbox_redirect_secret="b".repeat(48);
   await save();
   const issued=await select();
@@ -69,7 +93,7 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   assert.equal((await post({play:"torrent:9:0"},"OTHER")).status,403);
   assert.equal((await post({play:"torrent:9:0"},"TEST",permit)).status,401);
   assert.equal((await post({play:"torrent:9:99"})).status,404);
-  assert.equal(links,2);
+  assert.equal(links,3);
   const response=await follow();
   assert.equal(response.status,302);
   assert.ok(response.headers.get("location")?.startsWith("https://fixture.tb-cdn.io/clip?"));
