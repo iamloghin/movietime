@@ -1,16 +1,23 @@
 /* MovieTime profile session: the saved User Profile ID, bootstrap, and live sync. */
 #ifndef SB_MOVIETIME_H
 #define SB_MOVIETIME_H
+#include <stddef.h>
 
 void mt_init(void);
 int  mt_active(void);                 /* a User Profile ID is saved */
 const char *mt_profile_id(void);
 const char *mt_display_name(void);
+const char *mt_avatar_kind(void);   /* "", "preset", "image" */
+const char *mt_avatar_id(void);
+const char *mt_avatar_file(void);   /* local JPEG path when the avatar is an image, else "" */
 const char *mt_base_url(void);
+typedef void (*MtCb)(int ok, const char *err, void *ud);
+void mt_set_display_name(const char *name, MtCb cb, void *ud);
+void mt_set_avatar_preset(const char *id, MtCb cb, void *ud);
+void mt_set_avatar_jpeg(const unsigned char *jpeg, size_t n, MtCb cb, void *ud);
+void mt_clear_avatar(MtCb cb, void *ud);
 void mt_set_base_url(const char *url);
 int  mt_plugins_editable(void);
-
-typedef void (*MtCb)(int ok, const char *err, void *ud);
 /* GET bootstrap for id. On 200 the profile, settings, plugins and history are applied and the id is saved. */
 void mt_connect(const char *id, MtCb cb, void *ud);
 void mt_refresh(MtCb cb, void *ud);   /* launch / resume / Sync Now */

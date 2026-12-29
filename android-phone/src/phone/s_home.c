@@ -27,6 +27,7 @@ float ph_live_row(float y, Scroll *s, int rowIdx, HitFn focus, int focusedIdx); 
 #include "core/net.h"
 #include "core/movietime.h"
 #include "core/movietime_json.h"
+#include "core/cinema.h"
 #include "core/stremio.h"
 #define MAXR 128 /* every catalog its row, as the TV's board (40 left the rest of an account with many addons out) */
 typedef struct { CatalogDef def; ItemList list; int got, asked; Scroll s; int retries; double retryAt; int skipAt, skipAlt, more, paging; double pageAt; } HRow; /* skipAt..pageAt: the catalog's further pages, asked as the row is scrolled near its end (as the TVs') */ /* retryAt: no answer, asked again then (8, 20, 45 s) */
@@ -36,6 +37,7 @@ static ItemList cinema; static Scroll cinemaS; static int cinemaAsk; static unsi
 static void cinema_clear(void) { itemlist_clear(&cinema); }
 static int cinema_fill(const unsigned char *body) {
   if (!body) return 0;
+  cinema_catalog_begin();
   cJSON *j = net_json(body); const cJSON *metas = mt_cinema_metas(j), *m; int added = 0;
   if (metas) {
     int n = cJSON_GetArraySize(metas); if (n > 80) n = 80;
@@ -46,7 +48,12 @@ static int cinema_fill(const unsigned char *body) {
       if (ty[0] && strcmp(ty, "movie")) continue;
       sb_fill_item(&items[count], m, "movie");
       if (!items[count].type[0]) snprintf(items[count].type, sizeof items[count].type, "movie");
-      if (items[count].id[0]) count++;
+      if (items[count].id[0]) {
+        char st[16], dt[24];
+        cinema_fields_of(js_str(m, "digital_status", ""), js_str(m, "digitalStatus", ""), js_str(m, "digital_release_date", ""), js_str(m, "digitalReleaseDate", ""), st, sizeof st, dt, sizeof dt);
+        cinema_note_meta(items[count].id, st, dt, 1);
+        count++;
+      }
     }
     if (count > 0) { cinema_clear(); cinema.items = items; cinema.n = count; added = count; }
     else free(items);

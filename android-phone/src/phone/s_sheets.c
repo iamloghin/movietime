@@ -306,7 +306,6 @@ void cwmenu_show(const Item *it) { ph_menu_show(it); }
 #include "platform/plat.h"
 static struct { char ver[24], t[6][128], x[6][400], ic[6][32], st[128], ss[200]; int n; } WN;
 static void wn_ok(int a, int b) { (void)a; (void)b; ph_sheet_close(); }
-static void wn_url(int a, int b) { (void)b; const char *u = a ? welcome_github_url() : welcome_support_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); }
 #include "ui/glass.h"
 /* a pill as the sheets' own (Support's): round ends, glass; lit: the accent's glass, its words in the accent's ink */
 static void pill_btn(float x, float y, float w, float h, const char *label, int lit, HitFn act, int a, int b) {
@@ -314,14 +313,9 @@ static void pill_btn(float x, float y, float w, float h, const char *label, int 
   if (lit) lglass_accent(x, y, w, h, r, 1); else { ph_glass(x, y, w, h, r, RGBA(16, 14, 22, 92)); gfx_ring(x, y, w, h, r, 1, WHITE_A(34)); }
   text_draw(label, x + w / 2, y + r - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, lit ? ACC_FG : TXT, 0, w - 24, ALIGN_CENTER); gfx_scale_pop();
   hit_act(x - 6, y - 6, w + 12, h + 12, act, a, b); }
-/* a round glass button with an icon (support, GitHub) */
-static void wn_round(float cx, float cy, float r, const char *ic, uint32_t tint, int a) { float pk = press_k(cx - r, cy - r, 2 * r, 2 * r), sc = 1 - 0.08f * pk;
-  gfx_scale_push(sc, sc, cx, cy); ph_glass(cx - r, cy - r, 2 * r, 2 * r, r, RGBA(16, 14, 22, 92)); gfx_ring(cx - r, cy - r, 2 * r, 2 * r, r, 1, WHITE_A(34)); icon_draw(ic, cx - 17, cy - 17, 34, tint); gfx_scale_pop();
-  hit_act(cx - r - 6, cy - r - 6, 2 * r + 12, 2 * r + 12, wn_url, a, 0); }
-/* What's new: its name and version, each change as an icon and two short lines, then Continue (support and GitHub
-   as two round buttons beside it) */
+/* What's new: its name and version, each change as an icon and two short lines, then Continue */
 static void wn_draw(float a) {
-  int sup = welcome_support_url()[0] != 0, gh = welcome_github_url()[0] != 0; const float FH = 96;
+  const float FH = 96;
   float cwT = SB_W - 2 * PAD - 52 - 22, rows = 0; for (int i = 0; i < WN.n; i++) { int nl = WN.x[i][0] ? text_wrap_count(T(WN.x[i]), cwT, 3, F_SMALL, 500, 0) : 0; rows += 52 + (nl > 1 ? 30 * (nl - 1) : 0) + (nl ? 18 : 0) + 30; } /* (each as tall as its words: a line or two, never cut) */
   float h = 160 + rows + 30 + FH + INS_B + 30; if (h > SB_H - INS_T - 40) h = SB_H - INS_T - 40; float y = sheet_panel(h, a), cw = SB_W - 2 * PAD;
   text_draw(T("What\xe2\x80\x99s new"), PAD + 4, y + 52, F_H1, 800, TXT, -0.5f, 0, ALIGN_START);
@@ -335,13 +329,8 @@ static void wn_draw(float a) {
     text_draw(T(WN.t[i]), tx, ry + 2, F_BODY, 700, TXT, 0, tw, ALIGN_START);
     int nl = WN.x[i][0] ? text_draw_wrapped(T(WN.x[i]), tx, ry + 36, tw, 3, F_SMALL, 500, TXT3, 0, ALIGN_START, 30) : 0; ry += 52 + (nl > 1 ? 30 * (nl - 1) : 0) + (nl ? 18 : 0) + 30; }
   gfx_offset_pop(); gfx_clip_pop(); wnV.max = (ry - ry0) - (lb - ry0); if (wnV.max < 0) wnV.max = 0; scroll_tick(&wnV); ph_drag(0, lt, SB_W, lb - lt, &wnV, 1);
-  float bh = 76, by = fy + (FH - bh) / 2, r = bh / 2, bx = PAD; /* one row: Support (a heart and its word), GitHub, and Continue at the right, each as wide as its words */
-  if (sup) { const char *l = T("Support"); float w = 28 + 32 + 12 + text_width(l, F_SMALL + 1, 700, 0) + 30, pk = press_k(bx, by, w, bh), sc = 1 - 0.06f * pk;
-    gfx_scale_push(sc, sc, bx + w / 2, by + r); ph_glass(bx, by, w, bh, r, RGBA(16, 14, 22, 92)); gfx_ring(bx, by, w, bh, r, 1, WHITE_A(34));
-    icon_draw("ph_heart", bx + 28, by + r - 16, 32, RGB(0xff, 0x6b, 0x9a)); text_draw(l, bx + 28 + 32 + 12, by + r - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 700, TXT, 0, 0, ALIGN_START); gfx_scale_pop();
-    hit_act(bx - 6, by - 6, w + 12, bh + 12, wn_url, 0, 0); bx += w + 14; }
-  if (gh) wn_round(bx + r, by + r, r, "ph_star", RGB(0xff, 0xc8, 0x57), 1);
-  { const char *l = T("Continue"); float w = text_width(l, F_SMALL + 1, 800, 0) + 72; pill_btn(PAD + cw - w, by, w, bh, l, 1, wn_ok, 0, 0); } /* (round, as the pills beside it) */
+  float bh = 76, by = fy + (FH - bh) / 2;
+  { const char *l = T("Continue"); float w = text_width(l, F_SMALL + 1, 800, 0) + 72; pill_btn(PAD + cw - w, by, w, bh, l, 1, wn_ok, 0, 0); }
 }
 
 static void wn_gone(void) { store_set("whatsNewSeen", WN.ver); store_set("guideSeen", "1"); }
@@ -492,32 +481,6 @@ void ph_leave_done(const Item *itp, int act) { Item it = *itp;
   else if (act == 3) { void board_rebuild(void); if (it.cw || it.newEp) { notify_cw_dismiss(&it); if (it.cw) tw_play_drop(it.id); /* (Trakt's pause of it: deleted there too, while tracking is on) */ } else notify_up_dismiss(&it); board_rebuild(); app_refresh_boards(); } /* (Dismiss: out of Continue Watching or Upcoming, on this phone) */
   else if (act == 2) { const cJSON *m = sb_meta_cached(it.type, it.id); lib_toggle_watched(&it, js_arr(m, "videos")); toast(T("Marked as watched"), 1600, NULL); app_refresh_boards(); } }
 
-/* ---- the support card (src/screens/supportcard.c decides when): one of the phone's sheets, as Share logs: the
-   words, the two links as Settings' rows (each opens its page), Maybe later, and Don't show again quietly under it ---- */
-void supportcard_choose(int i); void supportcard_sheet_gone(void); const char *welcome_support_url(void); const char *welcome_github_url(void);
-static void sup_link(int a, int b) { (void)b; const char *u = a ? welcome_github_url() : welcome_support_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); supportcard_choose(0); }
-static void sup_pick(int a, int b) { (void)b; supportcard_choose(a); }
-static void sup_draw(float a) {
-  const char *sup = welcome_support_url(), *gh = welcome_github_url(); int nr = (sup[0] ? 1 : 0) + (gh[0] ? 1 : 0); const float RH = 96, cw = SB_W - 2 * PAD;
-  const char *tt = T("Enjoying Stremio Origin?"), *ln = T("One person makes it in their spare time. Support or a star keeps it going.");
-  int n1 = text_wrap_count(tt, cw - 40, 3, F_H2, 800, -0.3f), n2 = text_wrap_count(ln, cw - 60, 4, F_SMALL + 1, 500, 0); if (n1 < 1) n1 = 1; if (n2 < 1) n2 = 1;
-  float lw = cw - 60; if (n2 > 1) while (lw > 200 && text_wrap_count(ln, lw - 12, 4, F_SMALL + 1, 500, 0) == n2) lw -= 12; /* (its lines even: never one word alone on the last) */
-  float words = 46 + n1 * 42 + 12 + n2 * 32, h = words + 30 + nr * RH + 28 + 84 + 10 + 64 + 18 + INS_B, y = sheet_panel(h, a);
-  float ty = y + 46; text_draw_wrapped(tt, SB_W / 2, ty, cw - 40, 3, F_H2, 800, TXT, -0.3f, ALIGN_CENTER, 42); ty += n1 * 42 + 12;
-  text_draw_wrapped(ln, SB_W / 2, ty, lw, 4, F_SMALL + 1, 500, TXT2, 0, ALIGN_CENTER, 32); ty += n2 * 32 + 30;
-  /* the links: grouped as in Settings, the icon quiet, the page's sign at the end */
-  if (nr) { gfx_rrect(PAD, ty, cw, nr * RH, 26, WHITE_A(9)); gfx_ring(PAD, ty, cw, nr * RH, 26, 1, WHITE_A(16)); int r = 0;
-    for (int k = 0; k < 2; k++) { if (!(k ? gh[0] : sup[0])) continue; float ry = ty + r * RH, pk = press_k(PAD, ry, cw, RH);
-      gfx_clip_push(PAD, ty, cw, nr * RH); if (pk > 0) gfx_rect(PAD, ry, cw, RH, WHITE_A((int)(16 * pk))); gfx_clip_pop(); if (r) gfx_rect(PAD + 92, ry, cw - 92, 1, WHITE_A(14));
-      icon_draw(k ? "ph_star" : "ph_heart", PAD + 26, ry + RH / 2 - 22, 44, WHITE_A(215));
-      text_draw(T(k ? "Star on GitHub" : "Support on Ko-fi"), PAD + 92, ry + RH / 2 - text_line_height(F_BODY) / 2.0f, F_BODY, 600, TXT, 0, cw - 92 - 80, ALIGN_START);
-      icon_draw("ph_ext", PAD + cw - 26 - 32, ry + RH / 2 - 16, 32, WHITE_A(110)); hit_act(PAD, ry, cw, RH, sup_link, k, 0); r++; }
-    ty += nr * RH + 28; }
-  { const char *ml = T("Maybe later"); float bw = fminf(cw, fmaxf(300, text_width(ml, F_BODY, 700, 0) + 120)); pill_btn(SB_W / 2 - bw / 2, ty, bw, 80, ml, 0, sup_pick, 0, 0); ty += 84 + 10; } /* (a pill as wide as its words want, in the middle: never stretched across the sheet) */
-  { const char *nv = T("Don't show again"); float nw = text_width(nv, F_SMALL + 1, 600, 0) + 48, nx = SB_W / 2 - nw / 2, pk = press_k(nx, ty, nw, 64); /* (quietly, under it) */
-    text_draw(nv, SB_W / 2, ty + 32 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 600, WHITE_A(pk > 0 ? 220 : 140), 0, 0, ALIGN_CENTER); hit_act(nx, ty, nw, 64, sup_pick, 1, 0); }
-}
-static void sup_gone(void) { supportcard_sheet_gone(); }
 /* ---- crash reports: after a crash (only a real one: core/crashrep.c), once, on Home still: what happened, what would
    be sent and where it goes, Send reports, Not now, and Never ask again quietly under them. Swiped away: not this one,
    asked again after the next crash. Settings > About changes it later ---- */
@@ -545,6 +508,5 @@ void crashcard_tick(void) {
   crOpen = 1; ph_sheet_open(&crSheet); fprintf(stderr, "[crashrep] the card asks\n"); }
 int crashcard_open(void) { return crOpen; }
 int crashcard_covers(void) { return 0; }
-static const PhSheet supSheet = { sup_draw, NULL, sup_gone, -620 }; /* (a small sheet: no wider than 620 on a wide screen) */
-void ph_supsheet_open(void) { ph_sheet_open(&supSheet); }
-void ph_supsheet_close(void) { if (ph_sheet_on()) ph_sheet_close(); }
+void ph_supsheet_open(void) { } /* private fork: the support card is not shown */
+void ph_supsheet_close(void) { }

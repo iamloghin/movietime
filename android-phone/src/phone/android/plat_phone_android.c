@@ -281,6 +281,9 @@ int pplat_on_wifi(void) { JNIEnv *e = env(); jmethodID m = sm(e, "onWifi", "()Z"
 void pplat_dl_dirs(char *out, size_t cap) { JNIEnv *e = env(); jmethodID m = sm(e, "dlDirs", "()Ljava/lang/String;"); out[0] = 0; if (m) jstr_copy(e, (*e)->CallStaticObjectMethod(e, cls(e), m), out, cap); }
 int pplat_media_caps(void) { static int c = -1; if (c < 0) { JNIEnv *e = env(); jmethodID m = sm(e, "mediaCaps", "()I"); c = m ? (*e)->CallStaticIntMethod(e, cls(e), m) : 1 | 32 | 128; } return c; } /* (asked once) */
 void pplat_pick_folder(void) { JNIEnv *e = env(); jmethodID m = sm(e, "pickFolder", "()V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m); }
+void pplat_pick_photo(void) { JNIEnv *e = env(); jmethodID m = sm(e, "pickPhoto", "()V"); if (m) (*e)->CallStaticVoidMethod(e, cls(e), m); }
+int pplat_photo_take(char *out, size_t cap) { static double at; if (app_now() - at < 0.25) return 0; at = app_now(); JNIEnv *e = env(); jmethodID m = sm(e, "photoTake", "()Ljava/lang/String;"); char b[700] = ""; if (m) jstr_copy(e, (*e)->CallStaticObjectMethod(e, cls(e), m), b, sizeof b);
+  if (!b[0]) return 0; if (!strcmp(b, "!")) return -1; if (!strcmp(b, "-")) return -2; snprintf(out, cap, "%s", b); return 1; }
 double app_now(void);
 int pplat_folder_take(char *out, size_t cap) { static double at; if (app_now() - at < 0.25) return 0; at = app_now(); JNIEnv *e = env(); jmethodID m = sm(e, "folderTake", "()Ljava/lang/String;"); char b[700] = ""; if (m) jstr_copy(e, (*e)->CallStaticObjectMethod(e, cls(e), m), b, sizeof b);
   if (!b[0]) return 0; if (!strcmp(b, "!")) return -1; snprintf(out, cap, "%s", b); return 1; } /* (asked a few times a second while the page shows) */

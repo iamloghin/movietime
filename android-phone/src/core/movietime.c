@@ -1,5 +1,6 @@
 #include "core/movietime.h"
 #include "core/movietime_json.h"
+#include "core/movietime_avatar.h"
 #include "core/store.h"
 #include "core/stremio.h"
 #include "core/net.h"
@@ -19,6 +20,8 @@ extern const char *pplat_device_model(void) __attribute__((weak));
 
 static void send_json(const char *method, const char *path, cJSON *body);
 static void push_history(void);
+static void mt_avatar_apply_json(const cJSON *body);
+static void mt_avatar_forget(void);
 
 static int applying, settingsDirty, historyDirty, pluginsDirty, lost, busy, historyFlight;
 static Uint32 settingsAt, historyAt, pluginsAt, bootOkAt;
@@ -53,6 +56,14 @@ void mt_init(void) {
 int mt_active(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_get("mtProfileId", ""); }
 const char *mt_display_name(void) { return store_get("mtDisplayName", ""); }
+const char *mt_avatar_kind(void) { return store_get("mtAvatarKind", ""); }
+const char *mt_avatar_id(void) { return store_get("mtAvatarId", ""); }
+const char *mt_avatar_file(void) {
+  static char path[1100];
+  if (strcmp(mt_avatar_kind(), "image")) { path[0] = 0; return path; }
+  snprintf(path, sizeof path, "%s/mt-avatar-%s.jpg", store_data_dir(), store_get("mtAvatarGen", "0"));
+  return path;
+}
 const char *mt_base_url(void) { if (!baseBuf[0]) mt_init(); return baseBuf; }
 void mt_set_base_url(const char *url) {
   char b[260];
@@ -150,6 +161,7 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   store_set("mtProfileId", x->id);
   store_set("mtDisplayName", p.name);
   store_set("mtAllowPlugins", p.allow_plugin_edits ? "true" : "false");
+  if (p.avatar_present) mt_avatar_apply_json(j);
   applying = 0;
   apply_settings(settings);
   apply_plugins(plugins);
@@ -212,6 +224,7 @@ void mt_sign_out(void) {
   store_remove("mtProfileId");
   store_remove("mtDisplayName");
   store_remove("mtAllowPlugins");
+  mt_avatar_forget();
   store_remove("lib");
   store_remove("addons");
   applying = 0;
@@ -289,6 +302,132 @@ void mt_log_subtitle_missing(const char *type, const char *id, const char *vid, 
                                 subpref_lookup_total(vid && vid[0] ? vid : id),
                                 subpref_lookup_failed(vid && vid[0] ? vid : id));
 }
+
+static void avatar_drop_file(void) {
+  const char *path = mt_avatar_file();
+  if (path[0]) remove(path);
+}
+
+static void mt_avatar_forget(void) {
+  avatar_drop_file();
+  store_remove("mtAvatarKind");
+  store_remove("mtAvatarId");
+  store_remove("mtAvatarGen");
+}
+
+static int avatar_write_jpeg(const unsigned char *jpg, size_t n) {
+  if (!jpg || n < 4 || n > MT_AVATAR_MAX) return 0;
+  int gen = atoi(store_get("mtAvatarGen", "0")) + 1;
+  char old[1100]; snprintf(old, sizeof old, "%s", mt_avatar_file());
+  char path[1100], gs[16];
+  snprintf(gs, sizeof gs, "%d", gen);
+  snprintf(path, sizeof path, "%s/mt-avatar-%d.jpg", store_data_dir(), gen);
+  FILE *f = fopen(path, "wb");
+  if (!f) return 0;
+  int ok = fwrite(jpg, 1, n, f) == n;
+  fclose(f);
+  if (!ok) { remove(path); return 0; }
+  store_set("mtAvatarGen", gs);
+  store_set("mtAvatarKind", "image");
+  store_remove("mtAvatarId");
+  if (old[0] && strcmp(old, path)) remove(old);
+  return 1;
+}
+
+static void mt_avatar_apply_json(const cJSON *body) {
+  const cJSON *av = mt_profile_avatar(body);
+  if (!av) return;
+  if (cJSON_IsNull(av) || !cJSON_IsObject(av)) { mt_avatar_forget(); return; }
+  const char *kind = js_str(av, "kind", js_str(av, "type", ""));
+  const char *id = js_str(av, "id", js_str(av, "preset", ""));
+  if (!strcmp(kind, "preset") && mt_avatar_preset_ok(id)) {
+    avatar_drop_file();
+    store_set("mtAvatarKind", "preset");
+    store_set("mtAvatarId", id);
+    store_remove("mtAvatarGen");
+    return;
+  }
+  if (!strcmp(kind, "image")) {
+    const char *url = mt_avatar_data_url_of(body);
+    const char *b64 = url;
+    if (!strncmp(url, "data:image/jpeg;base64,", 23)) b64 = url + 23;
+    else if (!strncmp(url, "data:image/jpg;base64,", 22)) b64 = url + 22;
+    else b64 = NULL;
+    if (b64 && *b64) {
+      size_t cap = strlen(b64);
+      unsigned char *raw = malloc(cap ? cap : 1);
+      size_t n = raw ? mt_b64_decode(b64, raw, cap) : 0;
+      if (n >= 4 && raw[0] == 0xff && raw[1] == 0xd8 && avatar_write_jpeg(raw, n)) { free(raw); return; }
+      free(raw);
+    }
+    if (!strcmp(mt_avatar_kind(), "image") && mt_avatar_file()[0]) return;
+  }
+  mt_avatar_forget();
+}
+
+static int patchBusy;
+typedef struct { MtCb cb; void *ud; } PatchBox;
+
+static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
+  PatchBox *x = ud;
+  patchBusy = 0;
+  if (st == 200 && b) {
+    cJSON *j = net_json(b);
+    MtProfile p;
+    if (j && mt_parse_bootstrap(j, &p, NULL, NULL, NULL)) {
+      applying = 1;
+      if (p.name[0]) store_set("mtDisplayName", p.name);
+      if (p.avatar_present) mt_avatar_apply_json(j);
+      applying = 0;
+      store_flush();
+      net_json_free(j);
+      if (x->cb) x->cb(1, NULL, x->ud);
+      free(x);
+      return;
+    }
+    net_json_free(j);
+  }
+  char msg[240];
+  mt_patch_message(st, b, n, msg, sizeof msg);
+  if (st == 403) { mt_sign_out(); lost = 1; }
+  if (x->cb) x->cb(0, msg, x->ud);
+  free(x);
+}
+
+static void patch_profile(cJSON *body, MtCb cb, void *ud) {
+  if (!mt_active() || !body) { cJSON_Delete(body); if (cb) cb(0, "Could not reach the sync server. Try again.", ud); return; }
+  if (patchBusy) { cJSON_Delete(body); if (cb) cb(0, "Could not reach the sync server. Try again.", ud); return; }
+  char url[400];
+  mt_api_url(mt_base_url(), mt_profile_id(), "", url, sizeof url);
+  char *s = cJSON_PrintUnformatted(body);
+  cJSON_Delete(body);
+  if (!s) { if (cb) cb(0, "Could not reach the sync server. Try again.", ud); return; }
+  PatchBox *x = calloc(1, sizeof *x);
+  if (!x) { free(s); if (cb) cb(0, "Could not reach the sync server. Try again.", ud); return; }
+  x->cb = cb; x->ud = ud;
+  patchBusy = 1;
+  net_send("PATCH", url, "Content-Type: application/json", s, strlen(s), 20000, on_patch, x);
+  free(s);
+}
+
+void mt_set_display_name(const char *name, MtCb cb, void *ud) {
+  char clean[80];
+  if (!mt_display_name_ok(name, clean, sizeof clean)) { if (cb) cb(0, "Name must be 1 to 32 characters", ud); return; }
+  patch_profile(mt_patch_name_body(clean), cb, ud);
+}
+void mt_set_avatar_preset(const char *id, MtCb cb, void *ud) {
+  if (!mt_avatar_preset_ok(id)) { if (cb) cb(0, "That profile change was rejected", ud); return; }
+  patch_profile(mt_patch_avatar_preset_body(id), cb, ud);
+}
+void mt_set_avatar_jpeg(const unsigned char *jpeg, size_t n, MtCb cb, void *ud) {
+  size_t cap = 32 + ((n + 2) / 3) * 4 + 8;
+  char *url = malloc(cap);
+  if (!url || !mt_avatar_data_url(jpeg, n, url, cap)) { free(url); if (cb) cb(0, "Image is larger than 150 KB", ud); return; }
+  cJSON *body = mt_patch_avatar_image_body(url);
+  free(url);
+  patch_profile(body, cb, ud);
+}
+void mt_clear_avatar(MtCb cb, void *ud) { patch_profile(mt_patch_avatar_clear_body(), cb, ud); }
 
 void mt_tick(void) {
   if (!mt_active() || busy) return;

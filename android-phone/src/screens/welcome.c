@@ -1177,14 +1177,25 @@ void welcome_tick(void) {
   if (forceG || (!forceW && first)) open_guide(1); else if (has && (forceW || strcmp(seen, W.ver))) { chainTour = !forceW && tour_due_again(); open_guide(0); } else if (tour_due_again()) open_guide(1);
 }
 void welcome_open_now(void) {
+#ifdef SB_PHONE
+  W.checked = 1; return; /* the phone uses its own What's new sheet, never the guide's support page */
+#endif
   if (W.checked || W.open || getenv("SB_STRESS") || player_open()) return; /* (a phone's film already starting: the guide waits for Home, welcome_tick) */
   W.checked = 1; int has = load(); const char *seen = store_get("whatsNewSeen", ""); int first = !store_get("guideSeen", NULL) && !seen[0];
   if (first) open_guide(1); else if (has && strcmp(seen, W.ver)) { chainTour = tour_due_again(); open_guide(0); } else if (tour_due_again()) open_guide(1); else return;
   W.in.on = 0; W.fromSignIn = 1; /* already in: the loading fades off it, its glows carrying on */
 }
-void welcome_show_guide(void) { if (W.open && !W.closing) return; load(); W.checked = 1; open_guide(1); }
+void welcome_show_guide(void) {
+#ifdef SB_PHONE
+  return;
+#endif
+  if (W.open && !W.closing) return; load(); W.checked = 1; open_guide(1); }
 const char *welcome_support_url(void) { if (!W.url[0]) load(); return W.url; }
-void welcome_show_whatsnew(void) { if ((W.open && !W.closing) || !load()) return; W.checked = 1; open_guide(0); } /* Settings > About: the version's page again */
+void welcome_show_whatsnew(void) {
+#ifdef SB_PHONE
+  extern void ph_whatsnew_show(void); ph_whatsnew_show(); return;
+#endif
+  if ((W.open && !W.closing) || !load()) return; W.checked = 1; open_guide(0); } /* Settings > About: the version's page again */
 const char *welcome_github_url(void) { if (!W.url[0]) load();
 #ifdef SB_PHONE
   if (W.gh[0] && strstr(W.gh, "github.com/stremio-origin/")) return "https://github.com/stremio-origin/android-phone"; /* (a phone: its own repository, not the TV's) */

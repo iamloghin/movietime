@@ -56,11 +56,7 @@ void card_at(const Item *it, float x, float y, float w, float h, int wide, int l
   if (coll && pressed) x += app_card_shake_dx(); /* (held anyway: a short soft shake) */
   lift_begin_z(key, pressed, hold, x, y, w, h, r, 0.04f);
   card_draw_wh(it, x, y, w, h, wide, label, 1);
-  if (!strcmp(it->type, "movie")) { const cJSON *m = sb_meta_cached(it->type, it->id);
-    if (m) { time_t t0 = time(NULL); struct tm tm_; localtime_r(&t0, &tm_); int today = (tm_.tm_year + 1900) * 10000 + (tm_.tm_mon + 1) * 100 + tm_.tm_mday;
-      int st = cinema_status("movie", js_str(m, "released", ""), js_str(m, "dvdRelease", ""), atoi(js_str(m, "year", "0")), today, cinema_digital_seen(it->id));
-      if (st) { const char *lb = st == CINEMA_SOON ? T("Soon") : T("Cinema"); float pw = text_width(lb, 16, 800, 0) + 16; gfx_rrect(x + 10, y + h - (label && !wide ? 78 : 32), pw, 24, 12, RGBA(180, 70, 40, 230)); text_draw(lb, x + 18, y + h - (label && !wide ? 78 : 32) + 3, 16, 800, WHITE_A(255), 0, 0, ALIGN_LEFT); } }
-    }
+  if (!strcmp(it->type, "movie") && cinema_in_cinemas(it->id)) { const char *lb = T("Cinema"); float pw = text_width(lb, 16, 800, 0) + 16; gfx_rrect(x + 10, y + h - (label && !wide ? 78 : 32), pw, 24, 12, RGBA(180, 70, 40, 230)); text_draw(lb, x + 18, y + h - (label && !wide ? 78 : 32) + 3, 16, 800, WHITE_A(255), 0, 0, ALIGN_LEFT); }
   lift_end(key, x, y, w, h, r);
   if (hold > 0) hold_trace_draw(x, y, w, h, r, hold);
 }

@@ -25,16 +25,33 @@ int main(void) {
   ok(cinema_status("movie", "1994-10-14", "2008-08-15", 1994, today, -1) == CINEMA_NONE, "a film with a past DVD date is not in cinemas");
 
   char b[160];
-  cinema_badge(CINEMA_NOW, 0, "", today, b, sizeof b);
-  ok(!strcmp(b, "In Cinemas • No Digital Release Yet"), "English in-cinemas badge");
-  cinema_badge(CINEMA_SOON, 0, "", today, b, sizeof b);
-  ok(!strcmp(b, "Coming to Cinemas • No Digital Release Yet"), "English upcoming badge");
   cinema_badge(CINEMA_NOW, 1, "", today, b, sizeof b);
-  ok(!strcmp(b, "În cinematografe • Fără lansare digitală"), "Romanian in-cinemas badge");
-  cinema_badge(CINEMA_SOON, 1, "", today, b, sizeof b);
-  ok(!strcmp(b, "Urmează în cinema • Fără lansare digitală"), "Romanian upcoming badge");
-  cinema_badge(CINEMA_NOW, 0, "2027-02-10T00:00:00.000Z", today, b, sizeof b);
-  ok(!strcmp(b, "In Cinemas • No Digital Release Yet • 2027-02-10"), "a known future digital date is appended");
+  ok(!strcmp(b, "În cinematografe · lansare digitală neanunțată"), "the old badge no longer says there is no digital release");
+  ok(!strstr(b, "Fără lansare") && !strstr(b, "fără lansare"), "never says fara lansare digitala");
+
+  cinema_catalog_begin();
+  cinema_note_meta("tt45368240", "released", "2026-11-12", 1);
+  cinema_release_label("tt45368240", 1, b, sizeof b);
+  ok(!strcmp(b, "În cinematografe · disponibil digital din 12 nov. 2026"), "released digital date uses the Romanian day");
+  cinema_note_meta("tt1", "announced", "2027-01-15", 1);
+  cinema_release_label("tt1", 1, b, sizeof b);
+  ok(!strcmp(b, "În cinematografe · lansare digitală pe 15 ian. 2027"), "announced digital date uses the Romanian day");
+  cinema_note_meta("tt2", "", "", 1);
+  cinema_release_label("tt2", 1, b, sizeof b);
+  ok(!strcmp(b, "În cinematografe · lansare digitală neanunțată"), "missing digital fields stay unannounced");
+  ok(cinema_in_cinemas("tt2"), "a catalog title keeps its label");
+  cinema_note_meta("tt2", "released", "2026-11-12", 0);
+  ok(cinema_in_cinemas("tt2"), "a later meta refresh does not clear the label");
+  cinema_release_label("tt2", 1, b, sizeof b);
+  ok(!strcmp(b, "În cinematografe · disponibil digital din 12 nov. 2026"), "detail fields update the wording without hiding the label");
+  cinema_note_missing("tt2", 1);
+  ok(cinema_in_cinemas("tt2"), "an undeployed detail route does not hide a catalog title");
+  cinema_note_missing("tt9", 0);
+  cinema_release_label("tt9", 1, b, sizeof b);
+  ok(!cinema_in_cinemas("tt9") && b[0] == 0, "a live 404 hides the label");
+  char st[16], dt[24];
+  cinema_fields_of("", "released", "", "2026-11-12", st, sizeof st, dt, sizeof dt);
+  ok(!strcmp(st, "released") && !strcmp(dt, "2026-11-12"), "camelCase digital fields are read");
   cinema_badge(CINEMA_NONE, 0, "", today, b, sizeof b);
   ok(b[0] == 0, "no badge once a digital release is confirmed");
 

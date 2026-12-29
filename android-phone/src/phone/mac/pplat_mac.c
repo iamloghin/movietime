@@ -33,6 +33,8 @@ void pplat_dl_dirs(char *out, size_t cap) { snprintf(out, cap, "phone\t%s/Movies
 int pplat_media_caps(void) { return 1 | 32 | 128; }
 static int macPick; void pplat_pick_folder(void) { macPick = 1; }
 int pplat_folder_take(char *out, size_t cap) { if (!macPick) return 0; macPick = 0; snprintf(out, cap, "%s/Movies/Stremio Origin", getenv("HOME") ? getenv("HOME") : "/tmp"); return 1; }
+void pplat_pick_photo(void) {}
+int pplat_photo_take(char *out, size_t cap) { (void)out; (void)cap; return 0; }
 void pplat_haptic_k(int kind, float s) { (void)kind; (void)s; }
 void pplat_app_ended(void) {}
 void pplat_tilt(float *x, float *y) { *x = 0; *y = 0; }

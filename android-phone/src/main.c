@@ -283,7 +283,6 @@ int main(int argc, char **argv) {
   { extern void profiles_account_enter(const char *); extern const char *sb_user_id(void); sb_profiles_init(); { extern void p2p_server_init(void); p2p_server_init(); } profiles_account_enter(sb_user_id());
     { const char *pa = getenv("SB_PROF_ADD"); extern int profiles_add(const char *, unsigned, int, char *, size_t); char pid[12]; if (pa && *pa && sb_user_id() && profiles_add(pa, 0x7f3a9c21u, 3, pid, sizeof pid)) fprintf(stderr, "[profiles] development: a profile added (%s)\n", pid); } } /* (SB_PROF_ADD=Name: a test profile, for the account carrier's test) */ /* the person last in use (with one profile: nothing at all) */
   { extern void crashrep_start(void); crashrep_start(); } /* (a refused report dropped; one from a crash at start sent now, before the window) */
-  int supportReload = argc > 1 && argv[1] && strstr(argv[1], "autoReload") != NULL; /* counted after the first frame */
   int memMb = plat_mem_total_mb();
   int w, h; Uint32 flags; plat_window_size(&w, &h, &flags);
   { /* always the TV's own resolution (a saved "uiRes" from older versions is ignored); SB_RES=720 draws at 1280x720
@@ -376,8 +375,7 @@ int main(int argc, char **argv) {
   static int inBg; /* the app out of sight: no drawing, a few looks a second at what downloads */
   SDL_AddEventWatch(bg_watch, NULL); /* (going behind: the watchdog told at once, before a system that stops the loop does) */
   while (!app_quitting()) {
-    { static int late; if (!late && frame >= 1) { late = 1; /* after the first frame: cache trim and the support card are not needed to show Home */
-        extern void supportcard_start(int autoReload); supportcard_start(supportReload);
+    { static int late; if (!late && frame >= 1) { late = 1; /* after the first frame: cache trim is not needed to show Home */
 #ifdef SB_WEBOS
         cache_prune_start(40);
 #else
