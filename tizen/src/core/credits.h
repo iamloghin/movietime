@@ -3,7 +3,7 @@
    Main thread only; never blocks: a title not known yet is asked for and answered by a later frame. */
 #ifndef SB_CREDITS_H
 #define SB_CREDITS_H
-enum { CRED_CAST = 0, CRED_DIRECTOR, CRED_WRITER };
+enum { CRED_CAST = 0, CRED_DIRECTOR, CRED_WRITER, CRED_CREATOR };
 typedef struct { char name[128], role[96], img[300]; int tid, kind; } Credit;   /* img: a TMDB photo address, "" none; tid: TMDB's person id */
 /* the people of an IMDb title (type "movie" / "series"): their count when known (*out stays valid until the next call
    for another title), -1 while they are being asked for, 0 when TMDB has none (or there is no key) */

@@ -46,10 +46,10 @@ int main(void) {
   CHECK(!strstr(lab, "fără") && !strstr(lab, "Fără") && !strstr(lab, "fara"), "never says there is no digital release");
   CHECK(mt_avatar_preset_count() >= 12 && !strcmp(mt_avatar_preset_id(0), "fox") && mt_avatar_face("owl") >= 0 && mt_avatar_face("robot") >= 0, "preset avatars");
   CHECK(mt_avatar_preset_known("origin-new") && !mt_avatar_preset_known("bad id"), "unknown preset ids stay acceptable");
-  CHECK(mt_release_cmp("v2026.12.29-2", "v2026.12.29-1") > 0, "later build of the same day is newer");
-  CHECK(mt_release_cmp("v2026.12.29-1", "v2026.12.29-2") < 0, "earlier build of the same day is older");
+  CHECK(mt_release_cmp("v2026.12.29-3", "v2026.12.29-2") > 0, "later build of the same day is newer");
+  CHECK(mt_release_cmp("v2026.12.29-2", "v2026.12.29-3") < 0, "earlier build of the same day is older");
   CHECK(mt_release_cmp("v2026.12.30-1", "v2026.12.29-9") > 0, "a later day is newer");
-  CHECK(mt_release_cmp("v2026.12.29-2", "v2026.12.29-2") == 0, "the same release compares equal");
+  CHECK(mt_release_cmp("v2026.12.29-3", "v2026.12.29-3") == 0, "the same release compares equal");
   if (fails) printf("%d of %d checks failed\n", fails, checks);
   else printf("all ok (%d checks)\n", checks);
   return fails != 0;

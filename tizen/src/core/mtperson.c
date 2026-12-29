@@ -34,6 +34,7 @@ static void copy_cred(MtCredit *out, int *n, const cJSON *arr) {
     const char *role = js_str(c, "character", js_str(c, "job", ""));
     snprintf(o->role, sizeof o->role, "%s", role);
     o->year = (int)js_num(c, "year", 0);
+    o->pop = (float)js_num(c, "popularity", 0);
   }
 }
 

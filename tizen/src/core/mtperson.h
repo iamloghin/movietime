@@ -2,11 +2,12 @@
 #ifndef SB_MTPERSON_H
 #define SB_MTPERSON_H
 
-#define MT_CRED_MAX 24
+#define MT_CRED_MAX 48
 
 typedef struct {
   char id[16], type[8], name[128], poster[300], role[96];
   int year;
+  float pop;
 } MtCredit;
 
 typedef struct {
