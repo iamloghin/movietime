@@ -1,14 +1,16 @@
-/* One person from the MovieTime backend: photo, bio, and credit rows. */
+/* One person from the MovieTime backend: photo, and credits merged into one list. */
 #ifndef SB_PERSON_H
 #define SB_PERSON_H
 #include "core/stremio.h"
 
 #define PERSON_CRED 48
 #define PERSON_ROWS 4
+#define PERSON_FLAT 96
 
 typedef struct {
   char id[SB_ID], type[8], name[128], poster[512], role[96];
   int year;
+  float popularity;
 } PersonCred;
 
 typedef struct {
@@ -21,6 +23,8 @@ typedef struct {
 
 int person_id_ok(const char *id);
 int person_parse(const char *json, PersonPage *out);
+/* acting, directing, writing and creator, one title once, most popular first */
+int person_flat(const PersonPage *p, PersonCred *out, int max);
 /* GET /api/v1/person/{id} with the profile header. cb gets NULL on 401/404/timeout. */
 void person_fetch(const char *id, void (*cb)(const PersonPage *p, void *ud), void *ud);
 

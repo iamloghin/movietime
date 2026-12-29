@@ -42,6 +42,13 @@ int main(void) {
     "\"credits\":{\"acting\":[{\"imdb_id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Film\",\"year\":1994,\"character\":\"Red\"}],"
     "\"directing\":[],\"writing\":[{\"imdb_id\":\"tt0068646\",\"type\":\"movie\",\"name\":\"Other\",\"year\":1972,\"job\":\"Writer\"}],\"creator\":[]}}";
   ok(person_parse(pj, &page) && !strcmp(page.name, "Actor") && page.n[0] == 1 && page.n[2] == 1 && page.n[1] == 0, "person payload parses credit rows");
+  { PersonCred flat[8]; int nf = person_flat(&page, flat, 8);
+    ok(nf == 2 && !strcmp(flat[0].id, "tt0111161") && !strcmp(flat[1].id, "tt0068646"), "person credits merge into one list"); }
+  { const char *dup = "{\"id\":7,\"name\":\"Both\",\"credits\":{\"acting\":[{\"imdb_id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Film\",\"year\":1994,\"popularity\":2}],"
+      "\"directing\":[{\"imdb_id\":\"tt0111161\",\"type\":\"movie\",\"name\":\"Film\",\"year\":1994,\"popularity\":9},{\"imdb_id\":\"tt0068646\",\"type\":\"movie\",\"name\":\"Other\",\"year\":1972,\"popularity\":4}],\"writing\":[],\"creator\":[]}}";
+    PersonCred flat[8]; ok(person_parse(dup, &page), "duplicate credit payload parses");
+    int nf = person_flat(&page, flat, 8);
+    ok(nf == 2 && !strcmp(flat[0].id, "tt0111161") && flat[0].popularity == 9 && !strcmp(flat[1].id, "tt0068646"), "merged credits drop the repeated title"); }
   ok(person_id_ok("nm0000138") && person_id_ok("42") && !person_id_ok("tt0111161"), "person ids are nm or digits");
 
   ok(ver_cmp("v2026.12.29-3", "v2026.12.29-2") > 0, "later release number is newer");
