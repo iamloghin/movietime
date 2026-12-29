@@ -27,11 +27,13 @@
 #define SB_APP_ID "tv.movietime.app"
 #endif
 
-#define UPD_GH "https://api.github.com/repos/stremio-origin/webos/releases?per_page=8"
-#define UPD_MAN "https://stremio-origin.github.io/webos/api/apps/" SB_APP_ID "/manifest.json"
-typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
+#ifndef MOVIETIME_RELEASE
+#define MOVIETIME_RELEASE "v2026.12.29-2"
+#endif
+#define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
+typedef struct { char ver[32], url[512], html[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
-  char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
+  char cur[32], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
   int pill, pf; double hideAt, openAt; Tween pa, slide, dot; unsigned long job; int started;
   SGlass glass; unsigned shown, glassFor; double shownAt, goAt; /* the capsule's frosted glass, baked once each time it comes out */
   int kind; struct { char lb[128], badge[48]; void (*ok)(void); int pend; } n; /* kind 1: the other notice's capsule */
@@ -43,13 +45,11 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
+  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
-  for (int i = 0; i < 2 && !U.cur[0]; i++) {
+  for (int i = 0; i < 2 && !U.appinfo[0]; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
-    FILE *f = fopen(p, "rb"); if (!f) continue; char b[4096]; size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f);
-    cJSON *j = cJSON_Parse(b); cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
-    if (cJSON_IsString(v) && v->valuestring) { snprintf(U.cur, sizeof U.cur, "%s", v->valuestring); snprintf(U.appinfo, sizeof U.appinfo, "%s", p); }
-    cJSON_Delete(j);
+    FILE *f = fopen(p, "rb"); if (!f) continue; fclose(f); snprintf(U.appinfo, sizeof U.appinfo, "%s", p);
   }
   { char w[1200], sh[1200]; snprintf(w, sizeof w, "%s/relaunch.wait", plat_data_dir()); snprintf(sh, sizeof sh, "%s/relaunch.sh", plat_data_dir()); if (access(w, F_OK)) unlink(sh); } /* the script that opened the app again after its update: done once it stops waiting */
   /* a remembered update that is now installed (or older) is forgotten */
@@ -58,16 +58,22 @@ static void read_current(void) {
 }
 const char *update_current(void) { read_current(); return U.cur; }
 const char *update_avail(void) { return U.has ? U.avail.ver : NULL; }
+const char *update_html_url(void) { return U.has && U.avail.html[0] ? U.avail.html : ""; }
 int update_note_count(void) { return U.has ? U.avail.nnotes : 0; }
 const char *update_note(int i) { return U.has && i >= 0 && i < U.avail.nnotes ? U.avail.notes[i] : ""; }
 int update_state(void) { return U.state; }
 const char *update_msg(void) { return U.msg; }
 unsigned update_serial(void) { return U.serial; }
 
+static const char *rel_body(const char *s) { return s && (*s == 'v' || *s == 'V') ? s + 1 : (s ? s : ""); }
 static int ver_cmp(const char *a, const char *b) {
+  a = rel_body(a); b = rel_body(b);
   for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
     if (x != y) return x > y ? 1 : -1;
     a = a ? strchr(a, '.') : NULL; if (a) a++; b = b ? strchr(b, '.') : NULL; if (b) b++; }
+  { const char *da = a ? strchr(a, '-') : NULL, *db = b ? strchr(b, '-') : NULL;
+    long x = da ? strtol(da + 1, NULL, 10) : 0, y = db ? strtol(db + 1, NULL, 10) : 0;
+    if (x != y) return x > y ? 1 : -1; }
   return 0;
 }
 static int ws(const char *s) { return *s == ' ' || *s == '\t' || *s == '\v' || *s == '\f' || *s == '\r' ? 1 : !strncmp(s, "\xc2\xa0", 2) ? 2 : 0; }
@@ -119,44 +125,22 @@ static void done(const Rel *best, int manual) {
   }
   changed();
 }
-static void on_manifest(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel r; memset(&r, 0, sizeof r); int ok = 0; lastSt = st;
-  cJSON *m = st == 200 ? cJSON_Parse((const char *)body) : NULL; if (cJSON_IsObject(m)) reached = 1;
-  cJSON *v = cJSON_GetObjectItemCaseSensitive(m, "version"), *u = cJSON_GetObjectItemCaseSensitive(m, "ipkUrl"), *h = cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(m, "ipkHash"), "sha256");
-  if (cJSON_IsString(v) && cJSON_IsString(u) && cJSON_IsString(h) && *v->valuestring && *u->valuestring && *h->valuestring) {
-    size_t ul = strlen(u->valuestring);
-    if (ul > 8 && !strcmp(u->valuestring + ul - 8, "_arm.ipk")) { /* the listing may name another build under the same id: only this package's kind */
-      ok = 1; snprintf(r.ver, sizeof r.ver, "%s", v->valuestring); snprintf(r.url, sizeof r.url, "%s", u->valuestring); snprintf(r.sha, sizeof r.sha, "%s", h->valuestring);
-      cJSON *ns = cJSON_GetObjectItemCaseSensitive(m, "notes"), *x;
-      if (cJSON_IsArray(ns)) { cJSON_ArrayForEach(x, ns) if (r.nnotes < 5 && cJSON_IsString(x)) snprintf(r.notes[r.nnotes++], 256, "%s", x->valuestring); }
-      else { cJSON *rn = cJSON_GetObjectItemCaseSensitive(m, "releaseNotes"); r.nnotes = notes_from(cJSON_IsString(rn) ? rn->valuestring : NULL, r.notes); } }
-  }
-  cJSON_Delete(m);
-  done(ok ? &r : NULL, manual);
-}
-static int is_hex64(const char *s) { for (int i = 0; i < 64; i++) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0; return !s[64]; }
 static void on_releases(int st, const unsigned char *body, size_t len, void *ud) {
-  (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); lastSt = st;
-  cJSON *list = st == 200 ? cJSON_Parse((const char *)body) : NULL, *r, *a;
-  const char *pre = SB_APP_ID "_"; size_t pl = strlen(pre);
-  cJSON *arr = cJSON_IsArray(list) ? list : NULL; reached = arr != NULL;
-  cJSON_ArrayForEach(r, arr) {
-    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) || cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) continue;
-    cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {
-      cJSON *nm = cJSON_GetObjectItemCaseSensitive(a, "name"), *dg = cJSON_GetObjectItemCaseSensitive(a, "digest"), *du = cJSON_GetObjectItemCaseSensitive(a, "browser_download_url");
-      if (!cJSON_IsString(nm) || !cJSON_IsString(dg) || !cJSON_IsString(du)) continue;
-      const char *n = nm->valuestring; int x, y, z, used = 0;
-      if (strncmp(n, pre, pl) || sscanf(n + pl, "%d.%d.%d%n", &x, &y, &z, &used) != 3 || strcmp(n + pl + used, "_arm.ipk")) continue; /* ^<appid>_(\d+\.\d+\.\d+)_arm\.ipk$ */
-      { const char *q = n + pl; for (int i = 0; i < used; i++) if (!((q[i] >= '0' && q[i] <= '9') || q[i] == '.')) used = -1; if (used < 0) continue; }
-      if (strncmp(dg->valuestring, "sha256:", 7) || !is_hex64(dg->valuestring + 7)) continue;
-      char ver[24]; snprintf(ver, sizeof ver, "%.*s", used, n + pl);
-      if (has && ver_cmp(ver, best.ver) <= 0) continue;
-      memset(&best, 0, sizeof best); has = 1; snprintf(best.ver, sizeof best.ver, "%s", ver); snprintf(best.url, sizeof best.url, "%s", du->valuestring); snprintf(best.sha, sizeof best.sha, "%s", dg->valuestring + 7);
+  (void)len; int manual = (int)(size_t)ud; Rel best; memset(&best, 0, sizeof best); lastSt = st;
+  cJSON *r = st == 200 ? cJSON_Parse((const char *)body) : NULL;
+  reached = cJSON_IsObject(r);
+  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+    const char *tag = cJSON_IsString(cJSON_GetObjectItemCaseSensitive(r, "tag_name")) ? cJSON_GetObjectItemCaseSensitive(r, "tag_name")->valuestring : "";
+    const char *html = cJSON_IsString(cJSON_GetObjectItemCaseSensitive(r, "html_url")) ? cJSON_GetObjectItemCaseSensitive(r, "html_url")->valuestring : "";
+    if (tag[0]) {
+      snprintf(best.ver, sizeof best.ver, "%s", tag);
+      snprintf(best.html, sizeof best.html, "%s", html[0] ? html : "https://github.com/iamloghin/movietime/releases/latest");
       cJSON *b = cJSON_GetObjectItemCaseSensitive(r, "body"); best.nnotes = notes_from(cJSON_IsString(b) ? b->valuestring : NULL, best.notes);
+      cJSON_Delete(r); done(&best, manual); return;
     }
   }
-  cJSON_Delete(list);
-  if (has) done(&best, manual); else { const char *mf = getenv("SB_UPD_MAN"); net_get_timeout(mf ? mf : UPD_MAN, 15000, on_manifest, ud); } /* (SB_UPD_MAN: development, another manifest) */
+  cJSON_Delete(r);
+  done(NULL, manual);
 }
 void update_check(int manual) {
   read_current();
@@ -164,61 +148,12 @@ void update_check(int manual) {
   const char *gh = getenv("SB_UPD_GH"); /* development: another release list (a local server) */
   if (!manual && !forceCheck && !gh && now_ms() - atof(store_get("updAt", "0")) < 6 * 3600000.0 && !*store_get("updVer", "")) { U.state = UPD_IDLE; return; }
   U.state = UPD_CHECKING; U.msg[0] = 0; changed();
-  net_get_timeout(gh ? gh : UPD_GH, 15000, on_releases, (void *)(size_t)manual);
+  net_get_hdr(gh ? gh : UPD_GH, "Accept: application/vnd.github+json\nUser-Agent: MovieTime-webOS", on_releases, (void *)(size_t)manual);
 }
 
-/* ---- install ---- */
-static char waitPath[1200], shPath[1200];
-static void relaunch_cancel(void) { if (waitPath[0]) unlink(waitPath); if (shPath[0]) unlink(shPath); }
-/* the Channel runs this as root, apart from the app: once appinfo.json shows the new version (at most 5 min), the app opens again */
-static void relaunch_arm(void) {
-#ifdef SB_ANDROIDTV
-  return; /* (Android TV: its installer opens the app again; no Channel, no script) */
-#endif
-  if (!U.appinfo[0]) return;
-  char *sh = shPath; snprintf(sh, sizeof shPath, "%s/relaunch.sh", plat_data_dir()); snprintf(waitPath, sizeof waitPath, "%s/relaunch.wait", plat_data_dir());
-  FILE *w = fopen(waitPath, "w"); if (w) fclose(w);
-  FILE *f = fopen(sh, "w"); if (!f) return;
-  fprintf(f, "#!/bin/sh\n# the app opens again once its update is in (written by the app before it asked for the install)\n"
-             "M='%s'\ni=0\nwhile [ $i -lt 150 ] && [ -f \"$M\" ]; do\n  sleep 2; i=$((i+1))\n"
-             "  if grep -q '\"version\": *\"%s\"' '%s' 2>/dev/null; then rm -f \"$M\"; sleep 2; luna-send -n 1 -f luna://com.webos.applicationManager/launch '{\"id\":\"%s\"}' >/dev/null 2>&1; exit 0; fi\n"
-             "done\nrm -f \"$M\"\n", waitPath, U.avail.ver, U.appinfo, SB_APP_ID);
-  fclose(f);
-  char cmd[1400]; snprintf(cmd, sizeof cmd, "setsid sh '%s' >/dev/null 2>&1 </dev/null &", sh);
-  cJSON *p = cJSON_CreateObject(); cJSON_AddStringToObject(p, "command", cmd); char *ps = cJSON_PrintUnformatted(p); cJSON_Delete(p);
-  char *r = plat_luna_call("luna://org.webosbrew.hbchannel.service/exec", ps, 3000); free(ps);
-  fprintf(stderr, "[update] relaunch waiter: %s\n", r ? r : "(no answer)"); free(r);
-}
-static void on_install(const char *payload, void *ud) {
-  (void)ud; cJSON *j = cJSON_Parse(payload); if (!j) return;
-  cJSON *rv = cJSON_GetObjectItemCaseSensitive(j, "returnValue"), *et = cJSON_GetObjectItemCaseSensitive(j, "errorText"), *st = cJSON_GetObjectItemCaseSensitive(j, "statusText"), *pg = cJSON_GetObjectItemCaseSensitive(j, "progress");
-  if (cJSON_IsFalse(rv) || (cJSON_IsString(et) && et->valuestring)) {
-    const char *e = cJSON_IsString(et) ? et->valuestring : "";
-    /* no Channel on this TV, or the app may not call it (an app installed in developer mode without the
-       Channel): the hub answers at once, and the way that is left is the Channel's own install */
-    int noChannel = strstr(e, "does not exist") || strstr(e, "Unknown service") || strstr(e, "Denied") || strstr(e, "not allowed") || strstr(e, "Not permitted");
-    int ask = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "permission")); /* (Android TV: the system's leave to install is still to be given; its page is open: not a failure) */
-    U.state = UPD_AVAIL; snprintf(U.msg, sizeof U.msg, "%s", ask ? e : noChannel ? T("Install it from the Homebrew Channel") : T1("The update failed: {e}", "e", e));
-    if (ask) { fprintf(stderr, "[update] waiting for the leave to install apps (the request stays: given, the download starts by itself)\n"); changed(); cJSON_Delete(j); return; }
-    if (U.job) { plat_luna_cancel(U.job); U.job = 0; } relaunch_cancel();
-    fprintf(stderr, "[update] install failed: %s\n", e); toast(noChannel ? T("Install it from the Homebrew Channel") : T("The update failed"), 2500, NULL);
-    changed(); cJSON_Delete(j); return;
-  }
-  if (cJSON_IsString(st) && st->valuestring) { char pc[16] = ""; if (U.state != UPD_INSTALLING) { U.state = UPD_INSTALLING; fprintf(stderr, "[update] installing %s (the leave given)\n", U.avail.ver); } /* (the download that waited for the leave to install) */ if (cJSON_IsNumber(pg)) snprintf(pc, sizeof pc, " %d%%", (int)(pg->valuedouble + 0.5)); snprintf(U.msg, sizeof U.msg, "%s%s", T(st->valuestring), pc); }
-  if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "finished"))) { snprintf(U.msg, sizeof U.msg, "%s", T("Installed: the app opens again in a moment")); fprintf(stderr, "[update] installed %s\n", U.avail.ver); }
-  changed(); cJSON_Delete(j);
-}
 void update_install(void) {
-  if (app_now() - U.openAt < 0.9) return; /* the OK that opened this page */
-  if (!U.has) { update_check(1); return; }
-  if (U.state == UPD_INSTALLING) return;
-  U.state = UPD_INSTALLING; snprintf(U.msg, sizeof U.msg, "%s", T("Downloading…")); changed();
-  fprintf(stderr, "[update] installing %s\n", U.avail.ver);
-  relaunch_arm();
-  cJSON *p = cJSON_CreateObject(); cJSON_AddStringToObject(p, "ipkUrl", U.avail.url); cJSON_AddStringToObject(p, "ipkHash", U.avail.sha); cJSON_AddStringToObject(p, "id", SB_APP_ID); cJSON_AddTrueToObject(p, "subscribe");
-  char *ps = cJSON_PrintUnformatted(p); cJSON_Delete(p);
-  U.job = plat_luna_subscribe("luna://org.webosbrew.hbchannel.service/install", ps, on_install, NULL); free(ps);
-  if (!U.job) { U.state = UPD_AVAIL; snprintf(U.msg, sizeof U.msg, "%s", T("Install it from the Homebrew Channel")); relaunch_cancel(); changed(); } /* no Channel (or the Mac preview) */
+  /* webOS developer-mode apps cannot install a package themselves: About shows the release QR instead */
+  if (!U.has) update_check(1);
 }
 
 /* ---- the notice ---- */
@@ -312,6 +247,4 @@ void update_tick(float dt) {
   if (!U.started && app_now() > 8 && app_splash_done && !player_open() && app_idle() > 1) { U.started = 1; nextAt = app_now() + 6 * 3600; forceCheck = 1; update_check(0); forceCheck = 0; }
   else if (U.started && nextAt && app_now() >= nextAt && !player_open() && app_idle() > 1 && U.state != UPD_CHECKING && U.state != UPD_INSTALLING) { nextAt = app_now() + 6 * 3600; forceCheck = 1; update_check(0); forceCheck = 0; }
   if (pillPend && !player_open() && !U.pill && U.pa.v <= 0.001f) { pillPend = 0; pill_show(); }
-  { static int autoI = -1; if (autoI < 0) autoI = getenv("SB_UPD_AUTOINSTALL") != NULL; /* development: Install pressed 3 s after the notice (the whole update, untouched) */
-    if (autoI && U.has && U.state == UPD_AVAIL && U.shown && app_now() - U.shownAt > 3) { autoI = 0; U.openAt = 0; update_install(); } }
 }

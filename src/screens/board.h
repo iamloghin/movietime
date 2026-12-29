@@ -12,6 +12,7 @@ int  board_shelf_card(void);  /* Discover's For you shelf: the trailer plays in 
 int  board_sample(Item *out, int max, char *rowTitle, int cap); /* titles from Home's first poster rows (Discover's when Home has none) and the first one's title, for the guide's pictures */       /* Discover's spotlight has the focus (it moves on by itself: no background trailer) */
 void board_playing_mark(float x, float y, float h, float a); /* a poster's "its trailer plays" mark, at a (the melt) */
 int board_row_items(const char *id, const Item **items); /* the focused row's cards, when it lists id */
+int board_from_cinema(void); /* 1 when the focused Home row is În cinema */
 /* Edit Home: every row Home can have, in the person's order (homeLayout), with its hidden flag; kind 0 Continue
    Watching, 1 Upcoming, 2 Live TV, 3 a catalog (d: its index among the home catalogs) */
 #include "core/homeslots.h" /* HomeSlot */

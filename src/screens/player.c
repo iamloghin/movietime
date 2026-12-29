@@ -38,6 +38,7 @@
 #include "core/seekprev.h"
 #include "core/mkvsubs.h"
 #include "core/picsubs.h"
+#include "core/hit.h"
 #include "core/cinesync.h"
 #include "core/prefsubs.h"
 #include "core/movietime.h"
@@ -2123,19 +2124,20 @@ static void miss_check(void) {
 static void miss_draw(void) {
   if (!MS.on) return;
   gfx_rect(0, 0, SB_W, SB_H, BLACK_A(160));
-  float w = 820, h = 280, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
+  float w = SB_W * 0.56f; if (w > SB_W * 0.60f) w = SB_W * 0.60f; float h = 300, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
   gfx_rrect(x, y, w, h, 22, RGB(0x1c, 0x1a, 0x24)); gfx_ring(x, y, w, h, 22, 1.4f, WHITE_A(40));
-  text_draw(T("Vrei să continui fără subtitrare?"), SB_W / 2, y + 48, 34, 800, WHITE_A(255), 0, w - 60, ALIGN_CENTER);
-  const char *labs[2] = { T("Da, continuă"), T("Anulează") };
-  for (int i = 0; i < 2; i++) { float bw = 280, bh = 64, bx = SB_W / 2 - bw - 16 + i * (bw + 32), by = y + h - 100;
+  text_draw_wrapped(T("Continue without subtitles?"), SB_W / 2, y + 40, w - 72, 2, 32, 800, WHITE_A(255), 0, ALIGN_CENTER, 40);
+  const char *labs[2] = { T("Yes, continue"), T("Cancel") };
+  for (int i = 0; i < 2; i++) { float bw = 260, bh = 64, bx = SB_W / 2 - bw - 16 + i * (bw + 32), by = y + h - 100;
     if (MS.sel == i) lglass_accent(bx, by, bw, bh, bh / 2, 1); else { gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A(18)); gfx_ring(bx, by, bw, bh, bh / 2, 1, WHITE_A(40)); }
-    text_draw(labs[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, MS.sel == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER); }
+    text_draw(labs[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, MS.sel == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER);
+    hit_add(bx, by, bw, bh, NULL, NULL, 0, 0); }
 }
 static int miss_key(int k) {
   if (!MS.on) return 0;
   if (k == K_LEFT) MS.sel = 0; else if (k == K_RIGHT) MS.sel = 1;
-  else if (k == K_OK) { if (MS.sel == 0) { mt_missing_remember(P.id); MS.on = 0; play_on(); } else { MS.on = 0; close_player(0, 0); } }
-  else if (k == K_BACK) { MS.on = 0; close_player(0, 0); }
+  else if (k == K_OK) { if (MS.sel == 0) { mt_missing_remember(P.id); MS.on = 0; play_on(); } else { MS.on = 0; if (paused()) play_on(); } }
+  else if (k == K_BACK) { MS.on = 0; if (paused()) play_on(); }
   return 1;
 }
 void player_key(int k, int down) {

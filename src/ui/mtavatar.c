@@ -48,9 +48,16 @@ static unsigned pal_of(const char *id) {
 }
 
 void mtavatar_draw_preset(const char *id, float cx, float cy, float d, float alpha) {
-  int kind = mt_preset_kind(id); if (kind < 0 || d <= 1 || alpha <= 0.002f) return;
-  FaceLife l = { 0, 0.08f, 0, 0 };
-  face_draw((unsigned)kind, (int)(pal_of(id) % FACE_PALETTES), cx, cy, d, &l, alpha);
+  if (!id || d <= 1 || alpha <= 0.002f) return;
+  for (int i = 0; i < mt_preset_count(); i++) if (!strcmp(mt_preset_id(i), id) && mt_preset_url(i)[0]) {
+    GLuint t = img_get_shaped(mt_preset_url(i), (int)d, (int)d, d / 2, 1);
+    if (t) { gfx_image(t, cx - d / 2, cy - d / 2, d, d, d / 2, WHITE_A((int)(255 * alpha)), 0, 0, 1, 1); return; }
+  }
+  int kind = mt_preset_kind(id);
+  if (kind >= 0) { FaceLife l = { 0, 0.08f, 0, 0 }; face_draw((unsigned)kind, (int)(pal_of(id) % FACE_PALETTES), cx, cy, d, &l, alpha); return; }
+  gfx_circle(cx, cy, d / 2, col_alpha(0xff3A4A6Au, alpha));
+  char ini[2] = { id[0] ? (char)toupper((unsigned char)id[0]) : '?', 0 };
+  text_draw(ini, cx, cy - text_line_height((int)(d * 0.42f)) / 2.0f, (int)(d * 0.42f), 800, col_alpha(0xffffffffu, alpha), 0, 0, ALIGN_CENTER);
 }
 
 void mtavatar_draw(float cx, float cy, float d) {
