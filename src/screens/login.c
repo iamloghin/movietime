@@ -43,6 +43,12 @@ static void do_connect(void) {
   snprintf(L.id, sizeof L.id, "%s", n);
   L.err[0] = 0; toast(T("Connecting…"), 1500, NULL); mt_connect(n, on_boot, NULL);
 }
+/* a short profile ID (the phone, or Connect). A Stremio auth key is longer and is ignored. */
+void login_finish(const char *id) {
+  if (L.done || !id || !*id || strlen(id) > 16) return;
+  char n[32]; if (!mt_norm_id(id, n, sizeof n)) return;
+  snprintf(L.id, sizeof L.id, "%s", n); do_connect();
+}
 static void enter(const void *p) { (void)p;
   memset(&L, 0, sizeof L); L.t0 = app_now(); L.revealAt = app_now() + 0.2; reveal();
 }

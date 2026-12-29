@@ -62,6 +62,7 @@ int main(void) {
   CHECK(!strcmp(store_get("uiLang", ""), "ro"), "interface language");
   CHECK(!strcmp(store_get("prefSub1", ""), "ron") && !strcmp(store_get("prefSub2", ""), "eng"), "preferred subtitle languages");
   CHECK(!strcmp(store_get("prefSubOnly", ""), "true") && !strcmp(store_get("subsContSync", ""), "true"), "subtitle flags");
+  CHECK(!strcmp(store_get("subsBold", ""), "true") && !strcmp(store_get("subsColor", ""), "#FFFFFF"), "subtitle appearance");
   CHECK(!strcmp(store_get("mtAllowPluginEdits", ""), "false") && !mt_allow_plugin_edits(), "plugin edits locked");
   cJSON *ads = store_node("addons");
   CHECK(ads && cJSON_GetArraySize(ads) == 2, "enabled plugins loaded, disabled skipped");

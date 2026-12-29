@@ -147,9 +147,11 @@ static void apply_settings(const cJSON *s) {
     char b[8]; snprintf(b, sizeof b, "%d", off); store_set("subsPosPct", b);
   }
   const char *tc = js_either(s, "subtitles_text_color", "subtitlesTextColor", NULL);
-  if (tc && tc[0] == '#') { char c[8]; snprintf(c, sizeof c, "%.7s", tc); store_set("subsColor", c); }
+  if (tc && tc[0] == '#' && strlen(tc) >= 7) { char c[8]; snprintf(c, sizeof c, "%.7s", tc); store_set("subsColor", c); }
   const char *oc = js_either(s, "subtitles_outline_color", "subtitlesOutlineColor", NULL);
-  if (oc && oc[0] == '#') { char c[8]; snprintf(c, sizeof c, "%.7s", oc); store_set("subsOutlineColor", c); }
+  if (oc && oc[0] == '#' && strlen(oc) >= 7) { char c[8]; snprintf(c, sizeof c, "%.7s", oc); store_set("subsOutlineColor", c); }
+  const char *bc = js_either(s, "subtitles_background_color", "subtitlesBackgroundColor", NULL);
+  if (bc && bc[0] == '#' && strlen(bc) >= 7) { char c[8]; snprintf(c, sizeof c, "%.7s", bc); store_set("subsBgColor", c); }
   if (cJSON_GetObjectItemCaseSensitive(s, "subtitles_bold") || cJSON_GetObjectItemCaseSensitive(s, "subtitlesBold"))
     store_set("subsBold", js_bool_either(s, "subtitles_bold", "subtitlesBold", 0) ? "true" : "false");
   int bgOn = js_bool_either(s, "subtitles_background_enabled", "subtitlesBackgroundEnabled", -1);
@@ -303,7 +305,7 @@ void mt_disconnect(void) {
 
 int mt_settings_key(const char *key) {
   static const char *K[] = { "uiLang", "prefSub1", "prefSub2", "prefSub3", "prefSubOnly", "subsContSync", "subsLang",
-    "defaultAudioTrack", "subtitleSize", "subsPosPct", "subsColor", "subsOutlineColor", "subsBold", "subsBgStyle",
+    "defaultAudioTrack", "subtitleSize", "subsPosPct", "subsColor", "subsOutlineColor", "subsBold", "subsBgStyle", "subsBgColor",
     "enableNextVideo", "bingeWatch", NULL };
   if (!key) return 0; for (int i = 0; K[i]; i++) if (!strcmp(K[i], key)) return 1; return 0;
 }
@@ -343,8 +345,9 @@ static void put_settings(void) {
   int opac = !on ? 0 : !strcmp(bg, "1") ? 100 : 60;
   cJSON_AddBoolToObject(o, "subtitles_background_enabled", on); cJSON_AddBoolToObject(o, "subtitlesBackgroundEnabled", on);
   cJSON_AddStringToObject(o, "subtitles_background_style", style); cJSON_AddStringToObject(o, "subtitlesBackgroundStyle", style);
-  cJSON_AddStringToObject(o, "subtitles_background_color", on ? "#000000" : "");
-  cJSON_AddStringToObject(o, "subtitlesBackgroundColor", on ? "#000000" : "");
+  { const char *bc = store_get("subsBgColor", "#000000");
+    cJSON_AddStringToObject(o, "subtitles_background_color", on ? bc : "");
+    cJSON_AddStringToObject(o, "subtitlesBackgroundColor", on ? bc : ""); }
   cJSON_AddNumberToObject(o, "subtitles_background_opacity", opac); cJSON_AddNumberToObject(o, "subtitlesBackgroundOpacity", opac);
   cJSON_AddBoolToObject(o, "autoplay_next", !strcmp(store_get("enableNextVideo", "true"), "true"));
   cJSON_AddBoolToObject(o, "binge_watching", !strcmp(store_get("bingeWatch", "true"), "true"));

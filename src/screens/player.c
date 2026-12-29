@@ -457,8 +457,13 @@ static void save_progress(int push) { double d = dur(); if (!P.id[0] || no_lib()
   if (ep && (P.marked || P.ended || at_credits())) lib_set_progress(P.id, &it, P.next.vid, 1, 0, push);
   else lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
   { int se = !strcmp(P.type, "series") ? P.season : -1, epn = !strcmp(P.type, "series") ? P.episode : -1;
-    mt_play_telemetry(P.subLang, "", P.saddon[0] ? P.saddon : P.st.addon, P.sname[0] ? P.sname : P.st.name, P.res ? P.res : "");
-    mt_history_progress(P.id, P.type, P.name, P.poster, P.vid, se, epn, video_time() * 1000, d * 1000, P.marked, P.marked ? 1 : 0);
+    { char sl[24] = "", lb[96] = "";
+      if (!strcmp(P.curSub, "off") || !P.curSub[0]) { snprintf(sl, sizeof sl, "off"); snprintf(lb, sizeof lb, "Off"); }
+      else if (!strncmp(P.curSub, "emb:", 4)) { int n = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) { snprintf(sl, sizeof sl, "%s", P.emb[i].lang); snprintf(lb, sizeof lb, "%s", P.emb[i].name[0] ? P.emb[i].name : P.emb[i].lang); } }
+      else if (!strncmp(P.curSub, "ext:", 4)) { snprintf(sl, sizeof sl, "%s", P.pick.lang); snprintf(lb, sizeof lb, "%s", P.pick.addon[0] ? P.pick.addon : P.pick.lang); }
+      mt_play_telemetry(sl, lb, P.saddon[0] ? P.saddon : P.st.addon, P.sname[0] ? P.sname : P.st.name, P.res ? P.res : ""); }
+    { cJSON *lit = lib_get(P.id); int tw = lit ? (int)js_num(js_obj(lit, "state"), "timesWatched", 0) : 0; if (P.marked && tw < 1) tw = 1;
+      mt_history_progress(P.id, P.type, P.name, P.poster, P.vid, se, epn, video_time() * 1000, d * 1000, P.marked, tw); }
     if (push) mt_history_flush(); }
   if (push) fprintf(stderr, "[lib] place kept: %s at %.0f of %.0f s\n", P.vid, video_time(), d);
   P.lastSave = now_(); }
@@ -3051,7 +3056,7 @@ static const CueIx *cue_ix(void) {
 static int sub_is_arabic(void) { const char *l = ""; /* the subtitles on are Arabic (a file's, an addon's or the film's own) */
   if (!strncmp(P.curSub, "ext:", 4)) l = P.pick.lang; else if (!strncmp(P.curSub, "emb:", 4)) { int n = atoi(P.curSub + 4); for (int i = 0; i < P.nEmb; i++) if (P.emb[i].idx == n) l = P.emb[i].lang; }
   return !strncasecmp(l, "ar", 2) && (!l[2] || l[2] == '-' || l[2] == '_' || !strcasecmp(l, "ara") || !strncasecmp(l, "arab", 4)); }
-static int subw(void) { return subfont_w(600); } /* (the subtitles' weight in the viewer's fonts) */
+static int subw(void) { return subfont_w(!strcmp(store_get("subsBold", "false"), "true") ? 800 : 600); } /* (the subtitles' weight in the viewer's fonts) */
 static void draw_mkv_line(const MkvLine *l, float bx, float by, int px, uint32_t col, uint32_t ol, float bo, int align) {
   float lh = px * 1.35f; char buf[1024]; snprintf(buf, sizeof buf, "%s", l->t); char *lp[12]; int n = 0; for (char *c = strtok(buf, "\n"); c && n < 12; c = strtok(NULL, "\n")) lp[n++] = c;
   int an = l->an ? l->an : 2; float y = an >= 7 ? by : an >= 4 ? by - n * lh / 2 : by - n * lh; /* numpad: 7-9 hang from the point, 1-3 stand on it */
