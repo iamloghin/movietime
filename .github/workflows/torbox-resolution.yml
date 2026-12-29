@@ -14,6 +14,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 4
       - uses: actions/setup-node@v5
         with:
           node-version: 24
@@ -22,3 +23,9 @@ jobs:
       - run: |
           echo '{"extends":"./tsconfig.json","exclude":["node_modules"],"include":["app/**/*.ts","app/**/*.tsx","lib/**/*.ts","tests/torbox-library.test.ts"]}' > tsconfig.discover.json
           npx tsc -p tsconfig.discover.json --noEmit
+      - name: Compare the same authenticated synthetic torrent against production source
+        run: |
+          node --experimental-strip-types --no-warnings --loader ./tests/loader.mjs --test tests/compare.test.ts
+          git show 1a9afe1ad32b3ae7941300973ab974a78bdd7cb5:backend/lib/torbox-fallback.ts > lib/torbox-fallback.ts
+          git show 1a9afe1ad32b3ae7941300973ab974a78bdd7cb5:backend/app/api/v1/torbox/library/route.ts > app/api/v1/torbox/library/route.ts
+          BASELINE=yes node --experimental-strip-types --no-warnings --loader ./tests/loader.mjs --test tests/compare.test.ts
