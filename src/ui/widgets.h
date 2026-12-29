@@ -27,6 +27,7 @@ float meta_draw_p(const MetaParts *p, float x, float y, uint32_t color, int alig
 #define WIDE_H 242
 #define CARD_GAP 24
 void card_draw(const Item *it, float x, float y, int wide, int label, int loadArt);
+void card_cinema_row(int on); /* the Cinema pill is drawn only while this is set, for the În cinema row */
 /* what a card shows that only changes with its data, resolved once per item (rows keep one beside each item): the
    picture's address (artOverride: a translated poster), the address to fetch ahead, the wide card's label and time left */
 typedef struct { char art[512], pre[512], lbl[300], left[64]; float leftW; unsigned lg; int cat; } CardPrep; /* cat: a landscape catalog's card (#116) */

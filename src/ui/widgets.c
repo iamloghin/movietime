@@ -11,6 +11,7 @@
 #include "core/keys.h"
 #include "core/i18n.h"
 #include "core/live.h"
+#include "core/ratings.h"
 #include "ui/livewall.h"
 #include <stdio.h>
 #include <time.h>
@@ -216,6 +217,8 @@ int ph_hold(void) { static int h = -1; if (h < 0) h = getenv("SB_PH_HOLD") != NU
 
 /* ---- cards ---- */
 static char cardKey[SB_ID + 16]; /* the card drawn now: "poster:<id>" (a poster flies to the title page's cover) */
+static int cinemaRow;
+void card_cinema_row(int on) { cinemaRow = on; }
 static void card_art(const char *src, float x, float y, float w, float h, float r, int wide, int loadArt, int *shown) {
   *shown = 0;
   int fit = wide ? 1 : 0; GLuint tex = 0;                 /* posters fill the card as they are; wide art is cover-cropped */
@@ -308,8 +311,12 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
   if (!strcmp(it->id, LIVE_ALL_ID)) { allch_tile(x, y, w, h); return 1; }
   if (!cp) { card_prep(&own, it, wide, NULL); cp = &own; } /* a card without its own: resolved here, as before */
   card_art(cp->art, x, y, w, h, CARD_R, wide, loadArt, &shown);
+  if (shown < 0 && !wide && it->poster[0] && cp->art[0] && strcmp(cp->art, it->poster)) card_art(it->poster, x, y, w, h, CARD_R, wide, loadArt, &shown); /* metahub missed: the original poster */
   gfx_clip_push(x, y, w, h);
   if (shown < 0) { gfx_clip_pop(); card_standin(it, x, y, w, h, CARD_R, wide, 0); gfx_clip_push(x, y, w, h); } /* the art failed: its stand-in, never an empty card */
+  if (!wide && sb_is_imdb(it->id)) ratings_bar_draw(it->id, x + 8, y + h - 36, w - 16);
+  if (cinemaRow && !wide) { const char *pill = T("Cinema"); float pw = text_width(pill, 18, 800, 0.4f) + 20, ph = 28;
+    gfx_rrect(x + 10, y + 10, pw, ph, 8, RGB(0x33, 0xBE, 0x61)); text_draw(pill, x + 20, y + 14, 18, 800, WHITE_A(255), 0.4f, 0, ALIGN_LEFT); }
   int cat = wide && cp->cat; if (cat) wide = 0; /* (#116: a landscape catalog's card: 16:9, otherwise a poster's, its marks and no name over it) */
   if (label && !wide) { float lh = text_line_height(25), gh = 34 + lh + 13; gfx_rrect_v(x, y + h - gh, w, gh, 0, BLACK_A(0), BLACK_A(235)); text_draw(it->name, app_rtl() ? x + w - 15 : x + 15, y + h - 13 - lh, 25, 600, WHITE_A(255), 0, w - 30, ALIGN_START); }
   /* on a poster: watched, a disc with a check, always in the top corner; saved to the Library (not on the Library's own

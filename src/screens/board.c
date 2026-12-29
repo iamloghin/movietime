@@ -8,6 +8,7 @@
 #include "core/store.h"
 #include "core/homeslots.h"
 #include "core/incinema.h"
+#include "core/ratings.h"
 #include "ui/livewall.h"
 #include "screens/livepeek.h"
 #include "screens/saver.h"
@@ -404,6 +405,24 @@ static int disc_catalog(void) { /* the strip's choice into the listing's members
     else if (req && m) sb_disc_with_genre(&d, gg[0]); /* (one that needs a genre: its first, as the official app) */
     DS.m[DS.nm++] = d; }
   return DS.nm > 0; }
+/* The În cinema row keeps its place. Filling it does not rebuild Home, so catalog answers already on the way still land. */
+static void cinema_sync(Board *b) {
+  if (!b || b->kind) return;
+  incinema_refresh();
+  int at = -1; for (int i = 0; i < b->n; i++) if (!strcmp(b->rows[i].key, "cinema")) at = i;
+  if (at < 0) {
+    Row *r = row_add(b, "In cinema", 0, 0); if (!r) return;
+    snprintf(r->key, sizeof r->key, "cinema"); r->hidden = 1; r->answered = 1;
+    int dest = 0; for (int i = 0; i < b->n - 1; i++) if (!strcmp(b->rows[i].key, "cw") || !strcmp(b->rows[i].title, "Continue Watching")) { dest = i + 1; break; }
+    if (dest < b->n - 1) { Row tmp = b->rows[b->n - 1]; memmove(&b->rows[dest + 1], &b->rows[dest], sizeof(Row) * (size_t)(b->n - 1 - dest)); b->rows[dest] = tmp; }
+    at = dest < b->n ? dest : b->n - 1;
+  }
+  ItemList cin; int n = incinema_copy(&cin);
+  Row *r = &b->rows[at];
+  itemlist_clear(&r->items);
+  r->items = cin; r->answered = 1; r->hidden = n <= 0;
+  if (r->col >= r->items.n) r->col = r->items.n ? r->items.n - 1 : 0;
+}
 static void load_catalog_rows(Board *b, int disc, int keep) {
   int oldRow = b->rowIdx; KeptRow *kp = NULL; int nk = 0, focK = -1;
   if (keep && b->n && (kp = calloc((size_t)b->n, sizeof *kp))) { nk = b->n; focK = b->rowIdx < b->n ? b->rowIdx : -1;
@@ -418,6 +437,7 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   /* Home: its rows in the person's order (core of Edit Home), a hidden one never made */
   static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
   int all = editAll; /* (every row, the hidden ones too) */
+  int catN = 0, cinemaPlaced = 0;
   for (int si = 0; si < ns; si++) { if (slots[si].hidden && !all) continue;
     if (!disc && slots[si].kind == 4) continue; /* Home hides For you / Pentru dvs., as on the phone */
     if (slots[si].kind == 4) { int n0 = b->n; ItemList fy; memset(&fy, 0, sizeof fy); /* For you (core/taste.h): the picks for the moment, as a row */
@@ -426,17 +446,14 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
     if (slots[si].kind < 3) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
       if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
+    if (!disc && !cinemaPlaced) { cinema_sync(b); cinemaPlaced = 1; } /* before the first catalog is asked, so later answers keep their row */
     int d = slots[si].d; if (d < 0 || d >= nd) continue;
     if (!disc && (!strcasecmp(defs[d].title, "For you") || !strcmp(defs[d].title, "Pentru dvs.") || !strcmp(defs[d].title, "Pentru tine"))) continue;
     Row *r = row_add(b, defs[d].title, 0, 0); if (!r) break; int ri = (int)(r - b->rows); r->def = defs[d]; r->hasDef = 1; snprintf(r->key, sizeof r->key, "%s", slots[si].key); r->dim = slots[si].hidden != 0;
     int k = -1; for (int j = 0; j < nk && k < 0; j++) if (same_row(&kp[j], r->title, &r->def, 1)) k = j;
-    if (k >= 0) { r->col = kp[k].col; if (kp[k].items.n) { r->answered = 1; r->items = kp[k].items; memset(&kp[k].items, 0, sizeof kp[k].items); row_lcat(r); r->skipAt = kp[k].skipAt; r->more = kp[k].more; r->hidden = 0; continue; } } /* (what it had, kept: not asked again) */
-    if (disc || ri <= 3) { r->asked = 1; sb_catalog(&defs[d], on_catalog, tok(b, ri)); } } /* Home asks the first rows now; the rest as the focus nears them */
-  if (!disc) { incinema_refresh(); ItemList cin; if (incinema_copy(&cin) > 0) { Row *r = row_add(b, "In cinema", 0, 0);
-      if (r) { r->items = cin; r->hidden = 0; snprintf(r->key, sizeof r->key, "cinema");
-        int at = 0; for (int i = 0; i < b->n - 1; i++) if (!strcmp(b->rows[i].key, "cw") || !strcmp(b->rows[i].title, "Continue Watching")) { at = i + 1; break; }
-        if (at < b->n - 1) { Row tmp = b->rows[b->n - 1]; memmove(&b->rows[at + 1], &b->rows[at], sizeof(Row) * (size_t)(b->n - 1 - at)); b->rows[at] = tmp; } }
-      else itemlist_clear(&cin); } }
+    if (k >= 0) { r->col = kp[k].col; if (kp[k].items.n) { r->answered = 1; r->items = kp[k].items; memset(&kp[k].items, 0, sizeof kp[k].items); row_lcat(r); r->skipAt = kp[k].skipAt; r->more = kp[k].more; r->hidden = 0; catN++; continue; } } /* (what it had, kept: not asked again) */
+    if (disc || catN < 4) { r->asked = 1; sb_catalog(&defs[d], on_catalog, tok(b, ri)); } catN++; } /* Home asks the first catalog rows now; the rest as the focus nears them */
+  if (!disc) { if (!cinemaPlaced) cinema_sync(b); else cinema_sync(b); }
   if (keep) for (int i = 0; i < b->n; i++) { Row *r = &b->rows[i]; if (r->hasDef || r->closing || r->filt || r->grid) continue; int found = 0;
     for (int j = 0; j < nk && !found; j++) if (same_row(&kp[j], r->title, &r->def, 0)) found = 1;
     if (!found && nk && r->title[0]) { r->opening = 1; r->openAt = app_now(); r->hk = 0; tween_set(&r->a, 0); for (int c = 0; c < r->items.n && c < 48; c++) r->oldIdx[c] = -1; r->moveAt = app_now(); r->moveOff = 0; continue; } /* a row just come (Upcoming after a mark): it opens, its cards fading in */
@@ -1252,7 +1269,7 @@ static void uf_carry(Board *b, int from, int to) { if (b->kind != 0 || style_sho
 static void spot_leave(Board *b) { b->featOn = 0; b->featAt = 0; if (b->scoped[0]) { b->scoped[0] = 0; accent_scope(NULL, NULL, NULL); } }
 static double navAt;
 static int board_key(Board *b, int k) {
-  if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) navAt = app_now();
+  if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) { navAt = app_now(); ratings_scroll(); }
   if (b->ptrHold) { b->ptrHold = 0; Row *hr = b->rowIdx >= 0 && b->rowIdx < b->n ? &b->rows[b->rowIdx] : NULL; if (hr) slide_row(hr); } /* a key: the rows follow the focus again */
   if (spotOn(b)) { feat_fill(b); if (fy_key(b, k)) return 1;
     if (k == K_BACK && fy_back(b)) return 1; /* (More like this: a step back along its trail) */
@@ -1286,13 +1303,14 @@ static void card_focus(int r, int c) { Board *b = cur(); if (!b || r >= b->n || 
   if (!b->ptrHold) { b->ptrHold = 1; b->holdRow = spotOn(b) ? -1 : b->rowIdx; } /* pointed at: highlighted where it is, nothing slides or scrolls under the hand */
   topNav.active = 0; if (spotOn(b)) spot_leave(b); b->rowIdx = r; row->col = c; if (row->popCol != c) { row->popCol = c; focus_pop(&row->pop); } hero_soon(b, hs_ms(b)); row_more(b, r); }
 static void board_tick(float dt) {
-  { static unsigned cineGen; unsigned g = incinema_gen(); if (g != cineGen) { cineGen = g; if (boards[0].built && cur() == &boards[0]) board_rebuild(); else boards[0].built = 0; } }
+  { static unsigned cineGen; unsigned g = incinema_gen(); if (g != cineGen) { cineGen = g; if (boards[0].built) cinema_sync(&boards[0]); else boards[0].built = 0; } }
   if (SCR == SCR_HOME) homeedit_home_tick(); /* (Edit Home asked for from Settings: once Home shows) */
   { extern void edit_tick(float dt); edit_tick(dt); } home_size_tick(dt);
   disc_wait_tick(); fy_tick(&boards[1], dt);
   { static int offered; if (!offered && getenv("SB_TASTE_OFFER") && app_now() > 14 && SCR == SCR_HOME) { offered = 1; ItemList r; if (taste_row(&r, 1) > 0) tasteoffer_show(&r.items[0]); itemlist_clear(&r); } } /* (development: the end-of-film marks, for a picture) */
   for (int k = 0; k < 2; k++) { Board *bb = &boards[k]; double now = app_now(); for (int i = 0; i < bb->n; i++) { Row *r = &bb->rows[i]; if (r->retryAt > 0 && now >= r->retryAt && r->hasDef) { r->retryAt = 0; r->asked = 1; sb_catalog(&r->def, on_catalog, tok(bb, i)); } } } /* (rows that had no answer: asked again) */
   { Board *hb = &boards[0]; int base = hb->rowIdx < 0 ? 0 : hb->rowIdx; for (int i = 0; i < hb->n; i++) { Row *r = &hb->rows[i]; if (!r->hasDef || r->asked || r->answered || r->items.n) continue; if (i < base - 1 || i > base + 3) continue; r->asked = 1; sb_catalog(&r->def, on_catalog, tok(hb, i)); } } /* Home: a catalog row is asked as the focus comes within three rows */
+  { Board *wb = cur(); if (wb) { int r0 = wb->rowIdx < 0 ? 0 : wb->rowIdx; for (int i = r0; i < wb->n && i <= r0 + 1; i++) { Row *r = &wb->rows[i]; for (int c = 0; c < r->items.n && c < 16; c++) if (sb_is_imdb(r->items.items[c].id)) ratings_want(r->items.items[c].id); } } } /* posters on screen and the next row */
   Board *b = cur(); if (!b) return; tween_tick(&FL.a, dt); if (FL.open && !filtOn(b)) filt_close(); if (b->kind == 1) filt_live(b);
   timer_tick(&b->fade, dt); nudge_tick(&b->nudge, dt);
   if (b->kind == 1) { int sp = spotOn(b), hs = b->heroSet && b->heroSpot;
@@ -1580,7 +1598,7 @@ static void card_at(const Row *r, const Item *it, const CardPrep *cp, float x, f
     while (px > 16 && text_wrap_count(it->name, nw, 3, px, wt, 0) > 2) px -= 2; int nl = text_wrap_count(it->name, nw, 2, px, wt, 0); nc = col_alpha(nc, ufNameK);
     if (ufNameK <= 0.003f) {} else if (nl > 1) text_draw_wrapped(it->name, x + cw / 2, y + ch + 10, nw, 2, px, wt, nc, 0, ALIGN_CENTER, px * 1.18f); else text_draw(it->name, x + cw / 2, y + ch + 10, px, wt, nc, 0, 0, ALIGN_CENTER); }
   else if (r->round) { card_draw_round(it, x, y, cw); text_draw(it->name, x + cw / 2, y + ch + 14, 22, bold ? 700 : 600, bold ? WHITE_A(255) : WHITE_A(200), 0, cw + 8, ALIGN_CENTER); }
-  else { int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load);
+  else { card_cinema_row(!strcmp(r->key, "cinema")); int sh = gone ? card_draw_wh(it, x, y, cw, ch, land(r), r->label, 0) : card_draw_prep(it, cp, x, y, cw, ch, land(r), r->label, load); card_cinema_row(0);
     if (ly == LY_CINEMA && !WIDE(r) && sh >= 0 && strcmp(it->id, LIVE_ALL_ID)) { int in = r->items.n && (uintptr_t)it >= (uintptr_t)r->items.items && (uintptr_t)it < (uintptr_t)(r->items.items + r->items.n); cine_words(r, in ? (int)(it - r->items.items) : -1, it, x, y, cw, ch); } } /* (a stand-in already says its name) */
   if (k != 1) gfx_scale_pop(); }
 static int tr_can(const Row *r);

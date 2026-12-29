@@ -22,11 +22,11 @@ android {
         applicationId APP_ID
         minSdk 21
         targetSdk 35
-        /* the version is the TV app's (pkg/appinfo.json): one train for every platform */
-        def ver = System.getenv('SB_VERSION') ?: new groovy.json.JsonSlurper().parse(file('../../pkg/appinfo.json')).version   /* SB_VERSION=1.0.9: a test build numbered below the release (the update flow) */
-        def p = ver.tokenize('.').collect { it as int }
+        /* MovieTime release tag vYYYY.MM.DD-N, embedded as MOVIETIME_RELEASE */
+        def ver = System.getenv('MOVIETIME_RELEASE') ?: 'v2026.12.29-2'
+        def m = (ver =~ /^v(\d+)\.(\d+)\.(\d+)-(\d+)$/)
         versionName ver
-        versionCode p[0] * 10000 + p[1] * 100 + p[2]
+        versionCode m.matches() ? ((m[0][1] as int) * 1000000 + (m[0][2] as int) * 10000 + (m[0][3] as int) * 100 + (m[0][4] as int)) : 1
     }
 
     compileOptions {

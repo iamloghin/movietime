@@ -37,6 +37,10 @@ static int cache_file(const char *k, int age, char *path, size_t cap) { (void)k;
 static void cache_write(const char *k, const void *b, size_t n) { assert(n < sizeof disk); memcpy(disk, b, n); disk[n] = 0; diskWrites++; }
 static void addon_cache_hints(const cJSON *j, AddonCache *h) { h->maxAge = (int)js_num(j, "cacheMaxAge", 0); }
 static int sb_is_imdb(const char *id) { return id && id[0] == 't' && id[1] == 't'; }
+static int sb_addon_system(const cJSON *a) { return a && !strcmp(js_str(js_obj(a, "manifest"), "id", ""), "app.movietime.meta"); }
+static void mtsync_profile_header(char *out, size_t cap) { if (out && cap) out[0] = 0; }
+static const char *mtsync_sync_url(void) { return "https://movietime-sync.vercel.app"; }
+static unsigned net_get_hdr(const char *url, const char *extraHeader, NetCb cb, void *ud) { (void)extraHeader; return net_get(url, cb, ud); }
 static void copy_str(char *out, size_t cap, const char *s) { snprintf(out, cap, "%s", s); }
 static int live; static void *rec[64]; /* request records alive */
 static void *t_calloc(size_t n, size_t s) { void *p = calloc(n, s); rec[live++] = p; return p; }

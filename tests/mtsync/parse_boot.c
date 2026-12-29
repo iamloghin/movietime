@@ -22,6 +22,8 @@ void profiles_set_ask_at_start(int on) { (void)on; }
 void lib_invalidate(void) {}
 void sb_addons_replaced(void) {}
 void sb_forget_local(void) {}
+void sb_meta_system_sync(void) {}
+void ratings_pref_apply(const char *csv) { (void)csv; }
 const char *prefsubs_at(int i) { (void)i; return ""; }
 int prefsubs_only(void) { return 0; }
 int contsync_enabled(void) { return 0; }

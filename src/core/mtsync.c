@@ -8,6 +8,7 @@
 #include "core/contsync.h"
 #include "core/i18n.h"
 #include "core/update.h"
+#include "core/ratings.h"
 #include <unistd.h>
 const char *plat_data_dir(void);
 const char *plat_asset_dir(void);
@@ -303,6 +304,7 @@ void mtsync_apply_plugins(const cJSON *plugins) {
   cJSON *ad = mtsync_plugins_to_addons(plugins);
   store_set_node("addons", ad); store_flush();
   extern void sb_addons_replaced(void); sb_addons_replaced();
+  sb_meta_system_sync();
 }
 
 void mtsync_apply_history(const cJSON *history, int replace) {
@@ -407,6 +409,10 @@ void mtsync_apply_public_profile(const cJSON *p) {
     store_set("mtAllowPluginEdits", allow ? "true" : "false");
   }
   apply_avatar(p);
+  { const cJSON *rs = cJSON_GetObjectItemCaseSensitive(p, "rating_sources");
+    if (!rs) rs = cJSON_GetObjectItemCaseSensitive(p, "ratingSources");
+    if (cJSON_IsString(rs) && rs->valuestring) ratings_pref_apply(rs->valuestring);
+    else if (cJSON_IsArray(rs)) { char csv[200]; csv[0] = 0; const cJSON *e; cJSON_ArrayForEach(e, rs) if (cJSON_IsString(e) && e->valuestring) { size_t u = strlen(csv); snprintf(csv + u, sizeof csv - u, "%s%s", u ? "," : "", e->valuestring); } if (csv[0]) ratings_pref_apply(csv); } }
   cJSON *u = cJSON_CreateObject();
   cJSON_AddStringToObject(u, "_id", nid); cJSON_AddStringToObject(u, "email", mtsync_display_name());
   store_set_node("user", u);
@@ -427,7 +433,7 @@ static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
   if (st == 200 && b) {
     cJSON *j = cJSON_Parse((const char *)b);
     const cJSON *p = j && js_obj(j, "profile") ? js_obj(j, "profile") : j;
-    if (p && cJSON_IsObject(p) && (js_str(p, "display_name", NULL) || js_str(p, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(p, "avatar"))) {
+    if (p && cJSON_IsObject(p) && (js_str(p, "display_name", NULL) || js_str(p, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(p, "avatar") || cJSON_GetObjectItemCaseSensitive(p, "rating_sources"))) {
       mtsync_apply_public_profile(p);
       store_flush();
       cJSON_Delete(j);
@@ -449,9 +455,23 @@ static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
 static void patch_profile(const char *body, MtCb cb, void *ud) {
   if (!mtsync_signed_in()) { if (cb) cb(0, "Not signed in", ud); return; }
   if (patchBusy) { if (cb) cb(0, "Save already running", ud); return; }
-  char url[512]; snprintf(url, sizeof url, "%s/api/v1/profiles/%s", mtsync_sync_url(), mtsync_profile_id());
+  char url[512], hdr[220]; snprintf(url, sizeof url, "%s/api/v1/profiles/%s", mtsync_sync_url(), mtsync_profile_id());
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mtsync_profile_id());
   patchBusy = 1; patchCb = cb; patchUd = ud;
-  net_send("PATCH", url, "Content-Type: application/json", body, strlen(body), 12000, on_patch, NULL);
+  net_send("PATCH", url, hdr, body, strlen(body), 12000, on_patch, NULL);
+}
+void mtsync_profile_header(char *out, size_t cap) {
+  if (!out || !cap) return;
+  if (!mtsync_signed_in() || !mtsync_profile_id()[0]) { out[0] = 0; return; }
+  snprintf(out, cap, "X-MovieTime-Profile: %s", mtsync_profile_id());
+}
+void mtsync_set_rating_sources(const char *csv, MtCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject(); cJSON *a = cJSON_AddArrayToObject(o, "rating_sources");
+  char buf[200]; snprintf(buf, sizeof buf, "%s", csv ? csv : "");
+  for (char *p = buf; *p; ) { char *c = strchr(p, ','); if (c) *c = 0; if (*p) cJSON_AddItemToArray(a, cJSON_CreateString(p)); if (!c) break; p = c + 1; }
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  if (!body) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  patch_profile(body, cb, ud); free(body);
 }
 void mtsync_set_display_name(const char *name, MtCb cb, void *ud) {
   char norm[96];
@@ -777,5 +797,6 @@ void mtsync_sign_out(void) {
   store_remove("mtProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits");
   avatar_clear_file(); store_remove("mtAvatarRev");
   sb_forget_local();
+  sb_meta_system_sync();
 }
 int mtsync_disabled_take(void) { int d = disabled; disabled = 0; return d; }

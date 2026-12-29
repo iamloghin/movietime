@@ -6,6 +6,7 @@
 void nosubui_cancel(void);
 void nosubui_tick(void);
 int  nosubui_open_p(void);
+void nosubui_hold(void); /* keep the dialog as the overlay while it is open */
 int  nosubui_visible(void);
 /* 1: play now (not remembered path already logged). 0: popup is open, do not play. */
 int  nosubui_before_play(const NosubSnap *snap, void (*go)(void), int from_streams);
