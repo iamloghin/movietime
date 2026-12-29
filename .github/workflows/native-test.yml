@@ -1,0 +1,27 @@
+name: MovieTime native test builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/native-rebuild]
+    paths: ['ci/**', '.github/workflows/native-test.yml']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android-tv, android-phone, tizen, webos]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ci/native-test.sh "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.platform }}-test
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 7
