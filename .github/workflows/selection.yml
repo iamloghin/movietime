@@ -12,7 +12,8 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          mkdir -p stubs/core stubs/screens
-          touch stubs/core/net.h stubs/screens/player.h
-          gcc -g -fsanitize=address,undefined -I. -Istubs -Iandroid-phone/src -Iandroid-phone/third_party/cjson ci/selection.c android-phone/third_party/cjson/cJSON.c -lm -o selection
+          mkdir -p stubs/ui stubs/core stubs/screens
+          sed -n '/^void app_pointer_button(/,/^}/p' android-phone/src/core/app.c > stubs/pointer.inc
+          touch stubs/ui/gfx.h stubs/core/net.h stubs/screens/player.h
+          gcc -g -fsanitize=address,undefined -I. -Istubs -Iandroid-phone/src -Iandroid-phone/third_party/cjson ci/selection.c android-phone/src/core/hit.c android-phone/third_party/cjson/cJSON.c -lm -o selection
           ./selection

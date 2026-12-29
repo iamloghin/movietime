@@ -16,8 +16,8 @@ static const char *profile="A";
 #define toast(m,t,k) (++errors)
 #define DISC_BOTTOM 0
 #define DISC_TOP 100
-#define SB_W 1920
-#define SB_H 1080
+#define SB_W 720
+#define SB_H 1540
 #define T(x) (x)
 #define gfx_rect(...)
 #define gfx_rrect(...)
@@ -32,10 +32,21 @@ static void player_play_at(Stream *s,const char *type,const char *id,const char 
   assert(!strcmp(id,"link") && !strcmp(vid,"link") && !strcmp(type,"movie") && !pos);
   ++starts;
 }
-static struct { void (*tap)(int,int); int key,i; } hits[12];
-static void hit_act(float x,float y,float w,float h,void (*tap)(int,int),int k,int i) {
-  if (i>=0) hits[nHits++]=(typeof(hits[0])){tap,k,i};
-}
+#include "core/hit.h"
+void gfx_xform_point(float *x,float *y) {}
+#define NOW 42
+#define PTR_DEDUPE 0.2
+#define saver_on() 0
+#define ptr_show()
+#define idle_touch()
+#define nosub_holds_input() 1
+#define ptr_hush()
+#define ptr_keep(d)
+#define key_core(...)
+void player_ptr(int type,float x,float y) {}
+static int crumbClick;
+static struct { float x,y; double okKeyAt,clickAt; int eatUp,down; Hit act; } PTR;
+#include "pointer.inc"
 static char request[256];
 static void *pending;
 static void (*reply)(int,const unsigned char*,size_t,void*);
@@ -47,8 +58,10 @@ static int net_post_hdr_t(const char *url,const char *body,const char *ct,const 
 #include "shared/discover_cloud.h"
 static void answer(int code,const char *s) { reply(code,(const unsigned char *)s,strlen(s),pending); }
 static void tap(int i) {
-  nHits=0; cloud_draw(); assert(i<nHits);
-  hits[i].tap(hits[i].key,hits[i].i);
+  hit_begin(); cloud_draw();
+  float x=360,y=DISC_TOP+66+43+i*96+(cloud.message?76:0);
+  assert(hit_at(x,y) && hit_at(x,y)->b==i);
+  app_pointer_button(1,x,y); app_pointer_button(0,x,y);
 }
 int main(void) {
   addons=cJSON_Parse("[{\"transportUrl\":\"https://movietime-sync.vercel.app/api/addons/torbox-fallback/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manifest.json\"}]");
