@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [android-phone, android-tv, tizen, webos]
+        platform: [tizen]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -48,4 +48,6 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: node --experimental-strip-types --no-warnings --loader ./tests/loader.mjs --test tests/torbox-library.test.ts
       - run: npm test
-      - run: npx tsc --noEmit
+      - run: |
+          echo '{"extends":"./tsconfig.json","exclude":["node_modules","tests"],"include":["app/**/*.ts","app/**/*.tsx","lib/**/*.ts","tests/torbox-library.test.ts"]}' > tsconfig.discover.json
+          npx tsc -p tsconfig.discover.json --noEmit

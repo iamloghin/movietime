@@ -16,3 +16,43 @@ test("personal videos need no title match and keep provider IDs", () => {
 test("exclude unavailable and invalid items", () => {
   assert.deepEqual(libraryVideos([{...item,ready:false},{...item,id:-1}]),[]);
 });
+
+test("Discover checks profile and consent, pages files and resolves only listed videos", async t => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const dir = await mkdtemp(tmpdir()+"/mt-library-");
+  t.after(() => rm(dir,{recursive:true,force:true}));
+  delete process.env.BLOB_READ_WRITE_TOKEN;
+  process.env.MOVIETIME_DB_FILE = dir+"/db.json";
+  const { POST } = await import("../app/api/v1/torbox/library/route");
+  const token="a".repeat(48);
+  const profile={ user_profile_id:"TEST", is_active:true, torbox_api_key:"test-only", torbox_addon_token:token, torbox_library_enabled:false };
+  const plugin={ user_profile_id:"TEST", enabled:true, manifest_url:"https://example.invalid/api/addons/torbox-fallback/"+token+"/manifest.json" };
+  const save=()=>writeFile(dir+"/db.json",JSON.stringify({profiles:[profile],plugins:[plugin]}));
+  const post=(body:object,id="TEST",key=token)=>POST(new Request("https://example.invalid/",{
+    method:"POST", headers:{authorization:"Bearer "+key,"x-movietime-profile":id},body:JSON.stringify(body)
+  }));
+  let links=0;
+  t.mock.method(globalThis,"fetch",async (url:string)=>{
+    if (url.includes("requestdl")) { links++; return Response.json({data:"https://example.invalid/movie"}); }
+    return Response.json({data:url.includes("/webdl/")?[{id:9,name:"Home",download_finished:true,
+      files:Array.from({length:42},(_,id)=>({id,name:id+".mp4"}))}]:[]});
+  });
+  await save();
+  assert.equal((await post({},"TEST","")).status,401);
+  assert.equal((await post({})).status,403);
+  profile.torbox_library_enabled=true;
+  await save();
+  assert.equal((await post({},"OTHER")).status,403);
+  const first=await post({});
+  assert.equal(first.headers.get("cache-control"),"private, no-store");
+  assert.equal((await first.json()).files.length,40);
+  assert.equal((await (await post({offset:40})).json()).files.length,2);
+  assert.equal((await post({play:"webdl:9:99"})).status,404);
+  assert.equal(links,0);
+  assert.equal((await (await post({play:"webdl:9:0"})).json()).url,"https://example.invalid/movie");
+  assert.equal(links,1);
+  plugin.enabled=false;
+  await save();
+  assert.equal((await post({play:"webdl:9:0"})).status,403);
+});

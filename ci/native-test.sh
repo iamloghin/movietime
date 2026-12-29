@@ -69,7 +69,7 @@ if [[ $platform == webos ]]; then
   cp dist/*.ipk "$out/movietime-webos-test.ipk"
   ar t "$out/movietime-webos-test.ipk"
 else
-  fetch https://zlib.net/fossils/zlib-1.3.1.tar.gz
+  fetch https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz
   mkdir -p "$HOME/.dotnet"
   if [[ ! -x "$HOME/.dotnet/dotnet" ]]; then ln -s "$(readlink -f "$(command -v dotnet)")" "$HOME/.dotnet/dotnet"; fi
   bash tools/build-tizen-deps.sh
