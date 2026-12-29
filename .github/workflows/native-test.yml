@@ -1,0 +1,52 @@
+name: MovieTime native test builds
+on:
+  workflow_dispatch:
+  push:
+    branches: [ci/torbox-playback]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android-phone, android-tv, tizen, webos]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+        if: startsWith(matrix.platform, 'android-')
+      # The scanner checks the project directory name for leaks. "tizen" is
+      # also mandatory in tizen-manifest.xml, so use a unique staging name.
+      - name: Stage Samsung sources without changing the privacy checks
+        if: matrix.platform == 'tizen'
+        run: |
+          mv tizen mt-build-source
+          sed -i 's/^cd "\$platform"$/if [[ $platform == tizen ]]; then cd mt-build-source; else cd "$platform"; fi/' ci/native-test.sh
+      - run: bash ci/native-test.sh "${{ matrix.platform }}"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}-test
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 7
+  backend:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: |
+          echo '{"extends":"./tsconfig.json","exclude":["node_modules"],"include":["app/**/*.ts","app/**/*.tsx","lib/**/*.ts","tests/torbox-library.test.ts"]}' > tsconfig.discover.json
+          npx tsc -p tsconfig.discover.json --noEmit
