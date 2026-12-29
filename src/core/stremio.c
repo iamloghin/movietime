@@ -302,7 +302,8 @@ static ItemList *list_from_metas(const cJSON *metas, const char *type, int max) 
 typedef struct { char url[SB_ADDON_REQ + 256], type[16], key[SB_ADDON_REQ + 264]; int n; /* key: "cat:" + the whole address (cut short, every catalog of one addon shared one file) */ void (*cb)(ItemList *, int, void *); void *ud; char *cachedJson; int force; } CatReq; /* force: asked past the addon's cacheMaxAge, the kept copy not shown again */
 /* a big list (a live addon's 500 channels: turning it into items and its slim copy took 100-450 ms) is done on a
    thread of its own and handed back on the next frame; the rows' small lists stay as they were (at once) */
-#define CAT_BIG 100
+#define CAT_BIG 0 /* every catalog list is turned into items off the drawing thread */
+#define CAT_TTL 900 /* when the addon stored no cacheMaxAge, a copy younger than 15 min is the answer */
 /* the addon answered and no longer serves this list: a page instead of JSON (a retired server redirects to a web page),
    an empty list, or 404/410. Its kept copy goes and the list is given as gone (total -2): a server that does not
    answer (offline, a timeout, 5xx, 429) keeps the kept copy */
@@ -389,7 +390,8 @@ static void on_cat_cached(int st, const unsigned char *b, size_t n, void *ud) { 
 static void *cat_cached_run(void *a) { plat_thread_background(5); CatJob *k = a; CatReq *r = k->r;
   size_t cl; unsigned char *t = cache_read(r->key, 0, &cl);
   if (t) { cJSON *c = cJSON_Parse((const char *)t); if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) { r->cachedJson = (char *)t; if (!r->force) k->l = list_from_metas(c, r->type, r->n); } else free(t); cJSON_Delete(c); }
-  if (r->cachedJson) { char hk[620], cp[1200]; snprintf(hk, sizeof hk, "cah:%s", r->url); size_t hl; unsigned char *h = cache_read(hk, 0, &hl); long age = h ? atol((const char *)h) : 0; free(h);
+  if (r->cachedJson) { char hk[620], cp[1200]; snprintf(hk, sizeof hk, "cah:%s", r->url); size_t hl; unsigned char *h = cache_read(hk, 0, &hl); long age = h ? atol((const char *)h) : CAT_TTL; free(h);
+    if (h && age <= 0) age = 0; /* the addon said the list is never current */
     k->age = age > 0 && cache_file(r->key, age, cp, sizeof cp) && !r->force; }
   net_file("", on_cat_cached, k); return NULL; }
 void sb_catalog_url(const char *url, const char *type, int n, void (*cb)(ItemList *, int, void *), void *ud) {
@@ -398,7 +400,8 @@ void sb_catalog_url(const char *url, const char *type, int n, void (*cb)(ItemLis
   size_t cl; unsigned char *t = cache_read(r->key, 0, &cl);
   if (t) { cJSON *c = cJSON_Parse((const char *)t); if (cJSON_IsArray(c) && cJSON_GetArraySize(c)) { r->cachedJson = (char *)t; cb(list_from_metas(c, type, n), 1, ud); } else free(t); cJSON_Delete(c); }
   /* the addon's own cacheMaxAge: a copy younger than that is the answer (no request) */
-  if (r->cachedJson) { char hk[620], cp[1200]; snprintf(hk, sizeof hk, "cah:%s", url); size_t hl; unsigned char *h = cache_read(hk, 0, &hl); long age = h ? atol((const char *)h) : 0; free(h);
+  if (r->cachedJson) { char hk[620], cp[1200]; snprintf(hk, sizeof hk, "cah:%s", url); size_t hl; unsigned char *h = cache_read(hk, 0, &hl); long age = h ? atol((const char *)h) : CAT_TTL; int known = h != NULL; free(h);
+    if (known && age <= 0) age = 0;
     if (age > 0 && cache_file(r->key, age, cp, sizeof cp)) { free(r->cachedJson); free(r); return; } }
   if (traktrows_is(url)) { traktrows_fetch(url, on_catalog, r); return; } /* (Trakt's rows: asked of Trakt with the account's token, answered as an addon would) */
   net_get_timeout(url, 45000, on_catalog, r); /* (an addon that makes its lists on demand, AIOMetadata from TMDB, took more than the 20 s of other calls: the row stayed hidden) */
@@ -579,10 +582,10 @@ void sb_meta_tick(void) {
 static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
   MetaReq *r = ud; (void)n; cJSON *c = st == 200 ? net_json(b) : NULL; AddonCache h; addon_cache_hints(c, &h);
   if (cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(c, "meta"))) { cJSON *m = cJSON_DetachItemFromObjectCaseSensitive(c, "meta"); cJSON_Delete(c); c = m; } /* written as the answer came */
-  if (h.maxAge > 0 && cJSON_IsObject(c)) { char ck[SB_ID + 48], cp[1200]; meta_ck(ck, sizeof ck, r->key); if (cache_file(ck, h.maxAge, cp, sizeof cp)) r->nb = 0; } /* younger than the addon's cacheMaxAge: no request */
+  if (cJSON_IsObject(c)) { char ck[SB_ID + 48], cp[1200]; meta_ck(ck, sizeof ck, r->key); long keep = h.maxAge > 0 ? h.maxAge : 3600; if (cache_file(ck, keep, cp, sizeof cp)) r->nb = 0; } /* younger than the addon's cacheMaxAge, or an hour when it gave none: no request */
   cJSON *m = sb_meta_cached(r->type, r->id); /* asked again meanwhile and answered from the addons */
   if (m) { cJSON_Delete(c); r->fresh = 1; r->cb(m, r->ud); }
-  else if (cJSON_IsObject(c)) { meta_put(r->key, c); r->fresh = 1; r->cb(c, r->ud); } else cJSON_Delete(c);
+  else if (cJSON_IsObject(c)) { meta_put(r->key, c); r->fresh = 1; fprintf(stderr, "[perf] detail meta from disk: %s %s\n", r->type, r->id); r->cb(c, r->ud); } else cJSON_Delete(c);
   meta_try(r);
 }
 /* the addons that describe this id, in addon order (as the official core picks them), each asked in turn until one
@@ -1068,17 +1071,22 @@ void sb_pull_library(void (*cb)(int, void *), void *ud) {
 typedef struct { unsigned long long h; SubEntry *subs; int n; } StreamSubs;
 static StreamSubs ssubs[128]; static int ssubsAt;
 static unsigned long long str_hash(const char *s) { unsigned long long h = 1469598103934665603ULL; for (; s && *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211ULL; return h; }
+static pthread_mutex_t subsMu = PTHREAD_MUTEX_INITIALIZER;
 static void stream_subs_keep(const char *key, const cJSON *arr, const char *addon) {
-  int n = cJSON_GetArraySize(arr); if (!key[0] || n <= 0) return; if (n > 40) n = 40;
+  pthread_mutex_lock(&subsMu);
+  int n = cJSON_GetArraySize(arr); if (!key[0] || n <= 0) { pthread_mutex_unlock(&subsMu); return; } if (n > 40) n = 40;
   unsigned long long h = str_hash(key); StreamSubs *e = NULL; for (int i = 0; i < 128; i++) if (ssubs[i].h == h) e = &ssubs[i];
   if (!e) { e = &ssubs[ssubsAt]; ssubsAt = (ssubsAt + 1) % 128; } free(e->subs); e->h = h; e->subs = calloc(n, sizeof *e->subs); e->n = 0;
   const cJSON *x; cJSON_ArrayForEach(x, arr) { if (e->n >= n) break; const char *u = js_str(x, "url", NULL); if (!u || !*u) continue; SubEntry *o = &e->subs[e->n++];
     copy_str(o->url, sizeof o->url, u); copy_str(o->lang, sizeof o->lang, js_str(x, "lang", "und")); for (char *p = o->lang; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32;
     copy_str(o->label, sizeof o->label, js_str(x, "label", "")); copy_str(o->addon, sizeof o->addon, addon); o->from = SUB_STREAM; o->n = e->n; o->forced = forcedsubs_entry(x, o->label); }
+  pthread_mutex_unlock(&subsMu);
 }
 int sb_stream_subs(const Stream *s, SubEntry **out) {
   *out = NULL; unsigned long long h = str_hash(s->url[0] ? s->url : s->ext);
-  for (int i = 0; i < 128; i++) if (ssubs[i].h == h && ssubs[i].n) { *out = malloc(ssubs[i].n * sizeof **out); memcpy(*out, ssubs[i].subs, ssubs[i].n * sizeof **out); return ssubs[i].n; }
+  pthread_mutex_lock(&subsMu);
+  for (int i = 0; i < 128; i++) if (ssubs[i].h == h && ssubs[i].n) { *out = malloc(ssubs[i].n * sizeof **out); memcpy(*out, ssubs[i].subs, ssubs[i].n * sizeof **out); int n = ssubs[i].n; pthread_mutex_unlock(&subsMu); return n; }
+  pthread_mutex_unlock(&subsMu);
   return 0;
 }
 static void hdr_lines(const cJSON *o, char *out, size_t cap) { /* {"User-Agent": "x"} -> "User-Agent: x\n" */
@@ -1134,6 +1142,21 @@ static void stream_part_done(StreamPart *p) {
   if (r->pending <= 0) { if (!r->cancelled) r->done(r->total, r->ud); cJSON_Delete(r->own); free(r); }
   free(p);
 }
+typedef struct { StreamPart *p; int st; cJSON *j; StreamGroup g; int have; } StreamJob;
+static void stream_job_work(StreamJob *k) {
+  StreamPart *p = k->p; StreamReq *r = p->req; const cJSON *arr = js_arr(k->j, "streams"); const cJSON *s;
+  int na = arr ? cJSON_GetArraySize(arr) : 0; if (!r->ans && na > 40) na = 40;
+  copy_str(k->g.name, sizeof k->g.name, p->name); k->g.items = calloc(na ? na : 1, sizeof(Stream)); k->g.n = 0;
+  if (arr) cJSON_ArrayForEach(s, arr) { if (k->g.n >= na) break; if (stream_parse(&k->g.items[k->g.n], s, p->name)) k->g.n++; }
+  k->have = 1;
+}
+static void on_stream_job(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)st; (void)b; (void)n; StreamJob *k = ud; StreamPart *p = k->p; StreamReq *r = p->req;
+  if (!r->cancelled && k->have) { r->total += k->g.n; if (k->g.n) r->part(&k->g, p->idx, r->ud); else free(k->g.items); }
+  else if (k->have) free(k->g.items);
+  stream_part_done(p); free(k);
+}
+static void *stream_job_run(void *a) { plat_thread_background(5); StreamJob *k = a; if (!k->p->req->cancelled) stream_job_work(k); net_json_free(k->j); k->j = NULL; net_file("", on_stream_job, k); return NULL; }
 static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
   StreamPart *p = ud; StreamReq *r = p->req;
   if (!r->cancelled) { cJSON *j = st >= 200 && st < 300 ? net_json(b) : NULL;
@@ -1141,7 +1164,9 @@ static void on_streams(int st, const unsigned char *b, size_t n, void *ud) {
     int ok2 = st >= 200 && st < 300;
     if (!ok2 || !j) { if (st > 0 && !ok2) fprintf(stderr, "[addon] streams from %s: HTTP error %d (%u ms)\n", p->name, st, ms); else fprintf(stderr, "[addon] streams from %s: %s (%u ms)\n", p->name, ok2 ? "not JSON" : "no answer", ms); }
     else { const cJSON *a = js_arr(j, "streams"); fprintf(stderr, "[addon] streams from %s: %d (%u ms)\n", p->name, a ? cJSON_GetArraySize(a) : 0, ms); if (r->keep && a) kept_put(r->vid, p->idx, a); } /* (every answer, an empty one too: which addon gave what, how fast) */ /* (the code says why: refused, not found, the server's own failure) */
-    streams_answer(p, js_arr(j, "streams")); net_json_free(j); }
+    StreamJob *k = calloc(1, sizeof *k); k->p = p; k->st = st; k->j = j; pthread_t t;
+    if (pthread_create(&t, NULL, stream_job_run, k) == 0) { pthread_detach(t); return; }
+    stream_job_work(k); net_json_free(k->j); on_stream_job(0, NULL, 0, k); return; }
   stream_part_done(p);
 }
 /* a title's own video streams (meta.videos[].streams): they replace the addons' for that video, as the official apps do */

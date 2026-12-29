@@ -37,6 +37,7 @@
 #include "screens/cineui.h"
 #include "core/cinemagia.h"
 #include "core/cinema.h"
+#include "core/incinema.h"
 #include "core/subs.h"
 #include "core/nosubok.h"
 #include "screens/nosubui.h"
@@ -184,7 +185,7 @@ static void on_ds_part(StreamGroup *g, int gi, void *ud) {
   (void)gi; if ((unsigned)(uintptr_t)ud != dsGen || !g) return;
   for (int i = 0; i < g->n && nDS < DS_MAX; i++) DS[nDS++] = g->items[i];
 }
-static void on_ds_done(int total, void *ud) { (void)total; if ((unsigned)(uintptr_t)ud != dsGen) return; dsDone = 1; }
+static void on_ds_done(int total, void *ud) { (void)total; if ((unsigned)(uintptr_t)ud != dsGen) return; dsDone = 1; fprintf(stderr, "[perf] streams ready: %d\n", nDS); }
 static void ds_ask(void) {
   nDS = 0; dsDone = 0; dsGen++;
   char vid[SB_VID]; if (!play_target(vid, sizeof vid)) snprintf(vid, sizeof vid, "%s", ID());
@@ -526,6 +527,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   else { D.moreWait = !D.p.it.description[0]; D.moreUntil = app_now() + 0.7; /* the card's words come in with the page (one motion); without them the synopsis waits for the details (0.7 s at most) */
     make_btns(); if (!D.bgKeep[0] && (D.p.it.background[0] || D.p.it.poster[0])) { char u[512], a[512]; bg_set(sb_bg_mid(&D.p.it, u, sizeof u), 0, sb_poster_of(&D.p.it, a, sizeof a)); } paint(); }
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
+  if (!is_series()) incinema_lookup(ID());
   cine_prefetch_now(); ds_ask();
 }
 static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); cineui_cancel(); nosubui_cancel(); dsGen++; nDS = 0; dsDone = 0; }
@@ -619,6 +621,7 @@ static void coll_check(void) {
     snprintf(D.facts[2], sizeof D.facts[2], "%s · %s", part, D.collName); } else D.facts[2][0] = 0;
   D.nfacts = (D.facts[0][0] || D.facts[1][0] || D.facts[2][0]) ? 1 : 0; D.ver++; make_btns(); }
 static void tick(float dt) {
+  { static char seen[180]; char nowLab[180]; int on = !is_series() && incinema_label(ID(), nowLab, sizeof nowLab); if (!on) nowLab[0] = 0; if (strcmp(seen, nowLab)) { snprintf(seen, sizeof seen, "%s", nowLab); D.ver++; } }
   if (homePlay) { if (player_open() && !player_closing()) homePlay = 2; else if (homePlay == 2) { homePlay = 0; fprintf(stderr, "[detail] Play from Home: the player closing, back to Home\n"); D.zone = 0; app_back(); return; } } /* (the buttons' place first: Back from there leaves the page, never steps inside it) */
   coll_check();
   { static int waited; if (D.meta && (credits_gen() != D.credGen || (!D.nppl && !waited && app_now() - D.openAt >= 2.0))) { waited = app_now() - D.openAt >= 2.0; D.credGen = credits_gen(); unsigned n0 = D.nppl; ppl_build(); if ((unsigned)D.nppl != n0) DC.ok = 0; if (!n0 && D.nppl && !D.hadPpl && !D.moreWait) { timer_start(&D.pplIn, 0.42f); D.hadPpl = 1; } } /* (late faces fade up, never pop) */ if (app_now() - D.openAt < 0.1) waited = 0; } /* TMDB's people came in, or 2 s went by: the names Cinemeta has */
@@ -844,9 +847,8 @@ static void draw(void) {
   if (!drewLogo) { char sk[80]; snprintf(sk, sizeof sk, "logo:%s", ID()); int n = sx_text_wrapped(sk, DC.name, lx, y, W * 0.7f, 2, 78, 800, WHITE_A(255), -1.6f, al, 78 * 1.04f); y += n * 78 * 1.04f; }
   y += 22;
   meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
-  if (!is_series()) { int ck = cinema_kind(D.meta, DS, nDS, (long)time(NULL)); const char *bt = cinema_badge_text(ck);
-    if (bt[0]) { y += 10; float bw = text_width(bt, 22, 700, 0) + 28, bh = 36; float bx = rtl ? lx - bw : lx;
-      gfx_rrect(bx, y, bw, bh, 10, RGB(0x33, 0xBE, 0x61)); text_draw(bt, bx + 14, y + 6, 22, 700, WHITE_A(255), 0, bw - 20, ALIGN_LEFT); y += bh; } }
+  if (!is_series()) { char bt[180]; if (incinema_label(ID(), bt, sizeof bt)) { y += 10; float bw = text_width(bt, 22, 700, 0) + 28, bh = 36; if (bw > W * 0.7f) bw = W * 0.7f; float bx = rtl ? lx - bw : lx;
+      gfx_rrect(bx, y, bw, bh, 10, RGB(0x33, 0xBE, 0x61)); text_draw(bt, bx + 14, y + 6, 22, 700, WHITE_A(255), 0, bw - 28, ALIGN_LEFT); y += bh; } }
   /* the facts: the awards in gold, the country */
   if (D.nfacts) { y += 12; float fx = lx, fy = y, flh = text_line_height(24);
     for (int i = 0; i < 3; i++) { if (!D.facts[i][0]) continue; uint32_t c = i == 0 ? RGB(0xf5, 0xc5, 0x18) : WHITE_A(204); float iw = 24 + 8;

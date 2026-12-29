@@ -33,6 +33,16 @@ static volatile int profN; /* the profiler is the TV's */
 #define arm_lr regs[30]
 #define arm_fp regs[29]
 #define arm_sp sp
+#elif defined(__x86_64__) /* a Linux host build of the same UI, for timings */
+#define arm_pc gregs[REG_RIP]
+#define arm_lr gregs[REG_RIP]
+#define arm_fp gregs[REG_RBP]
+#define arm_sp gregs[REG_RSP]
+#elif defined(__i386__)
+#define arm_pc gregs[REG_EIP]
+#define arm_lr gregs[REG_EIP]
+#define arm_fp gregs[REG_EBP]
+#define arm_sp gregs[REG_ESP]
 #endif
 /* a crash on the TV: the fault address, the program counter and the link register plus where the binary is
    mapped, enough to resolve the place from the unstripped build (build/webos/stremioorigin.dbg) */
@@ -287,7 +297,6 @@ int main(int argc, char **argv) {
   { extern void profiles_account_enter(const char *); extern const char *sb_user_id(void); sb_profiles_init(); { extern void p2p_server_init(void); p2p_server_init(); } profiles_account_enter(sb_user_id());
     { const char *pa = getenv("SB_PROF_ADD"); extern int profiles_add(const char *, unsigned, int, char *, size_t); char pid[12]; if (pa && *pa && sb_user_id() && profiles_add(pa, 0x7f3a9c21u, 3, pid, sizeof pid)) fprintf(stderr, "[profiles] development: a profile added (%s)\n", pid); } } /* (SB_PROF_ADD=Name: a test profile, for the account carrier's test) */ /* the person last in use (with one profile: nothing at all) */
   { extern void crashrep_start(void); crashrep_start(); } /* (a refused report dropped; one from a crash at start sent now, before the window) */
-  { extern void supportcard_start(int autoReload); supportcard_start(argc > 1 && argv[1] && strstr(argv[1], "autoReload") != NULL); } /* (a real start counted for the support card; the TV relaunching it on its own is not one) */
   int memMb = plat_mem_total_mb();
   int w, h; Uint32 flags; plat_window_size(&w, &h, &flags);
   { /* always the TV's own resolution (a saved "uiRes" from older versions is ignored); SB_RES=720 draws at 1280x720
@@ -396,9 +405,8 @@ int main(int argc, char **argv) {
   if (getenv("SB_STUDIO_FIT")) { extern int studio_fit_check(const char *assetDir); int bad = studio_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the Appearance studio's words in every language against their boxes) */
   if (getenv("SB_PSTUDIO_FIT")) { extern int pstudio_fit_check(const char *assetDir); int bad = pstudio_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the Player studio's words in every language) */
   if (getenv("SB_TASTE_FIT")) { extern int taste_fit_check(const char *assetDir); return taste_fit_check(plat_asset_dir()) ? 2 : 0; } /* (development / test: Taste's words in every language against their places) */
-  if (getenv("SB_SUPCARD_FIT")) { extern int supportcard_fit_check(const char *assetDir); int bad = supportcard_fit_check(plat_asset_dir()); return bad ? 2 : 0; } /* (development / test: the support card's words in every language against the card) */
   text_set_rtl(i18n_rtl()); icon_init(plat_asset_dir()); sb_init(); { extern void taste_init(void); taste_init(); } /* (Taste: after the store and the profiles) */
-  crashrep_stage("account"); app_init(); player_init(); crashrep_stage("frame");
+  crashrep_stage("account"); app_init(); crashrep_stage("frame");
   app_register(SCR_LOGIN, &loginScreen); app_register(SCR_HOME, &homeScreen); app_register(SCR_DISC, &discScreen); app_register(SCR_LIB, &libScreen);
   app_register(SCR_DETAIL, &detailScreen); app_register(SCR_SIM, &simScreen); app_register(SCR_SEARCH, &searchScreen); app_register(SCR_SET, &setScreen); app_card_menu_hook = cwmenu_show;
   if (mtflow_cold_start(sb_signed_in() || getenv("SB_SKIP_LOGIN")) == MTFLOW_HOME) {
@@ -591,7 +599,7 @@ int main(int argc, char **argv) {
 #else
     { int pm = profN; if (!vsyncOn || stillFrame) pace_wait((double)(tSwap - tCpu0) + accPreFrame); else pace_observe(); if (profSlow) profN = pm; } /* the wait is not the frame's */
 #endif
-    frames++; frame++; if (frame == 10) crashrep_stage(NULL); /* (up: no start to report) */
+    frames++; frame++; if (frame == 1) app_start_late(); if (frame == 10) crashrep_stage(NULL); /* (up: no start to report) */
 #ifdef SB_ANDROIDTV
     if (frame == 1) fprintf(stderr, "[start] stage: the first frame is on the screen\n");
     if (frame == 400 && getenv("SB_FREEZE_TEST")) { fprintf(stderr, "[test] SB_FREEZE_TEST: the main loop stuck 20 s on purpose (development: the hang reports' path)\n"); SDL_Delay(20000); } /* (test builds only, as below) */

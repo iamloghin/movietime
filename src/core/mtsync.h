@@ -32,6 +32,11 @@ const char *mtsync_boot_err(int http, int parsed);                   /* 404 only
 int  mtsync_signed_in(void);
 const char *mtsync_profile_id(void);
 const char *mtsync_display_name(void);
+int  mtsync_norm_name(const char *in, char *out, size_t cap); /* trim; 1 when 1..32 characters */
+const char *mtsync_avatar_kind(void);   /* "preset", "image", or "" */
+const char *mtsync_avatar_id(void);
+const char *mtsync_avatar_path(void);   /* local file for an image avatar, else "" */
+void mtsync_apply_public_profile(const cJSON *p); /* bootstrap profile or PATCH response */
 const char *mtsync_sync_url(void);
 void mtsync_set_sync_url(const char *url);
 int  mtsync_plugin_edits_allowed(void);
@@ -50,6 +55,10 @@ void mtsync_apply_history(const cJSON *history, int replace);
 typedef void (*MtCb)(int ok, const char *err, void *ud);
 void mtsync_connect(const char *profileId, MtCb cb, void *ud);       /* initial sign-in: replace library */
 void mtsync_sync(int replaceHistory, MtCb cb, void *ud);             /* launch / resume / Sync Now */
+void mtsync_sync_force(void);                                       /* the next sync asks the server even if the kept bootstrap is fresh */
+void mtsync_set_display_name(const char *name, MtCb cb, void *ud);
+void mtsync_set_avatar_preset(const char *id, MtCb cb, void *ud);
+void mtsync_clear_avatar(MtCb cb, void *ud);
 void mtsync_push_settings(void);
 void mtsync_note_play(const MtHist *h);                              /* latest playback snapshot */
 void mtsync_history_soon(int force);                                 /* debounce unless force */

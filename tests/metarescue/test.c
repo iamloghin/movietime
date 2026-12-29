@@ -17,7 +17,7 @@ typedef struct { int maxAge; } AddonCache;
 enum { ADDON = 1, TMDB, CINE, DISK };
 typedef struct { int kind, used, first; unsigned id; NetCb cb; void *ud; char url[600]; } Pending;
 static Pending pend[64]; static int np; static unsigned nextId = 1;
-static int runMs = -1, key = 1, diskOk, diskWrites, calls; static cJSON *addons, *got; static char disk[8192];
+static int runMs = -1, key = 1, diskOk, diskStale, diskWrites, calls; static cJSON *addons, *got; static char disk[8192];
 static unsigned enq(int kind, int first, const char *url, NetCb cb, void *ud) { assert(np < 64); pend[np] = (Pending){ kind, 0, first, nextId++, cb, ud, "" }; snprintf(pend[np].url, sizeof pend[np].url, "%s", url); return pend[np++].id; }
 static int kind_of(const char *url) { return strstr(url, "cinemeta.test") ? CINE : ADDON; }
 static unsigned net_get(const char *url, NetCb cb, void *ud) { return enq(kind_of(url), 0, url, cb, ud); }
@@ -33,7 +33,7 @@ static void addon_base(const cJSON *a, char *out, size_t cap) { snprintf(out, ca
 static void addon_url(char *out, size_t cap, const char *base, const char *res, const char *type, const char *id, const char *extra) { snprintf(out, cap, "%s/%s/%s/%s.json", base, res, type, id); }
 static void addon_query(const cJSON *a, char *out, size_t cap) { const char *u = js_str(a, "transportUrl", ""), *q = strchr(u, '?'); snprintf(out, cap, "%s", q ? q : ""); }
 static void addon_q_add(char *url, size_t cap, const char *q) { size_t n = strlen(url); if (q && *q && n < cap) snprintf(url + n, cap - n, "%s", q); }
-static int cache_file(const char *k, int age, char *path, size_t cap) { snprintf(path, cap, "disk"); return diskOk; }
+static int cache_file(const char *k, int age, char *path, size_t cap) { (void)k; snprintf(path, cap, "disk"); if (!diskOk) return 0; if (diskStale && age < 43200) return 0; return 1; }
 static void cache_write(const char *k, const void *b, size_t n) { assert(n < sizeof disk); memcpy(disk, b, n); disk[n] = 0; diskWrites++; }
 static void addon_cache_hints(const cJSON *j, AddonCache *h) { h->maxAge = (int)js_num(j, "cacheMaxAge", 0); }
 static int sb_is_imdb(const char *id) { return id && id[0] == 't' && id[1] == 't'; }
@@ -57,7 +57,7 @@ static void reset(const char *addonJson) {
   assert(live == 0); for (int i = 0; i < 16; i++) assert(!metaWatch[i]);
   for (int i = 0; i < np; i++) assert(pend[i].used);
   for (int i = 0; i < 40; i++) { cJSON_Delete(metaMem[i].meta); memset(&metaMem[i], 0, sizeof metaMem[i]); }
-  cJSON_Delete(addons); addons = cJSON_Parse(addonJson); np = calls = diskOk = diskWrites = 0; runMs = -1; key = 1; got = NULL; disk[0] = 0; }
+  cJSON_Delete(addons); addons = cJSON_Parse(addonJson); np = calls = diskOk = diskStale = diskWrites = 0; runMs = -1; key = 1; got = NULL; disk[0] = 0; }
 #define ONE "[{\"transportUrl\":\"https://addon.test\"}]"
 #define WITH_CINE "[{\"transportUrl\":\"https://addon.test\"},{\"transportUrl\":\"https://cinemeta.test\"}]"
 static const char *A_SER = "{\"meta\":{\"id\":\"tt0000001\",\"name\":\"Addon's\",\"videos\":[{\"id\":\"tt0000001:1:1\"}]}}";
@@ -110,7 +110,9 @@ int main(void) {
   reset(ONE); ser("kitsu:1"); runMs = 9000; sb_meta_tick(); reply(ADDON, 504, "{}"); assert(calls == 1 && !got && !asked(TMDB) && !asked(CINE));
   reset(ONE); sb_meta("channel", "tt0000003", answer, NULL); runMs = 9000; sb_meta_tick(); assert(!asked(CINE)); reply(ADDON, 0, NULL); assert(calls == 1 && !asked(CINE));
   CASE("a disk copy: shown at once, refreshed, never rescued");
-  reset(ONE); diskOk = 1; ser("tt0000001"); reply(DISK, 200, A_SER); assert(calls == 1); runMs = 9000; sb_meta_tick(); assert(!asked(CINE)); reply(ADDON, 200, A_SER); assert(calls == 1 && diskWrites == 1);
+  reset(ONE); diskOk = 1; diskStale = 1; ser("tt0000001"); reply(DISK, 200, A_SER); assert(calls == 1); runMs = 9000; sb_meta_tick(); assert(!asked(CINE)); reply(ADDON, 200, A_SER); assert(calls == 1 && diskWrites == 1);
+  CASE("a disk copy younger than an hour: shown, no request");
+  reset(ONE); diskOk = 1; ser("tt0000001"); reply(DISK, 200, A_SER); assert(calls == 1 && np == 1);
   CASE("a disk copy younger than the addon's cacheMaxAge: no request");
   reset(ONE); diskOk = 1; ser("tt0000001"); reply(DISK, 200, "{\"cacheMaxAge\":3600,\"meta\":{\"id\":\"tt0000001\",\"videos\":[{}]}}"); assert(calls == 1 && np == 1);
   CASE("an addon with a query after its address: the meta request carries it (#107)");

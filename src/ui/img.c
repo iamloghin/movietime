@@ -344,7 +344,7 @@ GLuint img_get(const char *url, int w, int h, float *aspect) {
   if (aspect) *aspect = im->aspect > 0 ? im->aspect : (float)w / h;
   return im->tex;
 }
-void img_prefetch(const char *url, int w, int h) { if (url && *url && usedBytes < budgetBytes * 85 / 100) { int pm = pfMode; pfMode = 1; request(url, w, h); pfMode = pm; } } /* looking ahead only while there is room: it never pushes out what is on screen */
+void img_prefetch(const char *url, int w, int h) { long room = budgetBytes < 80L * 1024 * 1024 ? 70 : 85; if (url && *url && usedBytes < budgetBytes * room / 100) { int pm = pfMode; pfMode = 1; request(url, w, h); pfMode = pm; } } /* looking ahead only while there is room: it never pushes out what is on screen; a small TV keeps more of the budget for what is shown */
 /* the address a plain picture on the screen was loaded from (the player shows the very logo the page showed) */
 const char *img_src_of(GLuint tex) { if (!tex) return NULL; for (int b = 0; b < BUCKETS; b++) for (Img *i = table[b]; i; i = i->next) if (i->tex == tex && i->fit < 0) return i->src; return NULL; }
 /* the picture the screen is waiting on (the backdrop of the focused title): out of the stacks into the slot taken

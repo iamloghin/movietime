@@ -338,7 +338,7 @@ int card_draw_wh(const Item *it, float x, float y, float w, float h, int wide, i
 int card_draw_prep(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label, int loadArt) { return card_body(it, cp, x, y, w, h, wide, label, loadArt); }
 void card_draw(const Item *it, float x, float y, int wide, int label, int loadArt) { card_body(it, NULL, x, y, wide ? WIDE_W : CARD_W, wide ? WIDE_H : CARD_H, wide, label, loadArt); }
 void card_mark_pop(const char *id) { snprintf(markId, sizeof markId, "%s", id ? id : ""); markAt = app_now(); }
-void focus_pop(FocusPop *f) { timer_start(&f->pop, 0.2f); f->which ^= 1; }
+void focus_pop(FocusPop *f) { if (anim_reduce()) { f->pop.on = 0; f->pop.t = 0; f->which ^= 1; return; } timer_start(&f->pop, 0.2f); f->which ^= 1; }
 void focus_tick(FocusPop *f, float dt) { timer_tick(&f->pop, dt); }
 /* ---- the focus lift ---- */
 #define LIFT_N 32
@@ -368,8 +368,8 @@ float lift_begin(unsigned long long key, int focused, float hold, float x, float
 float lift_begin_z(unsigned long long key, int focused, float hold, float x, float y, float w, float h, float r, float zoom) {
   LiftE *e = lift_find(key, focused); float k = 0;
   if (e) { e->seen = liftFrame;
-    if (focused && !e->on) { e->on = 1; tween_to(&e->k, 1, LIFT_DUR, GLIDE_EASE); e->t0 = app_now(); }
-    else if (!focused && e->on) { e->on = 0; tween_to(&e->k, 0, LIFT_DUR, GLIDE_EASE); }
+    if (focused && !e->on) { e->on = 1; if (anim_reduce()) tween_set(&e->k, 1); else tween_to(&e->k, 1, LIFT_DUR, GLIDE_EASE); e->t0 = app_now(); }
+    else if (!focused && e->on) { e->on = 0; if (anim_reduce()) tween_set(&e->k, 0); else tween_to(&e->k, 0, LIFT_DUR, GLIDE_EASE); }
     if (focused) liftCur = key;
     k = e->k.v; }
   float hk = hold > 0 ? ease_apply(EASE_IN_OUT, hold) : 0, s = (1 + zoom * k) * (1 - 0.04f * hk); /* held: it sinks a little while the line runs */

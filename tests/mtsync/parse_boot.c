@@ -13,6 +13,7 @@ cJSON *store_node(const char *k) { (void)k; return NULL; }
 void store_flush(void) {}
 void store_remove(const char *k) { (void)k; }
 const char *plat_asset_dir(void) { return "."; }
+const char *plat_data_dir(void) { return "/tmp"; }
 const char *plat_device_name(void) { return "test"; }
 const char *plat_device_model(void) { return "test"; }
 int i18n_init(const char *a, const char *l) { (void)a; (void)l; return 1; }
@@ -31,6 +32,8 @@ unsigned net_send(const char *m, const char *u, const char *h, const void *b, si
 unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u; (void)j; (void)cb; (void)ud; return 1; }
 cJSON *net_json(const unsigned char *b) { return b ? cJSON_Parse((const char *)b) : NULL; }
 void net_json_free(cJSON *j) { cJSON_Delete(j); }
+unsigned char *cache_read(const char *k, long age, size_t *n) { (void)k; (void)age; if (n) *n = 0; return NULL; }
+void cache_write(const char *k, const unsigned char *d, size_t n) { (void)k; (void)d; (void)n; }
 
 int main(int argc, char **argv) {
   if (argc < 2) { fprintf(stderr, "usage: parse_boot <bootstrap.json>\n"); return 2; }

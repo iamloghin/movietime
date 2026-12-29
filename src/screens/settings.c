@@ -1,5 +1,6 @@
 #include "core/taste.h"
 #include "core/mtsync.h"
+#include "ui/avatar.h"
 #include "ui/osk.h"
 /* Settings: one grid 1600 wide, the categories as plain rows on the left (grouped by task, Log out on its own at
    the end), the focused category's settings on a see-through panel beside them; one accent highlight glides from
@@ -48,10 +49,6 @@
 #include "ui/qr.h"
 #include "core/prefsubs.h"
 #include "core/proflock.h"
-#include "ui/support.h"
-#define SUP_Q 170.0f   /* the support row: brief (owner, 2026-11-25); its code this wide, the row as tall as the code and its switch need */
-#define SUP_VIS(Q) (Q) /* (the pills beside the code: the row as tall as the code) */
-#define SUP_H (SUP_VIS(SUP_Q) + 48)
 #define DISCORD_URL "https://discord.gg/SJEtyV3kW6"
 #define LOOK_H 300.0f
 #define KEYS_H 446.0f
@@ -59,7 +56,6 @@
 #define TRAKT_H 250.0f      /* not connected: what it brings and the way in */
 #define TRAKT_HC 144.0f     /* connected: who, since when, what was watched (its switch and Disconnect are the rows under it) */
 static int wnBtn; /* About: What's new, beside the update pill, has the focus (Up from the first row) */
-static Tween supK; static int supWant; /* the support row: which code shows (0 the coffee, 1 GitHub); OK turns it over */
 #include "ui/img.h"
 #include "core/usb.h"
 
@@ -92,7 +88,7 @@ static const Opt ACCENT_OPTS[] = { { "logo", "From the logo" }, { "adaptive", "F
 static const Opt TRP[] = { { "bg", "Behind Home" }, { "card", "In the poster" } };
 /* Appearance's keys, their choices and defaults: the one list Settings and the Appearance studio on Home (screens/board.c) both read */
 static const struct { const char *k; const Opt *o; int n; const char *d; } LOOK[] = { { "accent", ACCENT_OPTS, 20, "logo" }, { "ssDelay", SS_OPTS, 5, "5" }, { "clockFormat", CLOCKO, 2, "24" },
-  { "spoilers", SPOILO, 3, "off" }, { "bgTrailer", OO, 2, "true" }, { "trailerPlace", TRP, 2, "bg" }, { "bgTrailerVol", SVOL, 10, "70" } };
+  { "spoilers", SPOILO, 3, "off" }, { "bgTrailer", OO, 2, "true" }, { "trailerPlace", TRP, 2, "bg" }, { "bgTrailerVol", SVOL, 10, "70" }, { "reduceAnim", OO, 2, "true" } };
 static const char *look_def(const char *k) { for (size_t i = 0; i < sizeof LOOK / sizeof LOOK[0]; i++) if (!strcmp(LOOK[i].k, k)) return LOOK[i].d; return ""; }
 int settings_choices(const char *k, const char **v, const char **lb, int max) { for (size_t i = 0; i < sizeof LOOK / sizeof LOOK[0]; i++) if (!strcmp(LOOK[i].k, k)) { int n = LOOK[i].n < max ? LOOK[i].n : max; for (int j = 0; j < n; j++) { if (v) v[j] = LOOK[i].o[j].v; if (lb) lb[j] = LOOK[i].o[j].lb; } return n; } return 0; }
 const char *settings_look_default(const char *k) { return look_def(k); }
@@ -107,8 +103,18 @@ static int lookList, openLookList; /* Appearance as the plain list (else two row
 #define NCAT 16 /* room for every category; the live list is built from Cat c[] below */
 #define MAXROWS 48
 static Setting profS[PROF_MAX + 2]; /* Profiles: each one (its editor), Add, Ask at start (screens/whos.c) */
-static Setting lookAcc, lookB[4], playBase[17], playS[13], audS[10], lookS[10], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[6], supS[10];
-static Osk acctOsk; static int acctEdit; static char acctBuf[256];
+static Setting lookAcc, lookB[4], lookRed, playBase[17], playS[13], audS[10], lookS[12], langS[44], langOpt, keyS[4], traktS[6], addonS[40], acctS[8], supS[10];
+static Osk acctOsk; static int acctEdit, nameEdit, avPick, avSel; static char acctBuf[256];
+static void build(void);
+static void on_profile_saved(int ok, const char *err, void *ud) {
+  (void)ud;
+  if (!ok) { toast(err && err[0] ? err : T("Could not save the profile"), 2800, NULL); return; }
+  toast(T("Profile saved"), 1600, NULL); build();
+}
+static int utf8_n(const char *s) { int n = 0; for (; s && *s; s++) if (((unsigned char)*s & 0xc0) != 0x80) n++; return n; }
+static void name_cap(char *buf) {
+  while (utf8_n(buf) > 32) { size_t n = strlen(buf); if (!n) break; n--; while (n && ((unsigned char)buf[n] & 0xc0) == 0x80) n--; buf[n] = 0; }
+}
 static Cat cats[NCAT]; static int ncat;
 static int cat_of(const Setting *opts) { for (int i = 0; i < ncat; i++) if (cats[i].opts == opts) return i; return -1; } /* a page by its rows (its place moves as pages come and go) */ /* (Keys leaves when this build carries every key) */
 
@@ -215,6 +221,7 @@ static void on_tmdb_card(int on, void *ud) { (void)ud; if (on == tmdbOn) return;
 static void on_trakt_card(int on, void *ud) { (void)ud; if (on == traktOn) return; relang(); if (on) toast(T("Ratings and comments now come from Trakt too"), 2000, NULL); }
 /* About: the update rows (as the update stands now) and Share logs */
 static void discord_card(void);
+static void source_card(void);
 static unsigned aboutSeen;
 /* Settings > Profiles: the profiles and Add as cards, 4 to a row (the face, the name, a lock or "in use" mark), then
    Ask at start as a row */
@@ -232,8 +239,8 @@ static int prof_opts(void) { int n = 0;
   return n; }
 static int about_opts(void) {
   int n = 0; const char *av = update_avail(); int st = update_state(); aboutSeen = update_serial();
-  /* the rows say what they do and no more: only the support row has words under it (an install says how it goes, while it goes) */
-  if (welcome_support_url()[0]) set_act(&supS[n++], "__support", "Support the project / Request a feature", "Your support keeps it going, and feature requests are welcome there. A star helps others find it"); /* first (owner, 2026-11-25): its codes in view, the panel's room; the rows after it by scrolling */
+  /* the rows say what they do and no more (an install says how it goes, while it goes) */
+  if (welcome_github_url()[0]) { Setting *s = &supS[n++]; set_act(s, "__source", "Source code", welcome_github_url()); s->raw = 1; } /* upstream source, kept in About */
   if (av) { Setting *s = &supS[n++]; set_act(s, "__upd", st == UPD_INSTALLING ? T1("Installing version {v}…", "v", av) : T1("Install version {v}", "v", av), update_msg()); s->raw = 1; }
   { Setting *s = &supS[n++]; set_act(s, "__check", T("Check for updates"), ""); s->raw = 1; } /* (its answer comes as a toast) */
   set_act(&supS[n++], "__logs", "Report a bug / Share logs", "");
@@ -262,9 +269,11 @@ static void play_layout(void) {
   set_count(playS, n);
   if (home_edit_available() && !lookList) { /* two rows: the studio on Home (at its far end: Press [yellow] on Home), and every setting as a list (screen readers, an empty Home, a remote without colour keys) */
     n = 0; set_act(&lookS[n++], "__homeEdit", home_rows_only() ? "Arrange rows" : "Home Studio", home_rows_only() ? "" : "Change how Home looks, on Home itself"); set_act(&lookS[n++], "__lookList", "All options as a list", "");
+    set_s(&lookRed, "reduceAnim", "Reduce animations", "Focus moves at once. The highlight stays.", OO, 2, look_def("reduceAnim")); lookS[n++] = lookRed;
     for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) cats[i].prev = NULL; set_count(lookS, n); }
   else { n = 1; lookS[0] = lookAcc; for (int i = 0; i < 3; i++) lookS[n++] = lookB[i];
     lookS[n++] = playBase[3]; if (on) { if (!home_rows_only()) lookS[n++] = lookB[3]; lookS[n++] = playBase[6]; } /* (Where: the LG face's own; a rows-only face's trailer plays behind Home) */ /* (where they play and their volume, right under them while they are on) */
+    set_s(&lookRed, "reduceAnim", "Reduce animations", "Focus moves at once. The highlight stays.", OO, 2, look_def("reduceAnim")); lookS[n++] = lookRed;
     for (int i = 0; i < ncat; i++) if (cats[i].opts == lookS) cats[i].prev = "look"; set_count(lookS, n); }
   set_count(traktS, trakt_opts());
   set_count(supS, about_opts());
@@ -321,6 +330,7 @@ static void build(void) {
   set_s(&lookB[1], "clockFormat", "Clock", "24-hour or 12-hour time, everywhere the app shows it", CLOCKO, 2, look_def("clockFormat"));
   set_s(&lookB[2], "spoilers", "Spoilers", "", SPOILO, 3, look_def("spoilers")); /* the episodes not watched yet: their stills blurred, and their descriptions too if asked */
   set_s(&lookB[0], "ssDelay", "Screensaver", "After a while without a key, the titles of the moment fill the screen", SS_OPTS, 5, look_def("ssDelay"));
+  set_s(&lookRed, "reduceAnim", "Reduce animations", "Focus moves at once. The highlight stays.", OO, 2, look_def("reduceAnim"));
   /* language names are shown in their own language, never translated */
   set_s(&langOpt, "uiLang", "Language", "The app restarts in the new language", NULL, 0, "auto");
   { Setting *s = &langOpt; int n = 0; s->dyn[n].v = "auto"; s->dyn[n].lb = "Auto"; n++; s->dyn[n].v = "en"; s->dyn[n].lb = "English"; n++;
@@ -330,8 +340,10 @@ static void build(void) {
     s->opts = s->dyn; s->nopts = n; }
   int nl = lang_opts(), nk = keys_opts(), na = addon_opts();
   { int n = 0;
-    set_act(&acctS[n], "__mtid", "Profile ID", mtsync_profile_id()); acctS[n].info = 1; n++;
-    set_act(&acctS[n], "__mtname", "Display Name", mtsync_display_name()); acctS[n].info = 1; n++;
+    set_act(&acctS[n], "__mtid", "User profile ID", mtsync_profile_id()); acctS[n].info = 1; n++;
+    set_act(&acctS[n], "__mtname", "Display name", mtsync_display_name()); n++;
+    { const char *ak = mtsync_avatar_kind(); const char *av = !strcmp(ak, "preset") ? mtsync_avatar_id() : !strcmp(ak, "image") ? "Picture" : "None";
+      set_act(&acctS[n], "__mtavatar", "Avatar", av); n++; }
     set_act(&acctS[n++], "__mtsync", "Sync Now", "Refresh profile, plugins and watch history");
     set_act(&acctS[n++], "__mtout", "Change Profile ID / Sign Out", "");
     set_act(&acctS[n], "__mturl", "Sync Server URL", mtsync_sync_url()); n++;
@@ -345,11 +357,11 @@ static void build(void) {
     { "General", "Audio and subtitles", "set_aud", "Audio and subtitle languages, DTS, interface sounds", NULL, audS, 6, 0 }, /* (how subtitles look: Player Studio) */
     { "General", "Appearance", "set_look", "Accent colour, screensaver, clock, trailers", "look", lookS, 6, 0 }, /* (only where Home cannot be customised whole: Home Studio holds all of it) */
     { "Account and system", "Language", "set_lang", "The language of the app", NULL, langS, nl, 0 },
-    { "Account and system", "Account", "set_acct", "Profile ID, Sync Now and the sync server", "acct", acctS, 5, 0 },
+    { "Account and system", "Account", "set_acct", "Profile ID, name, avatar and sync", "acct", acctS, 6, 0 },
     { "Account and system", "Addons", "set_addon", "", NULL, addonS, na, 0 },
     { "Account and system", "Trakt", "set_trakt", "Track what you watch", "trakt", traktS, 1, 0 },
     { "Account and system", "Keys", "set_keys", "Titles in your language, ratings and reviews", "keys", keyS, nk, 0 },
-    { "Account and system", "About", "info", "Version, updates, logs and support", "about", supS, nab, 0 },
+    { "Account and system", "About", "info", "Version, updates and logs", "about", supS, nab, 0 },
     };
   int nc = (int)(sizeof c / sizeof c[0]);
   int fullHome = home_edit_available() && !home_rows_only(); /* (Home Studio holds every Appearance setting: no Appearance page) */
@@ -413,7 +425,7 @@ static void on_sync_addons(int changed, void *ud) { (void)ud; /* what happened, 
   else toast(T("Addons updated"), 2200, NULL); /* the same addons, their order or settings changed */
   if (changed > 0) board_invalidate(); int ac = cat_of(addonS); if (ac >= 0) { cats[ac].n = addon_opts(); if (S.cat == ac && S.idx >= cats[ac].n) S.idx = cats[ac].n - 1; } S.dirty = 1; }
 static void on_sync_lib(int changed, void *ud) { (void)ud; if (changed) board_invalidate(); }
-static void sync_now(void) { toast(T("Syncing…"), 1500, NULL); mtsync_sync(0, on_mt_sync_now, NULL); mtsync_history_soon(1); }
+static void sync_now(void) { toast(T("Syncing…"), 1500, NULL); mtsync_sync_force(); mtsync_sync(0, on_mt_sync_now, NULL); mtsync_history_soon(1); }
 /* the best stream: switched on only once the line is measured (once, kept); the row says why meanwhile */
 static int ab_busy(const Setting *o) { return !strcmp(o->k, "autoBest") && best_speed_busy(); }
 static void on_speed(int ok, double mbps, void *ud) { (void)mbps; (void)ud;
@@ -481,6 +493,7 @@ static float right_w(const Setting *o, int focused) { /* what sits right of the 
   if (ab_busy(o)) return 24 + 300; /* the live speed and its ring */
   if (is_switch(o) && !o->action && !o->info) return 24 + 64;
   if (!strcmp(o->k, "__homeEdit") && !home_rows_only() && plat_has_color_keys()) return 24 + yh_w(); /* Press [yellow] on Home, at its far end (not on a rows-only face: its remotes often have no colour keys) */
+  if (!strcmp(o->k, "__mtid") || !strcmp(o->k, "__mtname") || !strcmp(o->k, "__mtavatar")) return 24 + text_width(o->ds, 26, 600, 0) + (!strcmp(o->k, "__mtavatar") ? 44 : 0);
   if (o->action || o->info) return 0;
   char vb[128]; const char *vt = val_text(o, vb, sizeof vb);
   (void)focused; float dw = o->nopts >= 2 ? (o->nopts <= 7 ? (o->nopts - 1) * 11 + 16 : 96) : 0; /* (the dots under the value: as wide as they need) */
@@ -529,7 +542,6 @@ static void layout(void) {
   static RowA old[MAXROWS]; static float oldY[MAXROWS]; int oldN = S.optN0; memcpy(old, S.ra, sizeof old); memcpy(oldY, S.optY, sizeof oldY);
   for (int i = 0; i < S.optN; i++) { if (!c->opts) break; const Setting *o = &c->opts[i]; int nl = ds_lines(o); float h = 16 + 34 + (nl ? 4 + nl * DS_LH : 0) + 16; if (h < 68) h = 68;
     if (pv_kind(o) && h < PVR_H + 16) h = PVR_H + 16; /* (a preview row: room for its window, a little more than a row at most) */
-    if (!strcmp(o->k, "__support")) h = SUP_H; /* the support row: brief, first in About */
     if (o->danger) y += 19; /* (under a line, as Log out) */
     if (is_pcard(o)) { h = PC_H; S.optY[i] = y; S.optH[i] = h; int last = i + 1 >= S.optN || !is_pcard(&c->opts[i + 1]); if (i % PC_COLS == PC_COLS - 1 || last) y += h + (last ? 22 : PC_GAP); } /* (a card: the row's place moves on after every 4th) */
     else { S.optY[i] = y; S.optH[i] = h; y += h + ROWGAP; }
@@ -583,8 +595,27 @@ static void go_preview(const Cat *c, float x, float y, float w, float h) {
   gfx_ring(x, y, w, h, 18, 1.5f, WHITE_A(36)); if (S.zone != 2) hit_add(x, y, w, h, go_hit, NULL, 0, 0); }
 static int key(int k) {
   clamp_focus();
-  if (acctEdit && acctOsk.open) { int r = osk_key(&acctOsk, k, acctBuf, sizeof acctBuf);
-    if (r == 2 || k == K_BACK) { osk_close(&acctOsk); acctEdit = 0; if (r == 2) { mtsync_set_sync_url(acctBuf); toast(T("Sync server saved"), 1800, NULL); build(); } }
+  if (avPick) {
+    if (k == K_LEFT && avSel > 0) avSel--;
+    else if (k == K_RIGHT && avSel < 12) avSel++;
+    else if (k == K_UP && avSel >= 4) avSel -= 4;
+    else if (k == K_DOWN && avSel + 4 <= 12) avSel += 4;
+    else if (k == K_BACK) avPick = 0;
+    else if (k == K_OK) {
+      avPick = 0;
+      if (avSel == 12) mtsync_clear_avatar(on_profile_saved, NULL);
+      else mtsync_set_avatar_preset(avatar_preset_id(avSel), on_profile_saved, NULL);
+    }
+    return 1;
+  }
+  if ((acctEdit || nameEdit) && acctOsk.open) { int r = osk_key(&acctOsk, k, acctBuf, sizeof acctBuf);
+    if (nameEdit) name_cap(acctBuf);
+    if (nameEdit && k == K_BACK) { osk_close(&acctOsk); nameEdit = 0; return 1; }
+    if (r == 2 || k == K_BACK) {
+      osk_close(&acctOsk);
+      if (nameEdit) { nameEdit = 0; if (r == 2) mtsync_set_display_name(acctBuf, on_profile_saved, NULL); }
+      else { acctEdit = 0; if (r == 2) { mtsync_set_sync_url(acctBuf); toast(T("Sync server saved"), 1800, NULL); build(); } }
+    }
     return 1; }
   if (ncat < 1) return k == K_BACK ? 0 : 1;
   if (k == K_OK) hl_press(S.zone == 0 ? &S.hc : S.zone == 2 ? &S.hp : &S.ho);
@@ -654,7 +685,7 @@ static int key(int k) {
       if (!strcmp(op->k, "__homeEdit")) { resumeAt.on = 1; resumeAt.cat = S.cat; resumeAt.idx = S.idx; homeedit_open_home(); return 1; }
       if (!strcmp(op->k, "__traktUnlink")) { scrobble_unlink(); board_invalidate(); trakt_relayout(); toast(T("Trakt is disconnected"), 2000, NULL); return 1; }
       if (!strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__logs")) logcard_show(); else if (!strcmp(op->k, "__guide")) welcome_show_guide();
-      else if (!strcmp(op->k, "__support")) { if (welcome_github_url()[0]) { supWant = !supWant; tween_to(&supK, (float)supWant, 0.5f, EASE_IN_OUT); orbs_pulse(supWant ? ORB_RIGHT : ORB_LEFT, 0.6f); } } /* the other code, turned over */ else if (!strcmp(op->k, "__upd")) update_install(); else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); } else if (!strcmp(op->k, "__discord")) discord_card(); else if (!strcmp(op->k, "__logout") || !strcmp(op->k, "__mtout")) logout(); else if (!strcmp(op->k, "__mtsync") || !strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__mturl")) { acctEdit = 1; snprintf(acctBuf, sizeof acctBuf, "%s", mtsync_sync_url()); osk_open(&acctOsk); } return 1; }
+      else if (!strcmp(op->k, "__source")) source_card(); else if (!strcmp(op->k, "__upd")) update_install(); else if (!strcmp(op->k, "__check")) { if (update_state() != UPD_CHECKING) toast(T("Checking for updates…"), 1500, NULL); update_check(1); } else if (!strcmp(op->k, "__discord")) discord_card(); else if (!strcmp(op->k, "__logout") || !strcmp(op->k, "__mtout")) logout(); else if (!strcmp(op->k, "__mtsync") || !strcmp(op->k, "__sync")) sync_now(); else if (!strcmp(op->k, "__mturl")) { acctEdit = 1; snprintf(acctBuf, sizeof acctBuf, "%s", mtsync_sync_url()); osk_open(&acctOsk); } else if (!strcmp(op->k, "__mtname")) { nameEdit = 1; snprintf(acctBuf, sizeof acctBuf, "%s", mtsync_display_name()); osk_open(&acctOsk); } else if (!strcmp(op->k, "__mtavatar")) { avPick = 1; avSel = 0; const char *id = mtsync_avatar_id(); for (int ai = 0; ai < 12; ai++) if (!strcmp(avatar_preset_id(ai), id)) avSel = ai; if (!mtsync_avatar_kind()[0]) avSel = 12; } return 1; }
     if (is_switch(op)) { set_val(op, !strcmp(cur_val(op), "true") ? "false" : "true", 0); return 1; } /* a switch: OK flips it */
     open_pick(); return 1; }
   return 1;
@@ -816,9 +847,8 @@ static void preview_acct(float x, float y, float w) {
   const char *em = sb_user_email(); if (!em) em = ""; cJSON *u = store_node("user");
   /* the person */
   float R = 60, ax = rtl ? x + w - pad - 2 * R : x + pad, ay = y + 14, cx = ax + R, cy = ay + R;
-  gfx_shadow(ax, ay + 10, 2 * R, 2 * R, R, 36, BLACK_A(110)); gfx_rrect_v(ax, ay, 2 * R, 2 * R, R, ACC2 | 0xff000000u, ACC | 0xff000000u); /* (one clean disc: the accent, lighter at the top; no rings round it) */
-  char ini[8] = "?"; if (em && *em) { ini[0] = (char)toupper((unsigned char)em[0]); ini[1] = 0; }
-  text_draw(ini, cx, cy - text_line_height(58) / 2.0f, 58, 800, WHITE_A(255), 0, 0, ALIGN_CENTER);
+  gfx_shadow(ax, ay + 10, 2 * R, 2 * R, R, 36, BLACK_A(110));
+  avatar_draw(cx, cy, 2 * R);
   char libn[16], adn[16]; { int n = 0; const cJSON *it; cJSON *l = store_node("lib"); if (cJSON_IsObject(l)) cJSON_ArrayForEach(it, l) if (!cJSON_IsTrue(cJSON_GetObjectItem(it, "removed")) && !cJSON_IsTrue(cJSON_GetObjectItem(it, "temp"))) n++; thousands(n, libn, sizeof libn); }
   { cJSON *a = sb_addons(); snprintf(adn, sizeof adn, "%d", a ? cJSON_GetArraySize(a) : 0); }
   /* the two figures on the far side, then the words in what is left */
@@ -1038,22 +1068,12 @@ static void edge_fades(float x, float y, float w, float h, int top, int bottom) 
   if (top) gfx_rrect_v(x, y, w, 40, 0, RGBA(21, 19, 28, 170), RGBA(21, 19, 28, 0));
   if (bottom) gfx_rrect_v(x, y + h - 72, w, 72, 0, RGBA(21, 19, 28, 0), RGBA(21, 19, 28, 170));
 }
-/* the support row: its words on the start side, larger, and the code to scan on a white tile on the other, always
-   there (OK shows it bigger, on a card) */
-static void draw_support(const Setting *o, float x, float y, float h, int f, float nx, float ny) {
-  int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT; const char *gh = welcome_github_url(); tween_tick(&supK, app_dt());
-  float Q = SUP_Q; /* (no address under it here) */ float PW = support_side_w(Q); float qx = rtl ? x + 24 : x + CLW - 24 - PW, qy = y + (h - SUP_VIS(Q)) / 2, tw = CLW - 48 - PW - 40, L = rtl ? x + CLW - 24 : x + 24;
-  x += nx; y += ny; qx += nx; qy += ny; L += nx;
-  float TLH = 30 * 1.18f; int tn = text_wrap_count(T(o->lb), tw - 42, 2, 30, 800, -0.4f); if (tn < 1) tn = 1; /* (the title on two lines when it needs them: Support the project / Request a feature) */
-  float th = tn * TLH, hd = th + (gh[0] ? 16 + 40 : 0), ty = y + h / 2 - hd / 2; /* (brief: its name and what OK does; no description) */
-  icon_draw("g_heart", rtl ? L - 30 : L, ty + (TLH - 30) / 2 + 2, 30, f ? ACC_FG : ACC2); { const char *tl = T(o->lb), *sl = strstr(tl, " / "); float tx2 = rtl ? L - 42 : L + 42, ty2 = ty + (TLH - text_line_height(30)) / 2; uint32_t tc = f ? ACC_FG : WHITE_A(255);
-    if (tn > 1 && sl) { char a[200]; snprintf(a, sizeof a, "%.*s /", (int)(sl - tl), tl); text_draw(a, tx2, ty2, 30, 800, tc, -0.4f, tw - 42, al); text_draw(sl + 3, tx2, ty2 + TLH, 30, 800, tc, -0.4f, tw - 42, al); } /* (two lines: split where its two halves meet) */
-    else text_draw_wrapped(tl, tx2, ty2, tw - 42, 2, 30, 800, tc, -0.4f, al, TLH); }
-  if (gh[0]) key_hint(L, ty + th + 16 + 20, K_OK, supWant ? T("Support on Ko-fi") : T("Star on GitHub"), f ? ACC_FG : WHITE_A(200), rtl);
-  support_glass(0); support_draw_side(qx, qy, Q, gh[0] ? supK.v : 0, f, welcome_support_url(), gh); /* (Support and GitHub one over the other, the code beside them) */
+/* the upstream source: the address stays in About, and OK opens its code */
+static void source_card(void) {
+  QrCardOpts o; memset(&o, 0, sizeof o); o.title = T("Source code"); o.sub = T("Scan to open the source"); o.url = welcome_github_url(); qrcard_show(&o);
 }
 /* the community: Discord's mark in its colour beside the row's words; OK opens its code on a card like the others */
-#define DISC_B 36.0f /* (inside an ordinary row: Join our Discord is as tall as the others, only Support stays big) */
+#define DISC_B 36.0f /* (inside an ordinary row: Join our Discord is as tall as the others) */
 static void disc_badge(float x, float y, int f) { gfx_rrect(x, y, DISC_B, DISC_B, DISC_B * 0.28f, RGB(0x58, 0x65, 0xf2)); if (f) gfx_ring(x, y, DISC_B, DISC_B, DISC_B * 0.28f, 2, WHITE_A(200)); icon_draw("discord", x + DISC_B * 0.18f, y + DISC_B * 0.18f, DISC_B * 0.64f, WHITE_A(255)); }
 static void discord_card(void) {
   QrCardOpts o; memset(&o, 0, sizeof o); o.title = T("Join our Discord"); o.sub = T("News, help and requests: scan with your phone"); o.url = DISCORD_URL;
@@ -1082,7 +1102,6 @@ static void draw_pcard(const Setting *o, int i, float x, float y, float w, float
     text_draw(T(o->lb), cx, y + 30 + fd + 22, 30, k > 0.5f ? 700 : 600, col_mix(WHITE_A(170), WHITE_A(255), k), 0, w - 28, ALIGN_CENTER); }
   gfx_scale_pop(); }
 static void draw_row(const Setting *o, int i, float x, float y, float h, int f, float nx, float ny) {
-  if (!strcmp(o->k, "__support")) { draw_support(o, x, y, h, f, nx, ny); return; }
   int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT, ar = rtl ? ALIGN_LEFT : ALIGN_RIGHT; RowA *r = &S.ra[i];
   float L = rtl ? x + CLW - 24 : x + 24, R = rtl ? x + 24 : x + CLW - 24; L += nx; R += nx; y += ny;
   float fk = r->fk.v; /* (how focused: the colours turn with the highlight) */
@@ -1127,6 +1146,9 @@ static void draw_row(const Setting *o, int i, float x, float y, float h, int f, 
     if (!strcmp(o->k, "seekPreviews")) { /* the previews' hint, in front of the switch: where they come from (debrid links, never a torrent on a TV) */
       const char *hn = T("Debrid only"); float used = text_width(o->raw ? o->lb : T(o->lb), 28, 600, -0.2f), room = CLW - 48 - rw - used - 32, hx = rtl ? R + 64 + 22 : R - 64 - 22;
       if (room > 120) line(hn, hx, y + h / 2 - 17, 34, 22, 500, col_mix(WHITE_A(150), col_alpha(ACC_FG, 0.8f), fk), 0, room, rtl ? ALIGN_LEFT : ALIGN_RIGHT); } }
+  else if (!strcmp(o->k, "__mtid") || !strcmp(o->k, "__mtname") || !strcmp(o->k, "__mtavatar")) {
+    float vx = R; if (!strcmp(o->k, "__mtavatar")) { avatar_draw(rtl ? vx + 18 : vx - 18, y + h / 2, 36); vx += rtl ? 44 : -44; }
+    text_draw(o->ds, vx, y + h / 2 - 15, 26, 600, col_mix(ACC3, ACC_FG, fk), 0, 280, ar); }
   else if (!o->action && !o->info) { /* the value, and under it where it stands among its choices: a dot each, the chosen one long (a short track for a long list); one changed with Left / Right slides in from that side and the long dot glides to it */
     const char *vt = rc->vt; int n = o->nopts, ci = -1; for (int j = 0; j < n && ci < 0; j++) if (o->opts && o->opts[j].v && !strcmp(o->opts[j].v, cur_val(o))) ci = j;
     int dots = !o->off && n >= 2 && ci >= 0; float vy = y + h / 2 - 17 - (dots ? 8 : 0), ve = since(r->vAt), vw = rc->vw;
@@ -1236,7 +1258,22 @@ static void draw(void) {
     for (int i = 0; i < n; i++) { if (ks[i].k2) x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k, NULL, WHITE_A(220), rtl) + 8);
       x += (rtl ? -1 : 1) * (key_hint(x, cy, ks[i].k2 ? ks[i].k2 : ks[i].k, ks[i].l, WHITE_A(220), rtl) + 40); }
     gfx_offset_pop(); gfx_opacity_pop(); }
-  if (acctOsk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; osk_draw(&acctOsk, SB_W / 2 - kw / 2, SB_H - osk_height() - 40, kw); }
+  if (acctOsk.a.v > 0.001f) { float kw = 10 * 76 + 9 * 8; float ky = SB_H - osk_height() - 40;
+    if (nameEdit || acctEdit) text_draw(acctBuf, SB_W / 2, ky - 48, 32, 700, WHITE_A(255), 0, SB_W - 160, ALIGN_CENTER);
+    osk_draw(&acctOsk, SB_W / 2 - kw / 2, ky, kw); }
+  if (avPick) {
+    gfx_rect(0, 0, SB_W, SB_H, BLACK_A(180));
+    float pw = 760, ph = 520, px = SB_W / 2 - pw / 2, py = SB_H / 2 - ph / 2;
+    gfx_rrect(px, py, pw, ph, 24, RGBA(22, 20, 30, 245));
+    text_draw(T("Avatar"), px + pw / 2, py + 28, 32, 800, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    for (int i = 0; i < 12; i++) {
+      int col = i % 4, row = i / 4; float cx = px + 110 + col * 180, cy = py + 130 + row * 110;
+      if (i == avSel) gfx_ring(cx - 40, cy - 40, 80, 80, 40, 3, ACC);
+      avatar_draw_preset(avatar_preset_id(i), cx, cy, 68);
+    }
+    float ry = py + ph - 70; if (avSel == 12) gfx_rrect(px + 80, ry - 22, pw - 160, 48, 14, ACC);
+    text_draw(T("Remove avatar"), px + pw / 2, ry - 12, 26, 700, avSel == 12 ? ACC_FG : WHITE_A(230), 0, 0, ALIGN_CENTER);
+  }
 }
-static void leave(void) { pstudio_demo_free(); homeedit_demo_free(); }
+static void leave(void) { avPick = 0; nameEdit = 0; acctEdit = 0; if (acctOsk.open) osk_close(&acctOsk); pstudio_demo_free(); homeedit_demo_free(); }
 Screen setScreen = { enter, leave, key, tick, draw, NULL, NULL, NULL };

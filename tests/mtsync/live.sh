@@ -2,7 +2,7 @@
 # Live C parser check against the MovieTime bootstrap. Prints profile/settings/plugin names only.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; mkdir -p "$ROOT/build"
-ID="${1:-ALEX01}"
+ID="${1:?profile id required}"
 TMP="$(mktemp)"
 trap 'rm -f "$TMP"' EXIT
 CODE=$(curl -sS -o "$TMP" -w '%{http_code}' -A 'MovieTime-parser-test' --compressed \

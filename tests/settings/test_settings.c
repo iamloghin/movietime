@@ -60,6 +60,14 @@ int main(int argc, char **argv) {
     ok(strstr(src, "Cat c[] = {") != NULL, "category table is unsized");
     ok(strstr(src, "c[i].lb && c[i].lb[0] && c[i].g") != NULL, "build skips NULL labels");
     ok(strstr(src, "clamp_focus()") != NULL, "focus is clamped");
+    ok(strstr(src, "\"reduceAnim\"") != NULL, "Appearance lists Reduce animations");
+    ok(strstr(src, "{ \"reduceAnim\", OO, 2, \"true\" }") != NULL, "Reduce animations is on by default");
+    ok(strstr(src, "__support") == NULL && strstr(src, "Support the project") == NULL, "About has no support or donate row");
+    ok(strstr(src, "\"__source\"") != NULL && strstr(src, "welcome_github_url()") != NULL, "About keeps the upstream source link");
+    ok(strstr(src, "\"User profile ID\"") != NULL && strstr(src, "__mtid") != NULL, "Account shows the profile id");
+    ok(strstr(src, "\"Display name\"") != NULL && strstr(src, "mtsync_set_display_name") != NULL, "Account edits the display name");
+    ok(strstr(src, "\"__mtavatar\"") != NULL && strstr(src, "Remove avatar") != NULL, "Account has the avatar picker");
+    ok(strstr(src, "acctS[n].info = 1") != NULL, "profile id stays read-only");
     ok(strstr(src, "cats[S.shown]") != NULL, "shown category is used after clamp");
     int nc = count_cat_inits(src);
     ok(nc > 0 && nc <= 16, "category initializer count fits NCAT");
@@ -70,7 +78,7 @@ int main(int argc, char **argv) {
   static const Row play[] = { { "best", "Best stream", 2 }, { "next", "Next episode", 2 } };
   static const Row aud[] = { { "alang", "Audio language", 8 }, { "slang", "Subtitle language", 8 } };
   static const Row acct[] = {
-    { "__mtid", "Profile ID", 0 }, { "__mtname", "Display Name", 0 },
+    { "__mtid", "User profile ID", 0 }, { "__mtname", "Display name", 0 }, { "__mtavatar", "Avatar", 0 },
     { "__mtsync", "Sync Now", 0 }, { "__mtout", "Change Profile ID / Sign Out", 0 },
     { "__mturl", "Sync Server URL", 0 }
   };

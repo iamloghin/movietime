@@ -11,7 +11,7 @@ static void ok(int c, const char *m) { if (!c) { fprintf(stderr, "FAIL %s\n", m)
 /* store / platform stubs so mtsync.c links */
 static char ids[64], url[128] = "https://movietime-sync.vercel.app", allow[8] = "true", name[64] = "Alex";
 static char kvk[48][40], kvv[48][80]; static int nkv;
-static const char *kv_get(const char *k) { for (int i = 0; i < nkv; i++) if (!strcmp(kvk[i], k)) return kvv[i]; return NULL; }
+static const char *kv_get(const char *k) { for (int i = 0; i < nkv; i++) if (kvk[i][0] && !strcmp(kvk[i], k)) return kvv[i]; return NULL; }
 static void kv_set(const char *k, const char *v) {
   for (int i = 0; i < nkv; i++) if (!strcmp(kvk[i], k)) { snprintf(kvv[i], sizeof kvv[i], "%s", v ? v : ""); return; }
   if (nkv < 48) { snprintf(kvk[nkv], sizeof kvk[nkv], "%s", k); snprintf(kvv[nkv], sizeof kvv[nkv], "%s", v ? v : ""); nkv++; }
@@ -35,8 +35,12 @@ void store_set(const char *k, const char *v) {
 void store_set_node(const char *k, cJSON *n) { (void)k; cJSON_Delete(n); }
 cJSON *store_node(const char *k) { (void)k; return NULL; }
 void store_flush(void) {}
-void store_remove(const char *k) { if (!strcmp(k, "mtProfileId")) ids[0] = 0; }
+void store_remove(const char *k) {
+  if (!strcmp(k, "mtProfileId")) ids[0] = 0;
+  for (int i = 0; i < nkv; i++) if (!strcmp(kvk[i], k)) { kvv[i][0] = 0; kvk[i][0] = 0; }
+}
 const char *plat_asset_dir(void) { return "."; }
+const char *plat_data_dir(void) { return "/tmp"; }
 const char *plat_device_name(void) { return "Android TV test"; }
 const char *plat_device_model(void) { return "SHIELD"; }
 int i18n_init(const char *a, const char *l) { (void)a; (void)l; return 1; }
@@ -52,13 +56,17 @@ void contsync_set(int on) { (void)on; }
 const char *update_current(void) { return "1.2.1"; }
 unsigned net_get(const char *u, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)u; (void)cb; (void)ud; return 1; }
 static int lastTimeout; static char lastUrl[512], lastBody[4096], lastMethod[8];
+static void (*sendCb)(int, const unsigned char *, size_t, void *); static void *sendUd;
 unsigned net_send(const char *m, const char *u, const char *h, const void *b, size_t n, int t, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
-  (void)h; (void)cb; (void)ud;
+  (void)h;
+  sendCb = cb; sendUd = ud;
   lastTimeout = t; snprintf(lastMethod, sizeof lastMethod, "%s", m ? m : "");
   snprintf(lastUrl, sizeof lastUrl, "%s", u ? u : "");
   size_t k = n < sizeof lastBody - 1 ? n : sizeof lastBody - 1; memcpy(lastBody, b ? b : "", k); lastBody[k] = 0;
   return 1;
 }
+static int patchOk; static char patchErr[160];
+static void on_patch_test(int ok, const char *err, void *ud) { (void)ud; patchOk = ok; snprintf(patchErr, sizeof patchErr, "%s", err ? err : ""); }
 unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
   lastTimeout = 0; snprintf(lastMethod, sizeof lastMethod, "POST");
   snprintf(lastUrl, sizeof lastUrl, "%s", u ? u : "");
@@ -68,14 +76,55 @@ unsigned net_post_json(const char *u, const char *j, void (*cb)(int, const unsig
 }
 cJSON *net_json(const unsigned char *b) { return cJSON_Parse((const char *)b); }
 void net_json_free(cJSON *j) { cJSON_Delete(j); }
+unsigned char *cache_read(const char *k, long age, size_t *n) { (void)k; (void)age; if (n) *n = 0; return NULL; }
+void cache_write(const char *k, const unsigned char *d, size_t n) { (void)k; (void)d; (void)n; }
 
 int main(void) {
   char id[64], host[128], poster[256];
-  ok(mtsync_norm_id("alex01", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id is case-insensitive");
-  ok(mtsync_norm_id("  ALEX01\r\n", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id trims spaces and IME CR/LF");
-  ok(mtsync_norm_id("\tALEX01\n", id, sizeof id) && !strcmp(id, "ALEX01"), "profile id trims tabs and trailing newline");
+  ok(mtsync_norm_id("test01", id, sizeof id) && !strcmp(id, "TEST01"), "profile id is case-insensitive");
+  ok(mtsync_norm_id("  TEST01\r\n", id, sizeof id) && !strcmp(id, "TEST01"), "profile id trims spaces and IME CR/LF");
+  ok(mtsync_norm_id("\tTEST01\n", id, sizeof id) && !strcmp(id, "TEST01"), "profile id trims tabs and trailing newline");
   ok(!mtsync_norm_id(" \r\n\t", id, sizeof id), "profile id empty after trim is rejected");
   ok(!mtsync_norm_id("bad id!", id, sizeof id), "profile id rejects punctuation");
+  { char nm[64];
+    ok(mtsync_norm_name("  Ana  ", nm, sizeof nm) && !strcmp(nm, "Ana"), "display name trims");
+    ok(!mtsync_norm_name("   ", nm, sizeof nm), "display name empty after trim is rejected");
+    ok(!mtsync_norm_name("abcdefghijklmnopqrstuvwxyz1234567", nm, sizeof nm), "display name longer than 32 is rejected");
+    ok(mtsync_norm_name("abcdefghijklmnopqrstuvwxyz123456", nm, sizeof nm), "display name of 32 is kept");
+  }
+  char idsWas[64]; snprintf(idsWas, sizeof idsWas, "%s", ids);
+  snprintf(ids, sizeof ids, "TEST01");
+  { cJSON *p = cJSON_Parse("{\"display_name\":\"Ana\",\"avatar\":{\"kind\":\"preset\",\"id\":\"fox\"}}");
+    mtsync_apply_public_profile(p); cJSON_Delete(p);
+    ok(!strcmp(mtsync_display_name(), "Ana"), "bootstrap name is kept");
+    ok(!strcmp(mtsync_avatar_kind(), "preset") && !strcmp(mtsync_avatar_id(), "fox"), "preset avatar is kept");
+  }
+  { cJSON *p = cJSON_Parse("{\"avatar\":{\"kind\":\"image\",\"data_url\":\"data:image/png;base64,aGVsbG8=\"}}");
+    mtsync_apply_public_profile(p); cJSON_Delete(p);
+    ok(!strcmp(mtsync_avatar_kind(), "image") && mtsync_avatar_path()[0], "phone image avatar is stored");
+    FILE *f = fopen(mtsync_avatar_path(), "rb"); char got[8] = ""; if (f) { size_t n = fread(got, 1, 5, f); got[n] = 0; fclose(f); }
+    ok(!strcmp(got, "hello"), "image avatar bytes are decoded");
+  }
+  { cJSON *p = cJSON_Parse("{\"avatar\":null}");
+    mtsync_apply_public_profile(p); cJSON_Delete(p);
+    ok(!mtsync_avatar_kind()[0], "null avatar clears the picture");
+  }
+  patchOk = -1; lastMethod[0] = 0;
+  mtsync_set_display_name("  Mara ", on_patch_test, NULL);
+  ok(!strcmp(lastMethod, "PATCH") && strstr(lastUrl, "/api/v1/profiles/TEST01") && strstr(lastBody, "\"display_name\":\"Mara\""), "display name is patched");
+  if (sendCb) sendCb(400, (const unsigned char *)"{\"error\":\"name taken\"}", 22, sendUd);
+  ok(patchOk == 0 && !strcmp(patchErr, "name taken"), "server error is shown");
+  ok(!strcmp(mtsync_display_name(), "Ana"), "failed save keeps the old name");
+  mtsync_set_avatar_preset("owl", on_patch_test, NULL);
+  ok(strstr(lastBody, "\"kind\":\"preset\"") && strstr(lastBody, "\"id\":\"owl\""), "preset avatar is patched");
+  if (sendCb) sendCb(200, (const unsigned char *)"{\"display_name\":\"Mara\",\"avatar\":{\"kind\":\"preset\",\"id\":\"owl\"}}", 62, sendUd);
+  ok(patchOk == 1 && !strcmp(mtsync_display_name(), "Mara") && !strcmp(mtsync_avatar_id(), "owl"), "successful patch applies the public profile");
+  mtsync_clear_avatar(on_patch_test, NULL);
+  ok(!strcmp(lastBody, "{\"avatar\":null}"), "remove avatar patches null");
+  if (sendCb) sendCb(200, (const unsigned char *)"{\"display_name\":\"Mara\",\"avatar\":null}", 38, sendUd);
+  ok(!mtsync_avatar_kind()[0], "removed avatar is cleared");
+  store_remove("mtProfileId"); store_remove("mtDisplayName"); store_remove("mtAvatarKind");
+  snprintf(ids, sizeof ids, "%s", idsWas);
   ok(!strcmp(mtsync_status_msg(404), "Invalid User Profile ID"), "404 message");
   ok(!strcmp(mtsync_status_msg(403), "This profile is disabled"), "403 message");
   ok(!strcmp(mtsync_boot_err(404, 0), "Invalid User Profile ID"), "only HTTP 404 is an invalid profile");
@@ -92,7 +141,7 @@ int main(void) {
   ok(!strchr(poster, '?'), "poster query stripped");
 
   const char *boot =
-    "{\"profile\":{\"user_profile_id\":\"ALEX01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
+    "{\"profile\":{\"user_profile_id\":\"TEST01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
     "\"settings\":{\"interface_language\":\"ro\",\"preferred_subtitle_languages\":[\"ron\",\"eng\"],\"only_preferred_subtitles\":true,\"continuous_subtitle_autosync\":true},"
     "\"plugins\":["
     "{\"sort_order\":1,\"transportUrl\":\"https://aio.example/manifest.json\",\"manifest\":{\"id\":\"aio\",\"name\":\"AIOStreams\",\"resources\":[{\"name\":\"stream\",\"types\":[\"movie\"]}],\"types\":[\"movie\"]}},"
@@ -164,11 +213,11 @@ int main(void) {
     MtHist e; memset(&e, 0, sizeof e); e.time_offset = 900; e.duration = 1000;
     ok(!strcmp(mtsync_watch_status(&e), "completed"), "playback at 90% is completed");
 
-    snprintf(ids, sizeof ids, "ALEX01");
+    snprintf(ids, sizeof ids, "TEST01");
     lastUrl[0] = lastBody[0] = 0;
     mtsync_watch_reset(); mtsync_watch_add(1500); mtsync_watch_add(250);
     mtsync_note_play(&w); mtsync_history_soon(1);
-    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/history/sync") != NULL, "Mark as Watched posts history/sync at once");
+    ok(strstr(lastUrl, "/api/v1/profiles/TEST01/history/sync") != NULL, "Mark as Watched posts history/sync at once");
     ok(strstr(lastBody, "\"watch_status\":\"completed\"") != NULL, "immediate history/sync body has watch_status completed");
     ok(strstr(lastBody, "\"completed\":true") != NULL, "immediate history/sync body has completed true");
     ok(strstr(lastBody, "\"times_watched\":1") != NULL, "immediate history/sync body has times_watched");
@@ -235,11 +284,11 @@ int main(void) {
     ok(!strcmp(store_get("subsBgStyle", ""), "0"), "bootstrap background none turns the box off");
     cJSON_Delete(off);
 
-    snprintf(ids, sizeof ids, "ALEX01");
+    snprintf(ids, sizeof ids, "TEST01");
     lastUrl[0] = lastBody[0] = lastMethod[0] = 0;
     mtsync_push_settings();
     ok(!strcmp(lastMethod, "PUT"), "settings change is a PUT");
-    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/settings") != NULL, "settings PUT hits the profile endpoint");
+    ok(strstr(lastUrl, "/api/v1/profiles/TEST01/settings") != NULL, "settings PUT hits the profile endpoint");
     ok(strstr(lastBody, "\"subtitles_size\"") && strstr(lastBody, "\"subtitles_offset\"") &&
        strstr(lastBody, "\"subtitles_text_color\"") && strstr(lastBody, "\"subtitles_bold\"") &&
        strstr(lastBody, "\"subtitles_outline_color\"") && strstr(lastBody, "\"subtitles_background_enabled\"") &&
@@ -251,7 +300,7 @@ int main(void) {
   {
     size_t cap = 80 * 1024; char *big = malloc(cap); size_t n = 0;
     n += (size_t)snprintf(big + n, cap - n,
-      "{\"profile\":{\"user_profile_id\":\"ALEX01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
+      "{\"profile\":{\"user_profile_id\":\"TEST01\",\"display_name\":\"Alex\",\"allow_user_plugin_edits\":false},"
       "\"settings\":{\"interface_language\":\"ro\",\"preferred_subtitle_languages\":[\"ron\",\"eng\"]},"
       "\"plugins\":[");
     for (int i = 0; i < 5; i++) {
@@ -269,7 +318,7 @@ int main(void) {
     ok(mtsync_parse_bootstrap(bj, &bp, &bh), "large bootstrap parses");
     ok(bp && cJSON_GetArraySize(bp) == 5, "large bootstrap keeps all 5 plugins");
     const cJSON *prof = js_obj(bj, "profile");
-    ok(prof && !strcmp(js_str(prof, "user_profile_id", ""), "ALEX01"), "large bootstrap keeps profile");
+    ok(prof && !strcmp(js_str(prof, "user_profile_id", ""), "TEST01"), "large bootstrap keeps profile");
     ok(js_obj(bj, "settings") != NULL, "large bootstrap keeps settings");
     cJSON *ba = mtsync_plugins_to_addons(bp);
     ok(cJSON_GetArraySize(ba) == 5, "large bootstrap maps 5 addons");
@@ -315,11 +364,11 @@ int main(void) {
     { char *printed = cJSON_PrintUnformatted(sj); ok(printed && !strstr(printed, "token="), "subtitle-missing JSON has no token"); free(printed); }
     cJSON_Delete(sj);
 
-    snprintf(ids, sizeof ids, "ALEX01");
+    snprintf(ids, sizeof ids, "TEST01");
     lastTimeout = 0; lastUrl[0] = lastBody[0] = 0;
     mtsync_subtitle_missing(&e);
     ok(!strcmp(lastMethod, "POST"), "subtitle-missing is a POST");
-    ok(strstr(lastUrl, "https://movietime-sync.vercel.app/api/v1/profiles/ALEX01/subtitle-missing") != NULL, "subtitle-missing hits the profile endpoint");
+    ok(strstr(lastUrl, "https://movietime-sync.vercel.app/api/v1/profiles/TEST01/subtitle-missing") != NULL, "subtitle-missing hits the profile endpoint");
     ok(lastTimeout == 5000, "subtitle-missing uses a 5 s timeout");
     ok(strstr(lastBody, "continued_without_subtitle") != NULL, "subtitle-missing body is sent without waiting");
     ok(!strstr(lastBody, "token="), "subtitle-missing POST body has no debrid token");
@@ -338,7 +387,7 @@ int main(void) {
     snprintf(z.action, sizeof z.action, "missing_preferred_subtitles");
     lastTimeout = 0; lastUrl[0] = lastBody[0] = 0;
     mtsync_subtitle_missing(&z);
-    ok(strstr(lastUrl, "/api/v1/profiles/ALEX01/subtitle-missing") != NULL, "series episode with 0 subtitles posts subtitle-missing");
+    ok(strstr(lastUrl, "/api/v1/profiles/TEST01/subtitle-missing") != NULL, "series episode with 0 subtitles posts subtitle-missing");
     ok(lastTimeout == 5000, "series subtitle-missing uses a 5 s timeout");
     ok(strstr(lastBody, "\"season\":2") && strstr(lastBody, "\"episode\":5"), "series subtitle-missing body has season and episode");
     ok(strstr(lastBody, "\"found_languages\":[]") != NULL, "series subtitle-missing found_languages is empty");

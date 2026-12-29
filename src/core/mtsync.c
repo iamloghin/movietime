@@ -8,6 +8,8 @@
 #include "core/contsync.h"
 #include "core/i18n.h"
 #include "core/update.h"
+#include <unistd.h>
+const char *plat_data_dir(void);
 const char *plat_asset_dir(void);
 const char *plat_device_name(void);
 const char *plat_device_model(void);
@@ -69,6 +71,26 @@ const char *mtsync_boot_err(int http, int parsed) {
 int mtsync_signed_in(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mtsync_profile_id(void) { const char *id = store_get("mtProfileId", ""); return id ? id : ""; }
 const char *mtsync_display_name(void) { const char *n = store_get("mtDisplayName", ""); return n && n[0] ? n : mtsync_profile_id(); }
+const char *mtsync_avatar_kind(void) { const char *k = store_get("mtAvatarKind", ""); return k ? k : ""; }
+const char *mtsync_avatar_id(void) { const char *k = store_get("mtAvatarId", ""); return k ? k : ""; }
+const char *mtsync_avatar_path(void) { const char *k = store_get("mtAvatarPath", ""); return k ? k : ""; }
+
+static int utf8_chars(const char *s) {
+  int n = 0;
+  for (; s && *s; s++) if (((unsigned char)*s & 0xc0) != 0x80) n++;
+  return n;
+}
+
+int mtsync_norm_name(const char *in, char *out, size_t cap) {
+  if (!out || !cap) return 0; out[0] = 0; if (!in) return 0;
+  while (*in && (unsigned char)*in <= 0x20) in++;
+  size_t n = strlen(in);
+  while (n && (unsigned char)in[n - 1] <= 0x20) n--;
+  if (n + 1 > cap) n = cap - 1;
+  memcpy(out, in, n); out[n] = 0;
+  int c = utf8_chars(out);
+  return c >= 1 && c <= 32;
+}
 const char *mtsync_sync_url(void) { const char *u = store_get("mtSyncUrl", ""); return u[0] ? u : MT_SYNC_DEFAULT; }
 void mtsync_set_sync_url(const char *url) {
   char b[MT_URL_MAX]; snprintf(b, sizeof b, "%s", url && url[0] ? url : MT_SYNC_DEFAULT);
@@ -303,19 +325,152 @@ void mtsync_apply_history(const cJSON *history, int replace) {
   store_set_node("lib", lib); store_flush(); lib_invalidate();
 }
 
-static void apply_profile(const cJSON *j) {
-  const cJSON *p = js_obj(j, "profile"); if (!p) return;
+static int b64_val(int c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '+') return 62;
+  if (c == '/') return 63;
+  return -1;
+}
+static size_t b64_decode(const char *s, unsigned char *out, size_t cap) {
+  size_t n = 0; unsigned val = 0; int bits = 0;
+  for (; s && *s; s++) {
+    if (*s == '=' || *s == '\n' || *s == '\r') continue;
+    int v = b64_val((unsigned char)*s); if (v < 0) continue;
+    val = ((val << 6) | (unsigned)v) & 0xffffffu; bits += 6;
+    if (bits >= 8) { bits -= 8; if (n < cap) out[n++] = (unsigned char)((val >> bits) & 0xff); else return 0; }
+  }
+  return n;
+}
+
+static void avatar_clear_file(void) {
+  const char *p = store_get("mtAvatarPath", "");
+  if (p && p[0]) unlink(p);
+  store_remove("mtAvatarPath"); store_remove("mtAvatarId"); store_set("mtAvatarKind", "");
+}
+
+static void apply_avatar(const cJSON *p) {
+  const cJSON *a = p ? cJSON_GetObjectItemCaseSensitive(p, "avatar") : NULL;
+  if (!a) return; /* older bootstrap: leave the avatar already shown */
+  if (cJSON_IsNull(a)) { avatar_clear_file(); return; }
+  if (!cJSON_IsObject(a)) return;
+  const char *kind = js_str(a, "kind", "");
+  if (!strcmp(kind, "preset")) {
+    const char *id = js_str(a, "id", "");
+    if (!id[0]) return;
+    avatar_clear_file();
+    store_set("mtAvatarKind", "preset");
+    store_set("mtAvatarId", id);
+    return;
+  }
+  if (strcmp(kind, "image")) return;
+  const char *url = js2(a, "data_url", "dataUrl", "");
+  const char *comma = url ? strchr(url, ',') : NULL;
+  const char *b64 = comma ? comma + 1 : url;
+  if (!b64 || !*b64) return;
+  size_t cap = strlen(b64);
+  unsigned char *raw = malloc(cap); if (!raw) return;
+  size_t n = b64_decode(b64, raw, cap);
+  if (!n || n > 1500 * 1024) { free(raw); return; }
+  const char *dir = plat_data_dir(); if (!dir || !dir[0]) dir = ".";
+  int rev = atoi(store_get("mtAvatarRev", "0")) + 1;
+  char path[512], tmp[520];
+  snprintf(path, sizeof path, "%s/mt-avatar-%d.img", dir, rev);
+  snprintf(tmp, sizeof tmp, "%s.tmp", path);
+  FILE *f = fopen(tmp, "wb");
+  if (!f) { free(raw); return; }
+  size_t w = fwrite(raw, 1, n, f); fclose(f); free(raw);
+  if (w != n) { unlink(tmp); return; }
+  const char *old = store_get("mtAvatarPath", "");
+  if (rename(tmp, path) != 0) { unlink(tmp); return; }
+  if (old && old[0] && strcmp(old, path)) unlink(old);
+  char rs[12]; snprintf(rs, sizeof rs, "%d", rev);
+  store_set("mtAvatarRev", rs);
+  store_set("mtAvatarKind", "image");
+  store_remove("mtAvatarId");
+  store_set("mtAvatarPath", path);
+}
+
+void mtsync_apply_public_profile(const cJSON *p) {
+  if (!p || !cJSON_IsObject(p)) return;
   const char *id = js2(p, "user_profile_id", "userProfileId", mtsync_profile_id());
   char nid[MT_ID_MAX]; if (mtsync_norm_id(id, nid, sizeof nid)) store_set("mtProfileId", nid);
-  const char *dn = js2(p, "display_name", "displayName", nid);
-  store_set("mtDisplayName", dn ? dn : nid);
-  int allow = jb2(p, "allow_user_plugin_edits", "allowUserPluginEdits", 1);
-  store_set("mtAllowPluginEdits", allow ? "true" : "false");
+  const char *dn = js2(p, "display_name", "displayName", NULL);
+  if (dn) {
+    char name[96];
+    if (mtsync_norm_name(dn, name, sizeof name)) store_set("mtDisplayName", name);
+    else if (dn[0]) store_set("mtDisplayName", dn);
+  } else if (!store_get("mtDisplayName", "")[0]) store_set("mtDisplayName", nid);
+  if (cJSON_GetObjectItemCaseSensitive(p, "allow_user_plugin_edits") || cJSON_GetObjectItemCaseSensitive(p, "allowUserPluginEdits")) {
+    int allow = jb2(p, "allow_user_plugin_edits", "allowUserPluginEdits", 1);
+    store_set("mtAllowPluginEdits", allow ? "true" : "false");
+  }
+  apply_avatar(p);
   cJSON *u = cJSON_CreateObject();
-  cJSON_AddStringToObject(u, "_id", nid); cJSON_AddStringToObject(u, "email", dn ? dn : nid);
+  cJSON_AddStringToObject(u, "_id", nid); cJSON_AddStringToObject(u, "email", mtsync_display_name());
   store_set_node("user", u);
   profiles_account_enter(nid);
   profiles_set_ask_at_start(0);
+}
+
+static void apply_profile(const cJSON *j) {
+  const cJSON *p = js_obj(j, "profile"); if (!p) return;
+  mtsync_apply_public_profile(p);
+}
+
+static int patchBusy;
+static MtCb patchCb; static void *patchUd;
+static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n; (void)ud; patchBusy = 0;
+  MtCb cb = patchCb; void *u = patchUd; patchCb = NULL;
+  if (st == 200 && b) {
+    cJSON *j = cJSON_Parse((const char *)b);
+    const cJSON *p = j && js_obj(j, "profile") ? js_obj(j, "profile") : j;
+    if (p && cJSON_IsObject(p) && (js_str(p, "display_name", NULL) || js_str(p, "displayName", NULL) || cJSON_GetObjectItemCaseSensitive(p, "avatar"))) {
+      mtsync_apply_public_profile(p);
+      store_flush();
+      cJSON_Delete(j);
+      if (cb) cb(1, NULL, u);
+      return;
+    }
+    cJSON_Delete(j);
+  }
+  const char *msg = "Could not save the profile";
+  static char err[160];
+  if (b && b[0]) {
+    cJSON *j = cJSON_Parse((const char *)b);
+    const char *e = j ? js_str(j, "error", NULL) : NULL;
+    if (e && e[0]) { snprintf(err, sizeof err, "%s", e); msg = err; }
+    cJSON_Delete(j);
+  } else if (st <= 0) msg = "No connection";
+  if (cb) cb(0, msg, u);
+}
+static void patch_profile(const char *body, MtCb cb, void *ud) {
+  if (!mtsync_signed_in()) { if (cb) cb(0, "Not signed in", ud); return; }
+  if (patchBusy) { if (cb) cb(0, "Save already running", ud); return; }
+  char url[512]; snprintf(url, sizeof url, "%s/api/v1/profiles/%s", mtsync_sync_url(), mtsync_profile_id());
+  patchBusy = 1; patchCb = cb; patchUd = ud;
+  net_send("PATCH", url, "Content-Type: application/json", body, strlen(body), 12000, on_patch, NULL);
+}
+void mtsync_set_display_name(const char *name, MtCb cb, void *ud) {
+  char norm[96];
+  if (!mtsync_norm_name(name, norm, sizeof norm)) { if (cb) cb(0, "Display name must be 1 to 32 characters", ud); return; }
+  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "display_name", norm);
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  if (!body) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  patch_profile(body, cb, ud); free(body);
+}
+void mtsync_set_avatar_preset(const char *id, MtCb cb, void *ud) {
+  if (!id || !id[0]) { if (cb) cb(0, "Unknown avatar", ud); return; }
+  cJSON *o = cJSON_CreateObject(); cJSON *a = cJSON_AddObjectToObject(o, "avatar");
+  cJSON_AddStringToObject(a, "kind", "preset"); cJSON_AddStringToObject(a, "id", id);
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  if (!body) { if (cb) cb(0, "Could not save the profile", ud); return; }
+  patch_profile(body, cb, ud); free(body);
+}
+void mtsync_clear_avatar(MtCb cb, void *ud) {
+  patch_profile("{\"avatar\":null}", cb, ud);
 }
 
 static void apply_boot(const cJSON *j, int replace) {
@@ -342,11 +497,27 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   cJSON *j = net_json(b);
   if (!mtsync_parse_bootstrap(j, NULL, NULL)) { net_json_free(j); if (cb) cb(0, mtsync_boot_err(200, 0), u); return; }
   apply_boot(j, syncReplace); net_json_free(j);
+  { char key[80]; snprintf(key, sizeof key, "mtboot:%s", mtsync_profile_id()); if (b && n) cache_write(key, b, n); }
   if (cb) cb(1, NULL, u);
+}
+
+static int bootForce;
+void mtsync_sync_force(void) { bootForce = 1; }
+
+static int boot_apply_cache(const char *id, long maxAge, int replace) {
+  char key[80]; snprintf(key, sizeof key, "mtboot:%s", id);
+  size_t n = 0; unsigned char *c = cache_read(key, maxAge, &n);
+  if (!c) return 0;
+  cJSON *j = cJSON_Parse((const char *)c); free(c);
+  if (!mtsync_parse_bootstrap(j, NULL, NULL)) { cJSON_Delete(j); return 0; }
+  apply_boot(j, replace); cJSON_Delete(j); return 1;
 }
 
 static void start_boot(const char *id, int replace, MtCb cb, void *ud) {
   if (inflight) { if (cb) cb(0, "Sync already running", ud); return; }
+  int force = bootForce; bootForce = 0;
+  if (!force && !replace && boot_apply_cache(id, 300, replace)) { if (cb) cb(1, NULL, ud); return; } /* younger than 5 min: the kept bootstrap is the answer */
+  if (!force) boot_apply_cache(id, 43200, replace); /* older, still shown, then asked again */
   char url[512]; boot_url(url, sizeof url, id);
   inflight = 1; syncReplace = replace; syncCb = cb; syncUd = ud;
   net_get(url, on_boot, NULL);
@@ -358,7 +529,7 @@ static void on_connect(int st, const unsigned char *b, size_t n, void *ud) {
   if (st == 200) {
     cJSON *j = net_json(b);
     if (mtsync_parse_bootstrap(j, NULL, NULL)) {
-      store_set("mtProfileId", pendingId); apply_boot(j, 1); net_json_free(j);
+      store_set("mtProfileId", pendingId); apply_boot(j, 1); { char key[80]; snprintf(key, sizeof key, "mtboot:%s", pendingId); if (b && n) cache_write(key, b, n); } net_json_free(j);
       inflight = 0; MtCb cb = syncCb; void *u = syncUd; syncCb = NULL; if (cb) cb(1, NULL, u); return;
     }
     net_json_free(j);
@@ -604,6 +775,7 @@ void mtsync_subtitle_missing(const MtSubMiss *e) {
 void mtsync_sign_out(void) {
   havePlay = 0; histPend = 0;
   store_remove("mtProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits");
+  avatar_clear_file(); store_remove("mtAvatarRev");
   sb_forget_local();
 }
 int mtsync_disabled_take(void) { int d = disabled; disabled = 0; return d; }

@@ -2,6 +2,7 @@
 #include "core/i18n.h"
 #include "core/net.h"
 #include "core/json.h"
+#include "core/store.h"
 #include "cJSON.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -341,8 +342,31 @@ void cine_cancel(unsigned tok) {
   pthread_mutex_unlock(&mu);
 }
 
+static void cine_key(char *k, size_t cap, const char *title, int year, const char *imdb) {
+  snprintf(k, cap, "cine:%s:%d:%s", imdb && imdb[0] ? imdb : "", year, title ? title : "");
+}
+static void cine_disk_save(void) {
+  char key[320]; cine_key(key, sizeof key, cacheTitle, cacheYear, cacheImdb);
+  cJSON *a = cJSON_CreateArray();
+  for (int i = 0; i < cacheN; i++) { cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "page", cache[i].page); cJSON_AddStringToObject(o, "dur", cache[i].dur); cJSON_AddNumberToObject(o, "sec", cache[i].sec); cJSON_AddItemToArray(a, o); }
+  char *txt = cJSON_PrintUnformatted(a); cJSON_Delete(a);
+  if (txt) { cache_write(key, (const unsigned char *)txt, strlen(txt)); free(txt); }
+}
+static int cine_disk_load(const char *title, int year, const char *imdb) {
+  char key[320]; cine_key(key, sizeof key, title, year, imdb);
+  size_t n = 0; unsigned char *b = cache_read(key, 43200, &n); /* 12 h */
+  if (!b) return 0;
+  cJSON *a = cJSON_Parse((const char *)b); free(b);
+  if (!cJSON_IsArray(a)) { cJSON_Delete(a); return 0; }
+  int k = 0; const cJSON *o;
+  cJSON_ArrayForEach(o, a) { if (k >= CINE_MAX) break; snprintf(cache[k].page, sizeof cache[k].page, "%s", js_str(o, "page", "")); snprintf(cache[k].dur, sizeof cache[k].dur, "%s", js_str(o, "dur", "")); cache[k].sec = (int)js_num(o, "sec", 0); k++; }
+  cJSON_Delete(a);
+  snprintf(cacheTitle, sizeof cacheTitle, "%s", title ? title : ""); cacheYear = year; snprintf(cacheImdb, sizeof cacheImdb, "%s", imdb ? imdb : ""); cacheN = k;
+  return 1;
+}
 int cine_cached(const char *title, int year, const char *imdb, CineTrailer *out, int max) {
-  if (cacheN < 0) return -1;
+  int same = cacheN >= 0 && !strcmp(cacheTitle, title ? title : "") && cacheYear == year && !(imdb && cacheImdb[0] && strcmp(cacheImdb, imdb));
+  if (!same && !cine_disk_load(title, year, imdb)) return -1;
   if (strcmp(cacheTitle, title ? title : "") || cacheYear != year) return -1;
   if (imdb && cacheImdb[0] && strcmp(cacheImdb, imdb)) return -1;
   int n = cacheN < max ? cacheN : max;
@@ -367,6 +391,7 @@ void cine_tick(void) {
         snprintf(cacheTitle, sizeof cacheTitle, "%s", j->title); cacheYear = j->year;
         snprintf(cacheImdb, sizeof cacheImdb, "%s", j->imdb); cacheN = j->n;
         memcpy(cache, j->list, sizeof cache);
+        cine_disk_save();
       }
       if (lcb) lcb(j->err[0] ? NULL : j->list, j->err[0] ? 0 : j->n, j->err[0] ? j->err : NULL, ud);
     } else if (pcb) pcb(j->err[0] ? NULL : &j->play, j->err[0] ? j->err : NULL, ud);

@@ -38,10 +38,12 @@ static inline float ease_apply(Ease e, float x) {
 }
 /* the whole app's motion, one knob: every tween, timer and glide runs this share of the time it asks for */
 #define ANIM_SPEED 0.83f
+int anim_reduce(void);          /* Settings > Appearance > Reduce animations, on unless turned off */
+float anim_dur(float dur);      /* the duration a tween or timer actually runs: one frame when animations are reduced */
 static inline void tween_set(Tween *t, float v) { t->from = t->to = t->v = v; t->on = 0; t->t = 0; }
 static inline void tween_to(Tween *t, float target, float dur, Ease e) {
   if (t->to == target && (t->on || t->v == target)) return;
-  t->from = t->v; t->to = target; t->t = 0; dur *= ANIM_SPEED; t->dur = dur > 0 ? dur : 0.0001f; t->ease = e; t->on = 1;
+  t->from = t->v; t->to = target; t->t = 0; dur = anim_dur(dur * ANIM_SPEED); t->dur = dur > 0 ? dur : 0.0001f; t->ease = e; t->on = 1;
   if (dur <= 0) { t->v = target; t->on = 0; }
 }
 static inline int tween_tick(Tween *t, float dt) {
@@ -54,7 +56,7 @@ static inline int tween_done(const Tween *t) { return !t->on; }
 
 /* a one-shot timer: 0..1 over dur seconds */
 typedef struct { float t, dur; int on; } Timer1;
-static inline void timer_start(Timer1 *t, float dur) { t->t = 0; t->dur = dur * ANIM_SPEED; t->on = 1; }
+static inline void timer_start(Timer1 *t, float dur) { t->t = 0; t->dur = anim_dur(dur * ANIM_SPEED); t->on = 1; }
 static inline float timer_tick(Timer1 *t, float dt) { if (!t->on) return 1; t->t += dt; if (t->t >= t->dur) { t->on = 0; return 1; } return t->t / t->dur; }
 static inline float timer_x(const Timer1 *t) { return t->on ? (t->dur > 0 ? t->t / t->dur : 1) : 1; }
 
