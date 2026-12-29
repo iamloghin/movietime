@@ -1,0 +1,59 @@
+name: Publish MovieTime Discover test packages
+on:
+  push:
+    branches: [ci/publish-discover-test-1]
+    paths: [.github/workflows/publish-discover-test.yml]
+permissions:
+  actions: read
+  contents: write
+concurrency: movietime-discover-test-1
+jobs:
+  publish:
+    if: github.repository == 'iamloghin/movietime'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify the four original archives and publish raw packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: iamloghin/movietime
+          TAG: discover-torbox-test-1
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir assets
+          package() {
+            local archive="$1.zip" file="$2"
+            gh api "repos/$GH_REPO/actions/artifacts/$1/zip" > "$archive"
+            echo "$3  $archive" | sha256sum --check
+            test "$(unzip -Z1 "$archive")" = "$file"
+            unzip -p "$archive" "$file" > "assets/$file"
+            test -s "assets/$file"
+          }
+          package 18159752606 movietime-android-test.apk 46f0992066720ebeba51082549a5f8902760cfb0e17d8db62def035a722f42a9
+          package 18160801948 movietime-androidtv-test.apk 4b79419639025afb76e37d8956dbf610b18bcff1d85e5ab0599efa59fa25e361
+          package 18159634348 movietime-tizen-test.tpk 3a13500e0a7e2025bd1b252c799e42898df1fbe03e8a1aac44009ae43b34dca3
+          package 18160850723 movietime-webos-test.ipk 57b5b8484c30b51532d6ae5ee94deda19b650695d7e497559e00f3a588fa01cc
+          (cd assets && sha256sum movietime-* > SHA256SUMS)
+          cat > notes.md <<'END'
+          **Test builds only.** Discover now includes movie and series catalog, genre and year filtering and optional access to personal TorBox videos. The TV settings no longer show rating-source and key management shortcuts. TorBox library access is disabled by default; enable it in the authorized dashboard if desired.
+
+          Download the package for your device directly from Assets.
+
+          | Device | File |
+          | --- | --- |
+          | Android TV | movietime-androidtv-test.apk |
+          | Android phone | movietime-android-test.apk |
+          | Samsung Tizen | movietime-tizen-test.tpk |
+          | LG webOS | movietime-webos-test.ipk |
+
+          These builds have not been tested on physical devices. Use a spare device. Keep your working installation and back up your data. Android uses temporary debug signing and Samsung uses a temporary developer certificate. These signatures may prevent in-place updates or installation. Removing an app can erase local data.
+
+          These builds omit some optional playback, torrent and download dependencies; functionality may differ from the stable release. Do not replace a working installation until compatibility has been verified.
+
+          MovieTime is derived from Stremio Origin. Client source and notices are included in this GPL-3.0 repository. All four packages came from [workflow run 52557312104](https://github.com/iamloghin/movietime/actions/runs/52557312104) at commit 6707de872ae5a869016f8facdf3f5119ea1e523b.
+          END
+          gh release create "$TAG" assets/* --target 6707de872ae5a869016f8facdf3f5119ea1e523b --prerelease --latest=false --title "MovieTime · Discover and TorBox · Test 1" --notes-file notes.md
+          gh release view "$TAG" --json isDraft,isPrerelease,url,assets --jq '{url,isDraft,isPrerelease,files:[.assets[]|{name,size,state,digest}]}'
+          cat assets/SHA256SUMS
+          gh api "repos/$GH_REPO/releases/latest" --jq .tag_name
