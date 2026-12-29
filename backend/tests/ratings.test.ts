@@ -331,7 +331,7 @@ test("encrypts secrets with unique IVs and authenticates profile and provider", 
 test("sets, masks, rotates and deletes profile secrets", async () => {
   const initial = await secrets.GET(new Request("http://localhost"), ctx());
   const list = (await initial.json() as any).secrets;
-  assert.deepEqual(list.map((s: any) => s.provider), ["mdblist", "refract", "trakt", "tmdb", "rpdb"]);
+  assert.deepEqual(list.map((s: any) => s.provider), ["mdblist", "refract", "trakt", "tmdb", "tmdb_token", "rpdb"]);
   assert.equal(list[0].present, true);
   assert.equal(list[0].last4, "1234");
   assert.equal(list[0].masked, "••••1234");

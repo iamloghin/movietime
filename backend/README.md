@@ -48,4 +48,12 @@ IMDb to Refract id mappings are cached in the database. `refract_sync_enabled` (
 
 - `GET /api/v1/profiles/:userProfileId/refract` — sync flag and status (last success, last error code, counts).
 - `GET /api/admin/profiles/:userProfileId/refract` — same, for the Admin Panel.
-- `POST /api/admin/profiles/:userProfileId/refract` — one-time backfill of completed movies/episodes with their original dates. Idempotent: reads Refract history first and skips titles already there. Body `{ "dry_run": true }` previews without writing. Series marked watched without a season/episode are reported as unresolved.
+- `POST /api/admin/profiles/:userProfileId/refract` — one-time backfill of completed movies/episodes with their original dates. Idempotent: reads Refract history first and skips titles already there. Body `{ "dry_run": true }` previews without writing. A series marked completed/watched as a whole, with no specific season/episode, is synced to Refract as fully watched. The episode list comes from Cinemeta; every already-aired episode of regular seasons (season 0 specials excluded) is marked watched with the original date, skipping episodes Refract already has. The show's Refract library status is then set to completed, or to up_to_date if Refract does not accept completed for a continuing show. Large series syncs stop before the function time limit; unfinished live series continue automatically, and the Admin Panel repeats the backfill until it is finished (`pending` in the report).
+
+## Metadata addon and reviews
+
+- `GET /addon/:profileId/manifest.json` — Stremio-compatible metadata addon for an active profile.
+- `GET /addon/:profileId/meta/:type/:imdbId.json` — Cinemeta metadata enriched with TMDB. Also available at `GET /addon/meta/:type/:imdbId.json` with the `X-MovieTime-Profile` header or `?profile=`.
+- `GET /api/v1/reviews/:type/:imdbId` — TMDB reviews, Trakt rating distribution and top Trakt comments. Requires an active profile through `X-MovieTime-Profile` or `?profile=`.
+
+`type` is `movie` or `series`. Each profile uses only its own encrypted secrets: `tmdb_token` (TMDB read access token), falling back to `tmdb` (TMDB API key), and `trakt` (Trakt Client ID). Without a TMDB key the addon returns the original Cinemeta data. Metadata is cached for 12 hours and reviews for 6 hours; partial responses are cached for 2 minutes.

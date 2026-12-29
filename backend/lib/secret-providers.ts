@@ -3,6 +3,7 @@ export const SECRET_PROVIDERS = {
   refract: "Refract",
   trakt: "Trakt",
   tmdb: "TMDB",
+  tmdb_token: "TMDB read access token",
   rpdb: "RPDB",
 } as const;
 

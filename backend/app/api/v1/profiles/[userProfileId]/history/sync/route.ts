@@ -8,7 +8,7 @@ import { runLiveSync, shouldScheduleSync, snapshotHistory } from "@/lib/refract-
 import type { HistoryItem } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 300;
 
 export function OPTIONS() {
   return options();

@@ -1,5 +1,5 @@
 // Server-side Refract auto-sync: pushes a profile's watch progress/history to its own Refract account.
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { findProfile, nowIso, readDb, updateDb } from "./db";
 import { decryptSecret } from "./profile-secrets";
 import { deriveWatchStatus } from "./watch-status";
@@ -20,12 +20,16 @@ export type RefractDeps = {
   fetch?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
+  bulkBudgetMs?: number;
+  continueLater?: (profileId: string) => Promise<void>;
 };
 
 let deps: Required<RefractDeps> = {
   fetch: (...args) => globalThis.fetch(...args),
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   now: () => Date.now(),
+  bulkBudgetMs: 210_000,
+  continueLater: async (profileId) => requestContinuation(profileId),
 };
 
 /** Test hook: replace network/clock. Pass null to restore defaults. */
@@ -34,6 +38,8 @@ export function setRefractDeps(next: RefractDeps | null) {
     fetch: next?.fetch ?? ((...args) => globalThis.fetch(...args)),
     sleep: next?.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms))),
     now: next?.now ?? (() => Date.now()),
+    bulkBudgetMs: next?.bulkBudgetMs ?? 210_000,
+    continueLater: next?.continueLater ?? (next ? async () => {} : async (profileId) => requestContinuation(profileId)),
   };
 }
 
@@ -153,9 +159,11 @@ function retryAfterMs(res: Response, attempt: number): number {
   return Math.min(1000 * 2 ** attempt, MAX_WAIT_MS);
 }
 
-async function call(key: string, method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Reply> {
+async function call(key: string, method: string, path: string, body?: unknown, headers?: Record<string, string>, bulk?: BulkCtx): Promise<Reply> {
   let last: RefractError = new RefractError("NETWORK_ERROR", 0);
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  const attempts = bulk ? 6 : MAX_ATTEMPTS;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (bulk) await bulkGate(bulk);
     let res: Response;
     try {
       res = await deps.fetch(REFRACT_BASE + path, {
@@ -174,6 +182,7 @@ async function call(key: string, method: string, path: string, body?: unknown, h
       if (attempt < MAX_ATTEMPTS - 1) await deps.sleep(Math.min(1000 * 2 ** attempt, MAX_WAIT_MS));
       continue;
     }
+    if (bulk) observeRateLimit(res, bulk);
     if (res.status === 429 || res.status >= 500 || res.status === 409) {
       let code = res.status === 429 ? "RATE_LIMITED" : res.status === 409 ? "CONFLICT" : "SERVER_ERROR";
       try {
@@ -181,6 +190,20 @@ async function call(key: string, method: string, path: string, body?: unknown, h
         if (typeof parsed.code === "string" && /^[A-Z_]{1,64}$/.test(parsed.code)) code = parsed.code;
       } catch {}
       last = new RefractError(code, res.status);
+      if (bulk) {
+        // Whole-series sync honors the full Retry-After; the window can be up to a minute.
+        const wait = res.status === 409 ? 1000 * (attempt + 1)
+          : res.status === 429 && !res.headers.get("retry-after") ? 60_000
+          : fullRetryAfterMs(res, attempt);
+        if (res.status === 429) bulk.pauseUntil = Math.max(bulk.pauseUntil, deps.now() + wait);
+        if (attempt < attempts - 1) {
+          if (res.status === 429) await bulkGate(bulk);
+          else await bulkWait(bulk, wait);
+        } else if (res.status === 429) {
+          bulk.halted = "RATE_LIMITED";
+        }
+        continue;
+      }
       // 409 IDEMPOTENCY_KEY_IN_USE / CONFLICT: brief wait then retry.
       if (attempt < MAX_ATTEMPTS - 1) await deps.sleep(res.status === 409 ? 1000 : retryAfterMs(res, attempt));
       continue;
@@ -202,13 +225,13 @@ async function call(key: string, method: string, path: string, body?: unknown, h
   throw last;
 }
 
-async function listAll(key: string, path: string): Promise<Obj[]> {
+async function listAll(key: string, path: string, bulk?: BulkCtx): Promise<Obj[]> {
   const out: Obj[] = [];
   let cursor: string | null = null;
   for (let page = 0; page < 200; page++) {
     const qs = new URLSearchParams({ limit: "200" });
     if (cursor) qs.set("cursor", cursor);
-    const reply = await call(key, "GET", path + "?" + qs.toString());
+    const reply = await call(key, "GET", path + "?" + qs.toString(), undefined, undefined, bulk);
     const body = obj(reply.body);
     for (const row of Array.isArray(body.data) ? body.data : []) out.push(obj(row));
     cursor = typeof body.next_cursor === "string" && body.next_cursor ? body.next_cursor : null;
@@ -284,6 +307,7 @@ export function refractStatusView(db: Database, profile: Profile) {
     refract_sync_enabled_explicit: typeof profile.refract_sync_enabled === "boolean" ? profile.refract_sync_enabled : null,
     status: { ...emptyStatus(), ...(state?.status ?? {}) },
     tracked_titles: Object.keys(state?.titles ?? {}).length,
+    pending_series: Object.values(state?.titles ?? {}).filter((t) => t.series_pending).length,
   };
 }
 
@@ -297,6 +321,7 @@ type TitleUpdate = { key: string; patch: RefractTitleState };
 type Plan =
   | { action: "movie_watched"; ref: Extract<TitleRef, { kind: "movie" }>; item: HistoryItem; watchedAt: string }
   | { action: "episode_watched"; ref: Extract<TitleRef, { kind: "episode" }>; item: HistoryItem; watchedAt: string }
+  | { action: "series_watched"; ref: Extract<TitleRef, { kind: "series_without_episode" }>; item: HistoryItem; watchedAt: string }
   | { action: "progress"; ref: Extract<TitleRef, { kind: "movie" | "episode" }>; item: HistoryItem; stop: boolean };
 
 function completionMarker(item: HistoryItem, ref: TitleRef): string {
@@ -315,6 +340,21 @@ export function planLiveSync(db: Database, profileId: string, itemIds: string[],
   for (const item of db.history) {
     if (item.user_profile_id.toUpperCase() !== id || !wanted.has(item.item_id)) continue;
     const ref = titleRef(item);
+    if (ref.kind === "series_without_episode") {
+      if (deriveWatchStatus(item).watch_status !== "completed") continue;
+      const ts = state?.titles?.[ref.key];
+      const prev = before.get(item.item_id);
+      const marker = completionMarker(item, ref);
+      const newlyMarked = !!prev && deriveWatchStatus(prev).watch_status !== "completed";
+      if (!ts?.series_pending && ts?.completed_marker) {
+        if (ts.completed_marker === marker) continue;
+        // Routine re-uploads of an already synced whole series must not repeat the work.
+        if (prev && !newlyMarked && titleRef(prev).key === ref.key && (item.times_watched ?? 0) <= (prev.times_watched ?? 0)) continue;
+      }
+      const profile = findProfile(db, id);
+      plans.push({ action: "series_watched", ref, item, watchedAt: profile ? seriesWatchedAt(item, profile) : watchedAtFor(item) });
+      continue;
+    }
     if (ref.kind !== "movie" && ref.kind !== "episode") continue;
     const status = deriveWatchStatus(item).watch_status;
     const ts = state?.titles?.[ref.key];
@@ -391,8 +431,7 @@ async function persist(profileId: string, mapUpdates: MapUpdates, titleUpdates: 
   });
 }
 
-/** Runs the live sync for the items just ingested. Never throws. */
-export async function runLiveSync(profileId: string, itemIds: string[], before: Map<string, HistoryItem>): Promise<void> {
+export async function runLiveSync(profileId: string, itemIds: string[], before: Map<string, HistoryItem>, resumeOnly = false): Promise<void> {
   const id = profileId.toUpperCase();
   try {
     const db = await readDb();
@@ -400,13 +439,43 @@ export async function runLiveSync(profileId: string, itemIds: string[], before: 
     if (!profile || !profile.is_active || !refractSyncEnabled(db, profile)) return;
     const key = readKey(db, id);
     if (!key) return;
-    const plans = planLiveSync(db, id, itemIds, before);
+    const plans = resumeOnly ? [] : planLiveSync(db, id, itemIds, before);
+
+    // Resume whole series left unfinished by an earlier invocation.
+    const titles = db.refract_sync?.[id]?.titles ?? {};
+    const stalePending: string[] = [];
+    for (const [titleKey, t] of Object.entries(titles)) {
+      if (!t.series_pending) continue;
+      if (plans.some((p) => p.ref.key === titleKey)) continue;
+      const item = db.history.find((h) => h.user_profile_id.toUpperCase() === id && titleRef(h).key === titleKey && deriveWatchStatus(h).watch_status === "completed");
+      if (!item) { stalePending.push(titleKey); continue; }
+      const ref = titleRef(item);
+      if (ref.kind === "series_without_episode") plans.push({ action: "series_watched", ref, item, watchedAt: seriesWatchedAt(item, profile) });
+    }
+    if (stalePending.length) {
+      await updateDb((current) => {
+        const st = profileState(current, id);
+        for (const k of stalePending) if (st.titles[k]) st.titles[k] = { ...st.titles[k], series_pending: false };
+      });
+    }
     if (!plans.length) return;
     const counters = zeroCounters();
     const mapUpdates: MapUpdates = {};
     const titleUpdates: TitleUpdate[] = [];
     let lastError: string | null = null;
+
+    // Queue whole series durably before doing any work, so they survive a timeout or a concurrent run.
+    const seriesPlans = plans.filter((p): p is Extract<Plan, { action: "series_watched" }> => p.action === "series_watched");
+    if (seriesPlans.length) {
+      await updateDb((current) => {
+        if (!findProfile(current, id)) return;
+        const st = profileState(current, id);
+        for (const p of seriesPlans) st.titles[p.ref.key] = { ...st.titles[p.ref.key], series_pending: true };
+      });
+    }
+
     for (const plan of plans) {
+      if (plan.action === "series_watched") continue;
       const ref = plan.ref;
       try {
         const refractId = await resolveRefractId(db, key, ref.kind === "movie" ? "movie" : "show", ref.imdb, mapUpdates);
@@ -435,7 +504,12 @@ export async function runLiveSync(profileId: string, itemIds: string[], before: 
         if (lastError === "INVALID_TOKEN" || lastError === "INSUFFICIENT_SCOPE") break;
       }
     }
-    await persist(id, mapUpdates, titleUpdates, counters, lastError, true);
+    const regularCount = plans.length - seriesPlans.length;
+    if (regularCount > 0 || !seriesPlans.length) await persist(id, mapUpdates, titleUpdates, counters, lastError, true);
+    if (seriesPlans.length) {
+      if (fatalCode(lastError ?? "")) return;
+      await processSeriesQueue(id, profile, key, seriesPlans.map((p) => p.item));
+    }
   } catch {
     // Never log request data or secrets.
     try {
@@ -456,6 +530,405 @@ export function shouldScheduleSync(db: Database, profile: Profile): boolean {
   return profile.is_active && hasRefractSecret(db, profile.user_profile_id) && refractSyncEnabled(db, profile);
 }
 
+
+// ---------- whole series ----------
+
+type SeriesRef = Extract<TitleRef, { kind: "series_without_episode" }>;
+
+export type SeriesSyncResult = {
+  title: string;
+  item_id: string;
+  imdb: string;
+  watched_at: string;
+  total: number;
+  marked: number;
+  already_present: number;
+  failed: number;
+  pending: number;
+  library_status: string | null;
+  library_updated: boolean;
+  complete: boolean;
+  error: string | null;
+  errors: { season: number; number: number; error: string }[];
+};
+
+type BulkCtx = { deadline: number; pauseUntil: number; halted: string | null };
+const SERIES_CONCURRENCY = 4;
+const BULK_BUDGET_MS = 210_000;
+const LEASE_MS = 330_000;
+
+function newBulk(budgetMs?: number): BulkCtx {
+  return { deadline: deps.now() + (budgetMs ?? deps.bulkBudgetMs), pauseUntil: 0, halted: null };
+}
+
+function fullRetryAfterMs(res: Response, attempt: number): number {
+  const raw = res.headers.get("retry-after");
+  if (raw) {
+    const secs = Number(raw);
+    if (Number.isFinite(secs) && secs >= 0) return secs * 1000;
+    const date = Date.parse(raw);
+    if (Number.isFinite(date)) return Math.max(0, date - deps.now());
+  }
+  return Math.min(1000 * 2 ** attempt, 8000);
+}
+
+function observeRateLimit(res: Response, bulk: BulkCtx) {
+  const h = res.headers.get("ratelimit");
+  if (!h) return;
+  const remaining = /(?:^|[;,\s])r=(\d+)/.exec(h);
+  const reset = /(?:^|[;,\s])t=(\d+)/.exec(h);
+  if (remaining && Number(remaining[1]) <= 3) {
+    const seconds = reset ? Number(reset[1]) : 60;
+    bulk.pauseUntil = Math.max(bulk.pauseUntil, deps.now() + (seconds + 1) * 1000);
+  }
+}
+
+async function bulkWait(bulk: BulkCtx, wait: number) {
+  if (wait <= 0) return;
+  if (deps.now() + wait >= bulk.deadline) throw new RefractError("TIME_BUDGET", 0);
+  await deps.sleep(wait);
+}
+
+async function bulkGate(bulk: BulkCtx) {
+  if (bulk.halted) throw new RefractError(bulk.halted, 0);
+  if (deps.now() >= bulk.deadline) throw new RefractError("TIME_BUDGET", 0);
+  const until = bulk.pauseUntil;
+  if (until > deps.now()) {
+    await bulkWait(bulk, until - deps.now());
+    if (bulk.pauseUntil === until) bulk.pauseUntil = 0;
+  }
+  if (bulk.halted) throw new RefractError(bulk.halted, 0);
+}
+
+function integer(v: unknown): number | null {
+  if (typeof v === "number" && Number.isInteger(v)) return v;
+  if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+}
+
+/** Refract exposes no episode-list endpoint; Cinemeta supplies the episode list and air dates. */
+async function airedEpisodes(imdb: string): Promise<{ season: number; number: number }[]> {
+  let last = "CINEMETA_UNAVAILABLE";
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const res = await deps.fetch("https://v3-cinemeta.strem.io/meta/series/" + encodeURIComponent(imdb) + ".json", {
+        headers: { Accept: "application/json", "User-Agent": "MovieTime-backend/1.0" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (res.status === 404) return [];
+      if (res.ok) {
+        const meta = obj(obj(await res.json()).meta);
+        const videos = Array.isArray(meta.videos) ? meta.videos : [];
+        const out = new Map<string, { season: number; number: number }>();
+        for (const raw of videos) {
+          const v = obj(raw);
+          const parsed = /^tt\d+:(\d+):(\d+)$/.exec(typeof v.id === "string" ? v.id : "");
+          const season = integer(v.season) ?? (parsed ? Number(parsed[1]) : null);
+          const number = integer(v.episode) ?? integer(v.number) ?? (parsed ? Number(parsed[2]) : null);
+          if (season === null || number === null || season < 1 || number < 1) continue;
+          const released = typeof v.released === "string" && v.released ? v.released : typeof v.firstAired === "string" ? v.firstAired : "";
+          const at = released ? Date.parse(released) : NaN;
+          if (!Number.isFinite(at) || at > deps.now()) continue;
+          out.set(season + ":" + number, { season, number });
+        }
+        return [...out.values()].sort((a, b) => a.season - b.season || a.number - b.number);
+      }
+      last = "CINEMETA_HTTP_" + res.status;
+      if (res.status !== 429 && res.status < 500) break;
+      if (attempt < 2) await deps.sleep(Math.min(fullRetryAfterMs(res, attempt), 5000));
+      continue;
+    } catch {
+      last = "CINEMETA_UNAVAILABLE";
+    }
+    if (attempt < 2) await deps.sleep(1000 * (attempt + 1));
+  }
+  throw new RefractError(last, 0);
+}
+
+function seriesWatchedAt(item: HistoryItem, profile: Profile): string {
+  return validDate(item.last_watched_at) ?? validDate(item.updated_at) ?? validDate(item.first_watched_at)
+    ?? validDate(profile.updated_at) ?? new Date().toISOString();
+}
+
+function episodeIndex(rows: Obj[]): Set<string> {
+  const set = new Set<string>();
+  for (const w of rows) {
+    const ids = obj(obj(w.show).ids);
+    const ep = obj(w.episode);
+    const se = ep.season + ":" + ep.number;
+    if (typeof ids.imdb === "string") set.add(ids.imdb.toLowerCase() + ":" + se);
+    if (typeof ids.refract === "string") set.add(ids.refract + ":" + se);
+  }
+  return set;
+}
+
+async function acquireBulk(profileId: string): Promise<string | null> {
+  const owner = crypto.randomUUID();
+  return updateDb((db) => {
+    if (!findProfile(db, profileId)) return null;
+    const state = profileState(db, profileId);
+    if (state.bulk_lease && state.bulk_lease.until > deps.now()) return null;
+    state.bulk_lease = { owner, until: deps.now() + LEASE_MS };
+    return owner;
+  });
+}
+
+async function releaseBulk(profileId: string, owner: string | null) {
+  if (!owner) return;
+  try {
+    await updateDb((db) => {
+      const state = db.refract_sync?.[profileId.toUpperCase()];
+      if (state?.bulk_lease?.owner === owner) delete state.bulk_lease;
+    });
+  } catch {}
+}
+
+function hasPendingSeries(db: Database, profileId: string): boolean {
+  const titles = db.refract_sync?.[profileId.toUpperCase()]?.titles ?? {};
+  return Object.values(titles).some((t) => t.series_pending === true);
+}
+
+const fatalCode = (code: string) => code === "INVALID_TOKEN" || code === "INSUFFICIENT_SCOPE";
+
+async function syncWholeSeries(
+  key: string, item: HistoryItem, ref: SeriesRef, refractId: string, episodes: Set<string>,
+  watchedAt: string, bulk: BulkCtx, dryRun = false,
+): Promise<SeriesSyncResult> {
+  const result: SeriesSyncResult = {
+    title: item.name || item.item_id, item_id: item.item_id, imdb: ref.imdb, watched_at: watchedAt,
+    total: 0, marked: 0, already_present: 0, failed: 0, pending: 0,
+    library_status: null, library_updated: false, complete: false, error: null, errors: [],
+  };
+  let list: { season: number; number: number }[];
+  try {
+    list = await airedEpisodes(ref.imdb);
+  } catch (err) {
+    result.error = errorCode(err);
+    throw err;
+  }
+  result.total = list.length;
+  if (!list.length) {
+    result.error = "NO_AIRED_EPISODES";
+    return result;
+  }
+  const missing: typeof list = [];
+  for (const ep of list) {
+    const se = ep.season + ":" + ep.number;
+    if (episodes.has(ref.imdb + ":" + se) || episodes.has(refractId + ":" + se)) result.already_present++;
+    else missing.push(ep);
+  }
+
+  if (dryRun) {
+    result.marked = missing.length;
+    try {
+      const lib = await call(key, "GET", "/v1/library/" + encodeURIComponent(refractId));
+      const current = obj(lib.body).status;
+      result.library_status = typeof current === "string" ? current : null;
+    } catch (err) {
+      if (!(err instanceof RefractError && err.status === 404)) result.error = errorCode(err);
+    }
+    result.library_updated = result.library_status !== "completed" && result.library_status !== "up_to_date";
+    result.complete = !result.error;
+    return result;
+  }
+
+  let next = 0;
+  const defer = (code: string) => code === "TIME_BUDGET" || code === "RATE_LIMITED";
+  await Promise.all(Array.from({ length: Math.min(SERIES_CONCURRENCY, missing.length) }, async () => {
+    while (next < missing.length) {
+      const ep = missing[next++];
+      try {
+        await bulkGate(bulk);
+        const reply = await call(key, "PUT",
+          "/v1/history/episodes/" + encodeURIComponent(refractId) + "/" + ep.season + "/" + ep.number,
+          { watched_at: watchedAt }, undefined, bulk);
+        if (reply.status === 200) result.already_present++;
+        else result.marked++;
+        episodes.add(ref.imdb + ":" + ep.season + ":" + ep.number);
+        episodes.add(refractId + ":" + ep.season + ":" + ep.number);
+      } catch (err) {
+        const code = errorCode(err);
+        if (fatalCode(code)) {
+          bulk.halted = code;
+          result.pending++;
+          result.error = code;
+        } else if (defer(code)) {
+          result.pending++;
+          if (code === "RATE_LIMITED") result.error = code;
+        } else {
+          result.failed++;
+          result.error = code;
+          if (result.errors.length < 20) result.errors.push({ season: ep.season, number: ep.number, error: code });
+        }
+      }
+    }
+  }));
+  if (result.pending || bulk.halted) return result;
+
+  try {
+    let current: string | null = null;
+    const done = (status: unknown) => status === "completed" || status === "up_to_date";
+    const path = "/v1/library/" + encodeURIComponent(refractId);
+    try {
+      const lib = await call(key, "GET", path, undefined, undefined, bulk);
+      const status = obj(lib.body).status;
+      current = typeof status === "string" ? status : null;
+    } catch (err) {
+      if (!(err instanceof RefractError && err.status === 404)) throw err;
+    }
+    if (!done(current)) {
+      const reply = await call(key, "PUT", path, { status: "completed" }, undefined, bulk);
+      result.library_updated = true;
+      let actual = obj(reply.body).status;
+      // Refract calls a continuing show "up_to_date" when every aired episode has been watched.
+      if (typeof actual === "string" && !done(actual)) {
+        const fallback = await call(key, "PUT", path, { status: "up_to_date" }, undefined, bulk);
+        actual = obj(fallback.body).status;
+      }
+      if (typeof actual === "string" && !done(actual)) {
+        result.library_status = actual;
+        throw new RefractError("LIBRARY_STATUS_NOT_COMPLETED", 0);
+      }
+      current = typeof actual === "string" ? actual : "completed";
+    }
+    result.library_status = current;
+    result.complete = result.failed === 0;
+  } catch (err) {
+    const code = errorCode(err);
+    result.error = code;
+    if (fatalCode(code)) bulk.halted = code;
+    if (defer(code)) result.pending = 0;
+    if (code === "TIME_BUDGET" || code === "RATE_LIMITED") result.complete = false;
+  }
+  return result;
+}
+
+function deferredSeries(result: SeriesSyncResult): boolean {
+  return result.pending > 0 || result.error === "TIME_BUDGET" || result.error === "RATE_LIMITED";
+}
+
+/** Processes queued whole series for a profile under a lease. */
+async function processSeriesQueue(id: string, profile: Profile, key: string, items: HistoryItem[]): Promise<void> {
+  const owner = await acquireBulk(id);
+  if (!owner) return; // The running job, or a later invocation, picks up the queued series.
+  let continueNeeded = false;
+  try {
+    const db = await readDb();
+    const bulk = newBulk();
+    const counters = zeroCounters();
+    const mapUpdates: MapUpdates = {};
+    const titleUpdates: TitleUpdate[] = [];
+    let lastError: string | null = null;
+    let index: Set<string> | null = null;
+    try {
+      index = episodeIndex(await listAll(key, "/v1/history/episodes", bulk));
+    } catch (err) {
+      lastError = errorCode(err);
+      if (lastError !== "TIME_BUDGET") counters.failed++;
+      // The series remain queued. Wait for the rate-limit window before handing off.
+      if (lastError === "TIME_BUDGET") {
+        continueNeeded = true;
+      } else if (lastError === "RATE_LIMITED") {
+        const remaining = bulk.pauseUntil - deps.now();
+        const wait = Math.min(Math.max(remaining, 0), 60_000);
+        if (wait > 0 && deps.now() + wait < bulk.deadline + 30_000) {
+          await deps.sleep(wait);
+          continueNeeded = true;
+        }
+      }
+    }
+    if (index) {
+      for (const original of items) {
+        const ref = titleRef(original);
+        if (ref.kind !== "series_without_episode") continue;
+        let result: SeriesSyncResult | null = null;
+        try {
+          if (bulk.halted) throw new RefractError(bulk.halted, 0);
+          if (deps.now() >= bulk.deadline) throw new RefractError("TIME_BUDGET", 0);
+          const refractId = await resolveRefractId(db, key, "show", ref.imdb, mapUpdates);
+          if (!refractId) {
+            counters.unresolved++;
+            titleUpdates.push({ key: ref.key, patch: { series_pending: false } });
+            continue;
+          }
+          result = await syncWholeSeries(key, original, ref, refractId, index, seriesWatchedAt(original, profile), bulk);
+        } catch (err) {
+          const code = errorCode(err);
+          if (code !== "TIME_BUDGET") {
+            lastError = code;
+            counters.failed++;
+          }
+          if (code === "TIME_BUDGET" || code === "RATE_LIMITED") continueNeeded = true;
+          else titleUpdates.push({ key: ref.key, patch: { series_pending: false } });
+          if (fatalCode(code)) break;
+          continue;
+        }
+        counters.episodes_marked += result.marked;
+        titleUpdates.push({ key: ref.key, patch: seriesPatch(result, original, ref) });
+        if (result.error === "NO_AIRED_EPISODES") counters.unresolved++;
+        else if (result.error) {
+          lastError = result.error;
+          counters.failed += Math.max(1, result.failed);
+        }
+        if (deferredSeries(result)) continueNeeded = true;
+      }
+    }
+    await persist(id, mapUpdates, titleUpdates, counters, lastError, true);
+  } finally {
+    await releaseBulk(id, owner);
+  }
+  if (!continueNeeded) {
+    try {
+      const latest = await readDb();
+      const processed = new Set(items.map((i) => titleRef(i).key));
+      const titles = latest.refract_sync?.[id]?.titles ?? {};
+      continueNeeded = Object.entries(titles).some(([k, t]) => t.series_pending && !processed.has(k));
+    } catch {}
+  }
+  if (continueNeeded) await deps.continueLater(id);
+}
+
+function seriesPatch(result: SeriesSyncResult, item: HistoryItem, ref: TitleRef): RefractTitleState {
+  if (result.complete) {
+    return { completed_marker: completionMarker(item, ref), synced_at: nowIso(), series_pending: false };
+  }
+  return { series_pending: deferredSeries(result), synced_at: nowIso() };
+}
+
+// Signed continuation: lets a function that ran out of time start another invocation.
+function continuationToken(profileId: string, stamp: string): string | null {
+  const secret = process.env.SECRETS_ENC_KEY?.trim() || process.env.MOVIETIME_ADMIN_PASSWORD?.trim();
+  if (!secret) return null;
+  return createHmac("sha256", secret).update("movietime-refract-continue-v1|" + profileId.toUpperCase() + "|" + stamp).digest("hex");
+}
+
+export function verifyContinuation(profileId: string, header: string | null): boolean {
+  if (!header) return false;
+  const [stamp, token] = header.split(".");
+  if (!stamp || !token || !/^\d+$/.test(stamp)) return false;
+  if (Math.abs(Date.now() - Number(stamp)) > 5 * 60 * 1000) return false;
+  const expected = continuationToken(profileId, stamp);
+  if (!expected || expected.length !== token.length) return false;
+  return timingSafeEqual(Buffer.from(expected), Buffer.from(token));
+}
+
+async function requestContinuation(profileId: string): Promise<void> {
+  if (process.env.VERCEL_ENV !== "production") return;
+  const stamp = String(Date.now());
+  const token = continuationToken(profileId, stamp);
+  if (!token) return;
+  const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || "movietime-sync.vercel.app";
+  try {
+    await fetch("https://" + host + "/api/v1/profiles/" + encodeURIComponent(profileId) + "/refract/continue", {
+      method: "POST",
+      headers: { "x-movietime-continuation": stamp + "." + token },
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    // Pending series remain queued and resume on the next history sync or backfill.
+  }
+}
+
 // ---------- backfill ----------
 
 export type BackfillReport = {
@@ -470,10 +943,40 @@ export type BackfillReport = {
   already_present_items: { title: string; kind: string; ref: string }[];
   unresolved_items: { title: string; item_id: string; reason: string }[];
   failed_items: { title: string; ref: string; error: string }[];
+  pending: number;
+  series_items: SeriesSyncResult[];
 };
 
 
-export async function runBackfill(profileId: string, opts: { dryRun?: boolean } = {}): Promise<{ ok: true; report: BackfillReport } | { ok: false; status: number; error: string }> {
+type BackfillResult = { ok: true; report: BackfillReport } | { ok: false; status: number; error: string };
+
+export async function runBackfill(profileId: string, opts: { dryRun?: boolean } = {}): Promise<BackfillResult> {
+  if (opts.dryRun) return runBackfillInner(profileId, opts);
+  const id = profileId.toUpperCase();
+  const owner = await acquireBulk(id);
+  if (!owner) {
+    const db = await readDb();
+    if (!findProfile(db, id)) return { ok: false, status: 404, error: "Profile not found" };
+    return { ok: false, status: 409, error: "A Refract backfill or series sync is already running for this profile" };
+  }
+  let result: BackfillResult;
+  try {
+    result = await runBackfillInner(profileId, opts);
+  } finally {
+    await releaseBulk(id, owner);
+  }
+  // A live request may have queued another series while this backfill was running.
+  if (result.ok && result.report.pending === 0) {
+    try {
+      const db = await readDb();
+      const profile = findProfile(db, id);
+      if (profile && shouldScheduleSync(db, profile) && hasPendingSeries(db, id)) await deps.continueLater(id);
+    } catch {}
+  }
+  return result;
+}
+
+async function runBackfillInner(profileId: string, opts: { dryRun?: boolean }): Promise<BackfillResult> {
   const id = profileId.toUpperCase();
   const db = await readDb();
   const profile = findProfile(db, id);
@@ -484,7 +987,9 @@ export async function runBackfill(profileId: string, opts: { dryRun?: boolean } 
   const report: BackfillReport = {
     profile_id: id, dry_run: !!opts.dryRun, candidates: 0, sent: 0, already_present: 0, unresolved: 0, failed: 0,
     sent_items: [], already_present_items: [], unresolved_items: [], failed_items: [],
+    pending: 0, series_items: [],
   };
+  const bulk = newBulk();
   const counters = zeroCounters();
   const mapUpdates: MapUpdates = {};
   const titleUpdates: TitleUpdate[] = [];
@@ -515,6 +1020,8 @@ export async function runBackfill(profileId: string, opts: { dryRun?: boolean } 
   }
 
   const rows = db.history.filter((h) => h.user_profile_id.toUpperCase() === id && deriveWatchStatus(h).watch_status === "completed");
+  // Short writes first; whole series follow and may span several invocations.
+  rows.sort((a, b) => Number(titleRef(a).kind === "series_without_episode") - Number(titleRef(b).kind === "series_without_episode"));
   for (const item of rows) {
     const ref = titleRef(item);
     const title = item.name || item.item_id;
@@ -525,8 +1032,54 @@ export async function runBackfill(profileId: string, opts: { dryRun?: boolean } 
       continue;
     }
     if (ref.kind === "series_without_episode") {
-      report.unresolved++;
-      report.unresolved_items.push({ title, item_id: item.item_id, reason: "series marked watched without a season/episode" });
+      const watchedAt = seriesWatchedAt(item, profile);
+      const make = (): SeriesSyncResult => ({
+        title, item_id: item.item_id, imdb: ref.imdb, watched_at: watchedAt,
+        total: 0, marked: 0, already_present: 0, failed: 0, pending: 0,
+        library_status: null, library_updated: false, complete: false, error: "TIME_BUDGET", errors: [],
+      });
+      let result: SeriesSyncResult;
+      try {
+        if (!opts.dryRun && (bulk.halted || deps.now() >= bulk.deadline)) {
+          result = make();
+        } else {
+          const refractId = await resolveRefractId(db, key, "show", ref.imdb, mapUpdates);
+          if (!refractId) {
+            report.unresolved++;
+            report.unresolved_items.push({ title, item_id: item.item_id, reason: "not found on Refract (" + ref.imdb + ")" });
+            continue;
+          }
+          result = await syncWholeSeries(key, item, ref, refractId, episodes, watchedAt, bulk, !!opts.dryRun);
+        }
+      } catch (err) {
+        const code = errorCode(err);
+        result = make();
+        result.error = code;
+      }
+      report.series_items.push(result);
+      if (!opts.dryRun) counters.episodes_marked += result.marked;
+      if (result.error === "NO_AIRED_EPISODES") {
+        report.unresolved++;
+        report.unresolved_items.push({ title, item_id: item.item_id, reason: "no aired regular episodes found (" + ref.imdb + ")" });
+        continue;
+      }
+      if (result.marked > 0 || result.library_updated) {
+        report.sent++;
+        report.sent_items.push({ title, kind: "series", ref: ref.imdb, watched_at: watchedAt });
+      }
+      if (deferredSeries(result)) {
+        report.pending++;
+      } else if (result.error) {
+        report.failed++;
+        report.failed_items.push({ title, ref: ref.imdb, error: result.error });
+        counters.failed++;
+        lastError = result.error;
+      } else if (result.marked === 0 && !result.library_updated) {
+        report.already_present++;
+        report.already_present_items.push({ title, kind: "series", ref: ref.imdb });
+      }
+      if (!opts.dryRun) titleUpdates.push({ key: ref.key, patch: seriesPatch(result, item, ref) });
+      if (fatalCode(result.error ?? "") || fatalCode(bulk.halted ?? "")) break;
       continue;
     }
     const watchedAt = watchedAtFor(item);
@@ -613,6 +1166,7 @@ export async function runBackfill(profileId: string, opts: { dryRun?: boolean } 
         candidates: report.candidates, sent: report.sent, already_present: report.already_present,
         unresolved: report.unresolved, failed: report.failed,
         unresolved_titles: report.unresolved_items.map((u) => u.title + " (" + u.reason + ")").slice(0, 200),
+        pending: report.pending,
       };
     });
   } else if (Object.keys(mapUpdates).length) {

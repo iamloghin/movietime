@@ -25,7 +25,13 @@ type View = {
   tracked_titles: number;
 };
 
+type SeriesResult = {
+  title: string; item_id: string; total: number; marked: number; already_present: number; failed: number; pending: number; library_status: string | null; library_updated: boolean; error: string | null;
+};
+
 type Report = {
+  pending?: number;
+  series_items?: SeriesResult[];
   dry_run: boolean;
   candidates: number;
   sent: number;
@@ -86,16 +92,41 @@ export default function RefractSyncPanel({ profileId }: { profileId: string }) {
     setError("");
     setReport(null);
     try {
-      const res = await fetch(base, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ dry_run: dryRun }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Backfill failed");
-      setReport(data.report);
-      if (data.refract) setView(data.refract);
+      let merged: Report | null = null;
+      for (let round = 0; round < 30; round++) {
+        const res = await fetch(base, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ dry_run: dryRun }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Backfill failed");
+        const current = data.report as Report;
+        if (!merged) merged = current;
+        else {
+          const previous = merged as Report;
+          const prevSeries = new Map((previous.series_items ?? []).map((x) => [x.item_id, x]));
+          merged = {
+            ...current,
+            sent: previous.sent + current.sent,
+            series_items: (current.series_items ?? []).map((x) => {
+              const old = prevSeries.get(x.item_id);
+              return old ? {
+                ...x,
+                marked: old.marked + x.marked,
+                already_present: Math.max(0, old.already_present + x.already_present - old.marked),
+                library_updated: old.library_updated || x.library_updated,
+              } : x;
+            }),
+          };
+        }
+        setReport(merged);
+        if (data.refract) setView(data.refract);
+        if (dryRun || !current.pending) break;
+        const writes = current.sent + (current.series_items ?? []).reduce((n, x) => n + x.marked, 0);
+        if (writes === 0) break;
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : "Backfill failed");
     } finally {
@@ -141,8 +172,18 @@ export default function RefractSyncPanel({ profileId }: { profileId: string }) {
       {report ? (
         <div>
           <p>
-            {report.dry_run ? "Preview" : "Backfill"}: candidates {report.candidates}, sent {report.sent}, already present {report.already_present}, unresolved {report.unresolved}, failed {report.failed}
+            {report.dry_run ? "Preview" : "Backfill"}: candidates {report.candidates}, sent {report.sent}, already present {report.already_present}, unresolved {report.unresolved}, failed {report.failed}{report.pending ? ", pending series " + report.pending : ""}
           </p>
+          {report.series_items?.length ? (
+            <ul className="muted">
+              {report.series_items.map((x) => (
+                <li key={x.item_id}>
+                  {x.title}: {x.marked} {report.dry_run ? "episodes to mark" : "episodes marked"}, {x.already_present} already present, {x.failed} failed
+                  {x.pending ? ", " + x.pending + " pending" : ""}{x.error ? " — " + x.error : ""}
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {report.unresolved_items.length ? (
             <ul className="muted">
               {report.unresolved_items.map((u) => <li key={u.item_id}>{u.title} — {u.reason}</li>)}

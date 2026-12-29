@@ -142,6 +142,7 @@ export type Database = {
 
 export type RefractTitleState = {
   completed_marker?: string;
+  series_pending?: boolean;
   synced_at?: string;
   last_progress_at?: string;
   last_progress_offset?: number;
@@ -154,6 +155,7 @@ export type RefractBackfillSummary = {
   unresolved: number;
   failed: number;
   unresolved_titles: string[];
+  pending?: number;
 };
 
 export type RefractSyncStatus = {
@@ -174,4 +176,5 @@ export type RefractSyncStatus = {
 export type RefractProfileState = {
   status: RefractSyncStatus;
   titles: Record<string, RefractTitleState>;
+  bulk_lease?: { owner: string; until: number };
 };

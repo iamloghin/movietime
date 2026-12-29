@@ -430,6 +430,22 @@ export async function getRatings(
   return { items, degraded, cached, keyless };
 }
 
+/** IMDb rating already present in the shared ratings store, without contacting rating providers. */
+export async function storedImdbRating(id: string): Promise<number | null> {
+  try {
+    await loadCache();
+    let e = cache.get(id);
+    if ((!e || e.expiresAt <= Date.now()) && Date.now() - loadedAt > 30_000) {
+      await loadCache(true);
+      e = cache.get(id);
+    }
+    const r = e?.item.ratings.find((x) => x.source === "imdb");
+    return r && r.value > 0 ? r.value : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Reset process memory; used to test persistence between cold starts. */
 export function resetRatingsMemory(): void {
   cache = new Map();
