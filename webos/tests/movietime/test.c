@@ -23,10 +23,32 @@ void store_remove(const char *k) { int i = fk(k); if (i >= 0) kv[i][1][0] = 0; }
 void store_flush(void) {}
 cJSON *store_node(const char *k) { for (int i = 0; i < nn; i++) if (!strcmp(nk_[i], k)) return nodes[i]; return NULL; }
 void store_set_node(const char *k, cJSON *n) { for (int i = 0; i < nn; i++) if (!strcmp(nk_[i], k)) { nodes[i] = n; return; } snprintf(nk_[nn], 32, "%s", k); nodes[nn++] = n; }
-unsigned net_get(const char *url, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)url; (void)cb; (void)ud; return 1; }
+static char lastGet[256], lastPatchUrl[256], lastPatchBody[512];
+static int patchOk;
+static void on_patch_test(int ok, const char *err, void *ud) { (void)err; (void)ud; patchOk = ok; }
+unsigned net_get(const char *url, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  snprintf(lastGet, sizeof lastGet, "%s", url ? url : "");
+  if (cb && url && strstr(url, "/in-cinema/tt0111161")) { const char *e = "{\"error\":\"Movie not found in the current cinema catalog\"}"; cb(404, (const unsigned char *)e, strlen(e), ud); }
+  else if (cb && url && strstr(url, "/in-cinema/tt21357150")) { const char *e = "{\"id\":\"tt21357150\",\"digital_status\":\"unknown\",\"digital_release_date\":null}"; cb(200, (const unsigned char *)e, strlen(e), ud); }
+  return 1;
+}
 unsigned net_post_json(const char *url, const char *json, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)url; (void)json; (void)cb; (void)ud; return 1; }
 unsigned net_send(const char *method, const char *url, const char *headers, const void *body, size_t len, int timeoutMs, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
-  (void)method; (void)url; (void)headers; (void)body; (void)len; (void)timeoutMs; (void)cb; (void)ud; return 1; }
+  (void)headers; (void)len; (void)timeoutMs;
+  if (method && !strcmp(method, "PATCH")) {
+    snprintf(lastPatchUrl, sizeof lastPatchUrl, "%s", url ? url : "");
+    snprintf(lastPatchBody, sizeof lastPatchBody, "%s", body ? (const char *)body : "");
+    if (cb) {
+      const char *ok = strstr(lastPatchBody, "display_name")
+        ? "{\"display_name\":\"Alex Pop\",\"avatar\":{\"kind\":\"preset\",\"id\":\"fox\"},\"updated_at\":\"2026-12-29T00:00:00Z\"}"
+        : strstr(lastPatchBody, "\"avatar\":null")
+          ? "{\"display_name\":\"Alex Pop\",\"avatar\":null,\"updated_at\":\"2026-12-29T00:00:00Z\"}"
+          : "{\"display_name\":\"Alex Pop\",\"avatar\":{\"kind\":\"preset\",\"id\":\"owl\"},\"updated_at\":\"2026-12-29T00:00:00Z\"}";
+      cb(200, (const unsigned char *)ok, strlen(ok), ud);
+    }
+  }
+  return 1;
+}
 struct cJSON *net_json(const unsigned char *body) { return body ? cJSON_Parse((const char *)body) : NULL; }
 void net_json_free(struct cJSON *j) { cJSON_Delete(j); }
 const char *i18n_lang(void) { return "en"; }
@@ -64,6 +86,7 @@ int main(void) {
   CHECK(!strcmp(store_get("prefSubOnly", ""), "true") && !strcmp(store_get("subsContSync", ""), "true"), "subtitle flags");
   CHECK(!strcmp(store_get("subsBold", ""), "true") && !strcmp(store_get("subsColor", ""), "#FFFFFF"), "subtitle appearance");
   CHECK(!strcmp(store_get("mtAllowPluginEdits", ""), "false") && !mt_allow_plugin_edits(), "plugin edits locked");
+  CHECK(!strcmp(mt_display_name(), "Demo") && !strcmp(mt_profile_id(), "DEMO1"), "bootstrap display name and id");
   cJSON *ads = store_node("addons");
   CHECK(ads && cJSON_GetArraySize(ads) == 2, "enabled plugins loaded, disabled skipped");
   int sawTor = 0; const cJSON *a; if (ads) cJSON_ArrayForEach(a, ads) if (strstr(js_check(a), "torbox-fallback")) sawTor = 1;
@@ -72,10 +95,53 @@ int main(void) {
   CHECK(it && cJSON_GetObjectItemCaseSensitive(cJSON_GetObjectItemCaseSensitive(it, "state"), "timeOffset")->valuedouble == 120000, "history seeded Continue Watching");
   cJSON_Delete(j);
 
-  const char *cin = "{\"title\":\"În cinema\",\"metas\":[{\"id\":\"tt1375666\",\"type\":\"movie\",\"name\":\"Inception\",\"poster\":\"https://example.test/p.jpg\"}]}";
+  const char *cin =
+    "{\"title\":\"În cinema\",\"metas\":["
+    "{\"id\":\"tt37281055\",\"type\":\"movie\",\"name\":\"Buddy\",\"digital_status\":\"released\",\"digital_release_date\":\"2026-10-13\"},"
+    "{\"id\":\"tt38785098\",\"type\":\"movie\",\"name\":\"Diary\",\"digitalStatus\":\"announced\",\"digitalReleaseDate\":\"2027-07-02\"},"
+    "{\"id\":\"tt21357150\",\"type\":\"movie\",\"name\":\"Doomsday\",\"digital_status\":\"unknown\"}"
+    "]}";
   cJSON *cj = cJSON_Parse(cin); ItemList list; memset(&list, 0, sizeof list);
-  CHECK(mt_parse_cinema(cj, &list) == 1 && !strcmp(list.items[0].id, "tt1375666"), "in-cinema catalog parsed");
+  CHECK(mt_parse_cinema(cj, &list) == 3 && !strcmp(list.items[0].id, "tt37281055"), "in-cinema catalog parsed");
   free(list.items); cJSON_Delete(cj);
+  char lab[160];
+  CHECK(mt_cinema_label("tt37281055", 1, lab, sizeof lab) && !strcmp(lab, "În cinematografe · disponibil digital din 13 oct. 2026"), "RO released label");
+  CHECK(mt_cinema_label("tt38785098", 1, lab, sizeof lab) && !strcmp(lab, "În cinematografe · lansare digitală pe 2 iul. 2027"), "RO announced label");
+  CHECK(mt_cinema_label("tt21357150", 1, lab, sizeof lab) && !strcmp(lab, "În cinematografe · lansare digitală neanunțată"), "RO unknown label");
+  CHECK(mt_cinema_label("tt37281055", 0, lab, sizeof lab) && strstr(lab, "13 Oct 2026"), "EN released label");
+  CHECK(!strstr(lab, "fără") && !strstr(lab, "Fără") && !strstr(lab, "No Digital"), "never the old digital-release phrase");
+  mt_cinema_lookup("tt0111161");
+  CHECK(!mt_cinema_label("tt0111161", 1, lab, sizeof lab), "404 hides the cinema label");
+  CHECK(mt_cinema_label("tt37281055", 1, lab, sizeof lab), "released label stays after later lookups");
+
+  char nm[96];
+  CHECK(mt_name_ok("  Alex  ", nm, sizeof nm) && !strcmp(nm, "Alex"), "display name trimmed");
+  CHECK(!mt_name_ok("   ", nm, sizeof nm), "blank display name rejected");
+  CHECK(!mt_name_ok("123456789012345678901234567890123", nm, sizeof nm), "display name over 32 rejected");
+  CHECK(mt_name_ok("12345678901234567890123456789012", nm, sizeof nm) && !strcmp(nm, "12345678901234567890123456789012"), "display name of 32 kept");
+  CHECK(mt_preset_count() == 12 && mt_preset_kind("fox") == 4 && mt_preset_kind("robot") == 15, "twelve drawn presets");
+
+  const char *bootAv =
+    "{\"profile\":{\"user_profile_id\":\"demo1\",\"display_name\":\"Demo\",\"avatar\":{\"kind\":\"preset\",\"id\":\"fox\"}}}";
+  cJSON *ja = cJSON_Parse(bootAv); CHECK(ja && mt_apply_bootstrap(ja), "bootstrap with avatar");
+  CHECK(mt_avatar_kind() == MT_AV_PRESET && !strcmp(mt_avatar_id(), "fox"), "preset avatar from bootstrap");
+  cJSON_Delete(ja);
+  const char *bootImg =
+    "{\"profile\":{\"user_profile_id\":\"demo1\",\"display_name\":\"Demo\",\"avatar\":{\"kind\":\"image\",\"data_url\":\"data:image/png;base64,AAAA\"}}}";
+  cJSON *ji = cJSON_Parse(bootImg); CHECK(ji && mt_apply_bootstrap(ji), "bootstrap with image avatar");
+  CHECK(mt_avatar_kind() == MT_AV_IMAGE && strstr(mt_avatar_data_url(), "data:image/png"), "image avatar from phone");
+  cJSON_Delete(ji);
+
+  patchOk = 0; mt_patch_name("  Alex Pop  ", on_patch_test, NULL);
+  CHECK(patchOk && strstr(lastPatchUrl, "/api/v1/profiles/DEMO1") && strstr(lastPatchBody, "\"display_name\":\"Alex Pop\""), "PATCH display_name");
+  CHECK(!strcmp(mt_display_name(), "Alex Pop"), "PATCH updates display name");
+  patchOk = 0; mt_patch_avatar_preset("owl", on_patch_test, NULL);
+  CHECK(patchOk && strstr(lastPatchBody, "\"kind\":\"preset\"") && strstr(lastPatchBody, "\"id\":\"owl\""), "PATCH preset avatar");
+  CHECK(mt_avatar_kind() == MT_AV_PRESET && !strcmp(mt_avatar_id(), "owl"), "preset avatar applied");
+  patchOk = 0; mt_patch_avatar_clear(on_patch_test, NULL);
+  CHECK(patchOk && strstr(lastPatchBody, "\"avatar\":null"), "PATCH avatar null");
+  CHECK(mt_avatar_kind() == MT_AV_NONE, "avatar cleared");
+
   CHECK(!mt_missing_remembered("tt0111161"), "title not remembered yet");
   mt_missing_remember("tt0111161"); CHECK(mt_missing_remembered("tt0111161"), "Da, continua remembers the title");
 

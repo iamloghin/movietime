@@ -15,10 +15,11 @@ int main(void) {
   CHECK(cinema_badge_kind("2026-12-01", "WEB-DL 1080p BluRay", 4, 1) == CINEMA_NONE, "hide once digital");
   CHECK(cinema_badge_kind("2099-01-01", "", 0, 1) == CINEMA_SOON, "upcoming");
   CHECK(cinema_badge_kind("2026-12-01", "CAM", 2, 0) == CINEMA_NONE, "movies only");
-  cinema_badge_text(CINEMA_NOW, 0, t, sizeof t); CHECK(!strcmp(t, "In Cinemas • No Digital Release Yet"), "EN now");
-  cinema_badge_text(CINEMA_SOON, 0, t, sizeof t); CHECK(!strcmp(t, "Coming to Cinemas • No Digital Release Yet"), "EN soon");
-  cinema_badge_text(CINEMA_NOW, 1, t, sizeof t); CHECK(!strcmp(t, "În cinematografe • Fără lansare digitală"), "RO now");
-  cinema_badge_text(CINEMA_SOON, 1, t, sizeof t); CHECK(!strcmp(t, "Urmează în cinema • Fără lansare digitală"), "RO soon");
+  cinema_badge_text(CINEMA_NOW, 0, t, sizeof t); CHECK(!strcmp(t, "In Cinemas"), "EN now");
+  cinema_badge_text(CINEMA_SOON, 0, t, sizeof t); CHECK(!strcmp(t, "Coming to Cinemas"), "EN soon");
+  cinema_badge_text(CINEMA_NOW, 1, t, sizeof t); CHECK(!strcmp(t, "În cinematografe"), "RO now");
+  cinema_badge_text(CINEMA_SOON, 1, t, sizeof t); CHECK(!strcmp(t, "Urmează în cinema"), "RO soon");
+  CHECK(!strstr(t, "lansare digital") && !strstr(t, "Digital Release"), "never the old digital-release phrase");
   if (fails) return 1;
   printf("all cinema badge tests passed\n");
   return 0;

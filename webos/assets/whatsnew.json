@@ -33,10 +33,5 @@
     },
     "And much more."
   ],
-  "support": {
-    "title": "Thank you",
-    "message": "Thank you!",
-    "url": "https://ko-fi.com/simussu",
-    "github": "https://github.com/stremio-origin/webos"
-  }
+  "github": "https://github.com/stremio-origin/webos"
 }

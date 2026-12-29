@@ -8,6 +8,5 @@ void welcome_show_guide(void);
 int  welcome_ready(void);           /* the guide's pictures are in (or none is due) */
 void welcome_open_now(void);          /* right after signing in: the guide (or the version's page) now, without its entrance (the loading fades off it) */
 void welcome_show_whatsnew(void);      /* the version's page again, now (Settings > About) */          /* the tour again, now, over the page (Settings > About) */
-const char *welcome_support_url(void);  /* the address to support the project (whatsnew.json), "" none */
-const char *welcome_github_url(void);   /* the project on GitHub (whatsnew.json), "" none */
+const char *welcome_github_url(void);   /* the upstream source on GitHub (whatsnew.json), "" none */
 #endif

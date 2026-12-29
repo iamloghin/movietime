@@ -1,4 +1,4 @@
-/* In Cinemas / No Digital Release badge: release-date metadata plus CAM vs WEB-DL stream signals. */
+/* In Cinemas badge helpers: release-date metadata plus CAM vs WEB-DL stream signals. */
 #ifndef SB_CINEMABADGE_H
 #define SB_CINEMABADGE_H
 

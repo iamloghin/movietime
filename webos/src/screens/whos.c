@@ -16,6 +16,8 @@
 #include "ui/gfx.h"
 #include "ui/text.h"
 #include "ui/face.h"
+#include "ui/mtavatar.h"
+#include "core/movietime.h"
 #include "ui/orbs.h"
 #include "ui/icon.h"
 #include "ui/osk.h"
@@ -386,6 +388,8 @@ static Screen page = { NULL, NULL, key, tick, draw, NULL, NULL, text_in, origin,
 static struct { int on, landed; double at, landAt; float sx, sy, sd; char id[12]; } X;
 void whos_bar_face(float cx, float cy, float d, float focus) {
   if ((W.choosing && W.chooseAt > 0) || (X.on && !(X.landed && app_now() - X.landAt > 0.48))) return; /* (its own face is on its way there) */
+  if (mt_connected()) { float dd = d * (1 + 0.06f * focus); mtavatar_draw(cx, cy, dd);
+    if (focus > 0.01f) gfx_ring_out(cx - dd / 2 - 1, cy - dd / 2 - 1, dd + 2, dd + 2, dd / 2 + 1, 2.5f, col_alpha(0xffffffffu, 0.85f * focus)); return; }
   const Profile *p = profiles_get(profiles_active()); if (!p) return;
   /* now and then a look round or a double blink: alive, never moving from its place */
   static double funAt = 14, funGo; static int fun; double now = app_now(); if (now > funAt) { funGo = now; fun ^= 1; funAt = now + 24 + fmod(now * 7.3, 16); }
@@ -487,12 +491,14 @@ static struct { char id[12]; double at; } B;
 void whos_cast_badge(const char *id) { snprintf(B.id, sizeof B.id, "%s", id ? id : ""); B.at = app_now(); }
 void whos_player_badge(void) {
   if (!B.id[0] || !player_open()) return; double t = app_now() - B.at; if (t > 6.5) { B.id[0] = 0; return; }
-  const Profile *p = profiles_get(B.id); if (!p || p->del) return;
+  const Profile *p = profiles_get(B.id); if (!mt_connected() && (!p || p->del)) return;
   float a = (float)(t < 0.4 ? t / 0.4 : t > 5.8 ? (6.5 - t) / 0.7 : 1); a = clampf(a, 0, 1); int rtl = app_rtl();
-  const float d = 72; float nw = text_width(name_of(p), 28, 700, 0), w = d + 20 + nw + 28, h = d + 16, x = rtl ? SB_W - 48 - w : 48, y = 48 - 10 * (1 - a);
+  const char *nm = mt_connected() ? mt_display_name() : name_of(p);
+  const float d = 72; float nw = text_width(nm, 28, 700, 0), w = d + 20 + nw + 28, h = d + 16, x = rtl ? SB_W - 48 - w : 48, y = 48 - 10 * (1 - a);
   gfx_opacity_push(a); gfx_rrect(x, y, w, h, h / 2, RGBA(14, 12, 22, 190)); FaceLife l = { 0, 0.1f, 0, 0 };
-  face_draw(p->seed, p->pal, rtl ? x + w - 8 - d / 2 : x + 8 + d / 2, y + h / 2, d, &l, 1);
-  text_draw(name_of(p), rtl ? x + w - 8 - d - 20 : x + 8 + d + 20, y + h / 2 - text_line_height(28) / 2.0f, 28, 700, WHITE_A(240), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  if (mt_connected()) mtavatar_draw(rtl ? x + w - 8 - d / 2 : x + 8 + d / 2, y + h / 2, d);
+  else face_draw(p->seed, p->pal, rtl ? x + w - 8 - d / 2 : x + 8 + d / 2, y + h / 2, d, &l, 1);
+  text_draw(nm, rtl ? x + w - 8 - d - 20 : x + 8 + d + 20, y + h / 2 - text_line_height(28) / 2.0f, 28, 700, WHITE_A(240), 0, 0, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   gfx_opacity_pop(); }
 
 /* development / test: SB_WHOS_FIT=1: every language's words measured against the pages (the heading on one line, a

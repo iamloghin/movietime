@@ -23,6 +23,7 @@
 #include "screens/whos.h"
 #include "ui/face.h"
 #include "core/profiles.h"
+#include "core/movietime.h"
 #include "core/proflock.h"
 #include "core/cinemagia.h"
 #include "ui/gfx.h"
@@ -311,7 +312,7 @@ static void toast_draw(void) {
   int keyG = !strcmp(toastKey, "\001back"), liveG = !strcmp(toastKey, "\002live"); /* the remote's Back key, drawn; a red LIVE chip */
   if (toastKey[0]) keyW = keyG ? 38 + 14 - 6 : liveG ? 26 + text_width(T("LIVE"), 20, 800, 1.2f) + 14 - 6 : 24 + text_width(toastKey, 21, 600, 0) + 14 - 6;
   float w = 56 + kindW + keyW + tw, h = 72, x = SB_W / 2 - w / 2, y = SB_H - 64 - h + 36 * (1 - a);
-  { extern int welcome_is_open(void), supportcard_covers(void), crashcard_covers(void); if (welcome_is_open() || supportcard_covers() || crashcard_covers()) y -= 92; } /* (with the guide or the support card up, fading in too: above their footer of hints, never on it) */
+  { extern int welcome_is_open(void), crashcard_covers(void); if (welcome_is_open() || crashcard_covers()) y -= 92; } /* (with the guide or the crash card up, fading in too: above their footer of hints, never on it) */
   gfx_opacity_push(a);
   gfx_shadow(x, y + 16, w, h, 18, 40, BLACK_A(115));
   gfx_rrect(x, y, w, h, 18, RGB(0x1f, 0x1c, 0x28)); gfx_ring(x, y, w, h, 18, 1, WHITE_A(15));
@@ -381,7 +382,7 @@ void app_clock_draw(float right, float y, float alpha) {
   static float W; static int w12 = -1; if (W <= 0 || w12 != app_clock_12()) { w12 = app_clock_12(); W = text_width(w12 ? "00:00 PM" : "00:00", CLOCK_PX, 600, -0.6f); } /* (the pill as wide as the format's longest time) */ float x0 = right - W; if (alpha < 1) gfx_opacity_push(alpha);
   int wf = clock_face_on(), bar = clockLiquid; clockFaceAsk = 0; static Tween ff; tween_to(&ff, wf && bar && topNav.active && topNav.idx == NAV_FACE ? 1 : 0, 0.22f, EASE_CSS_EASE); if (wf && bar) tween_tick(&ff, DT); /* (the player's pill: the face, never focused) */
   /* focused, the whole glass lights as Settings' and Search's do and opens for the name between the face and the time */
-  char nm[64] = ""; float nmW = 0; if (wf) { const Profile *ap = profiles_get(profiles_active()); if (ap) profiles_short(ap->name, nm, sizeof nm); nmW = nm[0] ? text_width(nm, 28, 700, 0) + 14 : 0; }
+  char nm[64] = ""; float nmW = 0; if (wf) { if (mt_connected()) snprintf(nm, sizeof nm, "%s", mt_display_name()); else { const Profile *ap = profiles_get(profiles_active()); if (ap) profiles_short(ap->name, nm, sizeof nm); } nmW = nm[0] ? text_width(nm, 28, 700, 0) + 14 : 0; }
   float ease = ease_apply(EASE_CSS_EASE, bar ? ff.v : 0); float nameW = wf ? nmW * ease : 0; if (bar) clockNameW = nameW;
   int nd = wf && bar && topNav.active && topNav.idx == NAV_FACE; float fpx = 0, fpw = 0, fpy = 0, fph = 0;
   { float ext = wf ? CLOCK_FACE + CLOCK_IN + nameW : 0, ph = CLOCK_PH, pw = W + 2 * CLOCK_PAD + ext, px = x0 - CLOCK_PAD - (app_rtl() ? 0 : ext), py = clockLiquid ? 50 - ph / 2 : y + text_line_height(CLOCK_PX) / 2 - ph / 2; /* (the bar's: on the bar's own line, as the left pill and the tabs are) */ /* a glass pill behind it, the bar's circles' sister (with profiles, the face in it too) */
@@ -1163,7 +1164,7 @@ void app_tick(float dt) {
   accent_tick(dt); tint_tick(); toast_tick(dt); clock_tick(); if (SCR == SCR_LOGIN || splash_signed_in()) login_glow_bake(); /* (the sign-in's glass: the glows under it) */ amb_bake(); topnav_tick(dt); bg_tick(dt); lg_tick(); sync_tick(); scrobble_tick(); tw_tick(); live_tick(); update_tick(dt); best_tick();
   curKey = 0; /* (a page switch later in the frame is not a key's) */
   { extern void taste_tick(int); taste_tick(player_open()); } /* (Taste: a build when due, its answers taken) */
-  btr_tick(dt); lpk_tick(dt); { extern void profiles_tick(void), profcarry_tick(void), face_tick(float); profiles_tick(); profcarry_tick(); face_tick(dt); } cine_tick(); proflock_tick(); whos_tick(); welcome_tick(); { extern void supportcard_tick(void), crashcard_tick(void); supportcard_tick(); crashcard_tick(); } lift_tick(dt); if (!whos_covers()) tabs_warm_tick(); /* (the other tabs made once the profiles page has gone: its first seconds stuttered under them) */
+  btr_tick(dt); lpk_tick(dt); { extern void profiles_tick(void), profcarry_tick(void), face_tick(float); profiles_tick(); profcarry_tick(); face_tick(dt); } cine_tick(); proflock_tick(); whos_tick(); welcome_tick(); { extern void crashcard_tick(void); crashcard_tick(); } lift_tick(dt); if (!whos_covers()) tabs_warm_tick(); /* (the other tabs made once the profiles page has gone: its first seconds stuttered under them) */
   { static int greeted; if (!greeted && app_splash_done) { greeted = 1; sound_play(SND_START); } } /* start-up: one very faint sound */
   { static int wasP, wasQ; int po = player_open(); if (po != wasP) { wasP = po; if (po) sound_play(SND_PLAY); }
     int q = po && !player_page_morphing(); if (q != wasQ) { wasQ = q; sound_quiet(q); } { extern int hub_on(void); sound_keep(hub_on() && !po); } } /* into the player: one faint sound, then the film has the audio alone (let go once a preview has grown: closing the sound device mid-move cost the TV a frame) */
@@ -1288,9 +1289,9 @@ static unsigned drawN, pgSnapAt; /* (the frame the picture was taken on: the mov
 int app_snapshot_ready(void) { return (pgSnapReady && *pgSnapReady && drawN != pgSnapAt) || (pgSnapGone && *pgSnapGone); }
 static void page_draw(void) {
   if (welcome_covers() && app_overlay && app_overlay->draw) { app_overlay->draw(); return; } /* the guide's page hides all of it */
-  { extern int supportcard_covers(void), crashcard_covers(void); if ((supportcard_covers() || crashcard_covers()) && app_overlay && app_overlay->draw) { app_overlay->draw(); return; } }
+  { extern int crashcard_covers(void); if (crashcard_covers() && app_overlay && app_overlay->draw) { app_overlay->draw(); return; } }
   { extern int pstudio_covers(void); if (pstudio_covers() && app_overlay->draw) { app_overlay->draw(); return; } } /* the Player studio's still hides all of it */
-  if (whos_covers() && app_overlay && app_overlay->draw) { app_overlay->draw(); return; } /* Who's watching's own page hides all of it */ /* the support card's frosted picture hides all of it */
+  if (whos_covers() && app_overlay && app_overlay->draw) { app_overlay->draw(); return; } /* Who's watching's own page hides all of it */
   if (app_overlay && app_overlay->draw && hub_covers_page()) { /* All channels covers it all: only it, and what closes over it */
     for (int k = 0; k < nseenOv; k++) if (seenOv[k] != app_overlay && seenOv[k]->draw && !(ovOpener[k] == app_overlay)) seenOv[k]->draw();
     app_overlay->draw();
