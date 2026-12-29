@@ -359,22 +359,48 @@ void ratings_tick(void) {
   }
 }
 
+static float rt_mark(const char *src, float x, float cy, float h) {
+  float y = cy - h / 2;
+  if (!strcmp(src, "imdb")) { float w = h * 1.55f; gfx_rrect(x, y, w, h, 3, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height((int)(h * 0.72f)) / 2.0f, (int)(h * 0.62f), 900, RGB(0, 0, 0), -0.4f, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "tomatoes") || !strcmp(src, "tomatoesAudience")) { gfx_circle(x + h / 2, cy + 0.5f, h * 0.46f, !strcmp(src, "tomatoes") ? RGB(0xfa, 0x32, 0x0a) : RGB(0xf5, 0xc5, 0x18)); return h; }
+  if (!strcmp(src, "metacritic") || !strcmp(src, "metacriticUser")) { gfx_rrect(x, y, h, h, 3, !strcmp(src, "metacritic") ? RGB(0x66, 0xcc, 0x33) : RGB(0x2a, 0x2a, 0x2a)); text_draw("M", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.7f), 900, !strcmp(src, "metacritic") ? RGB(0, 0, 0) : RGB(0xff, 0xcc, 0x34), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "letterboxd")) { gfx_circle(x + h * 0.28f, cy, h * 0.22f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + h * 0.55f, cy, h * 0.22f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + h * 0.82f, cy, h * 0.22f, RGB(0x40, 0xbc, 0xf4)); return h; }
+  if (!strcmp(src, "tmdb")) { float w = h * 1.7f; gfx_rrect(x, y, w, h, h / 2, RGB(0x01, 0xb4, 0xe4)); text_draw("TM", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.58f), 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "trakt")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xed, 0x1c, 0x24)); return h; }
+  if (!strcmp(src, "rogerebert")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.66f), 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "myanimelist")) { float w = h * 1.45f; gfx_rrect(x, y, w, h, 3, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.52f), 800, WHITE_A(255), 0, 0, ALIGN_CENTER); return w; }
+  gfx_circle(x + h / 2, cy, h * 0.4f, ACC2); return h;
+}
+
+static void score_strip(float x,float y,float w,float h,int n,const char **src,char val[][16]) {
+  if (!n) return;
+  if (w < 170 && n > 2) n = 2;
+  if (w < 230 && n > 3) n = 3;
+  float slot = w/n, cy = y+h/2;
+  gfx_rrect_v(x,y-10,w,h+10,0,BLACK_A(0),BLACK_A(210));
+  gfx_rect(x,y,w,h,RGBA(10,12,16,200));
+  gfx_rect(x,y,w,2,col_alpha(ACC,0.85f));
+  for (int i=0;i<n;i++) {
+    int fs = h < 32 ? 15 : 18;
+    while (fs > 11 && text_width(val[i],fs,800,0)+fs*1.7f+8 > slot) fs--;
+    float tw = text_width(val[i],fs,800,0);
+    float mh = (slot-tw-8)/1.7f;
+    if (mh > h-10) mh = h-10;
+    if (mh < 6) continue;
+    float left = x+slot*i+3;
+    float used = rt_mark(src[i],left,cy,mh);
+    text_draw(val[i],left+used+3,cy-text_line_height(fs)/2.0f,fs,800,WHITE_A(245),0,slot-used-6,ALIGN_LEFT);
+  }
+}
 void ratings_bar_draw(const char *id, float x, float y, float w) {
   if (!id || w < 80) return;
   ratings_want(id);
   const RtItem *it = ratings_get(id);
   if (!it) return;
-  int n = ratings_pref_count();
-  if (n > 4) n = 4;
-  float gap = 6, cw = (w - gap * (n - 1)) / n, h = 28;
-  if (cw < 36) return;
-  for (int i = 0; i < n; i++) {
-    const char *src = ratings_pref_at(i);
-    const RtScore *s = ratings_score(it, src);
-    if (!s) continue;
-    char val[12]; ratings_format(s, val, sizeof val);
-    float cx = x + i * (cw + gap);
-    gfx_rrect(cx, y, cw, h, 8, RGBA(8, 8, 12, 200));
-    text_draw(val, cx + cw / 2, y + 3, 20, 800, WHITE_A(255), 0, cw - 6, ALIGN_CENTER);
+  int n = 0; const char *sc[4]; char txt[4][16];
+  for (int i = 0; i < ratings_pref_count() && n < 4; i++) {
+    const RtScore *s = ratings_score(it, ratings_pref_at(i)); if (!s) continue;
+    ratings_format(s, txt[n], sizeof txt[n]); if (!txt[n][0]) continue; sc[n++] = s->source;
   }
+  score_strip(x,y,w,28,n,sc,txt);
 }

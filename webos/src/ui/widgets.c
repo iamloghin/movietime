@@ -304,23 +304,50 @@ int card_marks(const Item *it, float bx, float by, int dir) {
   return watched + inLib; }
 /* the Live now band's last card: All channels, a quiet glass tile with the live mark and its words */
 static void allch_tile(float x, float y, float w, float h) { livewall_card(x, y, w, h, CARD_R, 0); }
+static float rt_mark(const char *src, float x, float cy, float h) {
+  float y = cy - h / 2;
+  if (!strcmp(src, "imdb")) { float w = h * 1.55f; gfx_rrect(x, y, w, h, 3, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height((int)(h * 0.72f)) / 2.0f, (int)(h * 0.62f), 900, RGB(0, 0, 0), -0.4f, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "tomatoes") || !strcmp(src, "tomatoesAudience")) { gfx_circle(x + h / 2, cy + 0.5f, h * 0.46f, !strcmp(src, "tomatoes") ? RGB(0xfa, 0x32, 0x0a) : RGB(0xf5, 0xc5, 0x18)); return h; }
+  if (!strcmp(src, "metacritic") || !strcmp(src, "metacriticUser")) { gfx_rrect(x, y, h, h, 3, !strcmp(src, "metacritic") ? RGB(0x66, 0xcc, 0x33) : RGB(0x2a, 0x2a, 0x2a)); text_draw("M", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.7f), 900, !strcmp(src, "metacritic") ? RGB(0, 0, 0) : RGB(0xff, 0xcc, 0x34), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "letterboxd")) { gfx_circle(x + h * 0.28f, cy, h * 0.22f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + h * 0.55f, cy, h * 0.22f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + h * 0.82f, cy, h * 0.22f, RGB(0x40, 0xbc, 0xf4)); return h; }
+  if (!strcmp(src, "tmdb")) { float w = h * 1.7f; gfx_rrect(x, y, w, h, h / 2, RGB(0x01, 0xb4, 0xe4)); text_draw("TM", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.58f), 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "trakt")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xed, 0x1c, 0x24)); return h; }
+  if (!strcmp(src, "rogerebert")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.66f), 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "myanimelist")) { float w = h * 1.45f; gfx_rrect(x, y, w, h, 3, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.52f), 800, WHITE_A(255), 0, 0, ALIGN_CENTER); return w; }
+  gfx_circle(x + h / 2, cy, h * 0.4f, ACC2); return h;
+}
+
+static void score_strip(float x,float y,float w,float h,int n,const char **src,char val[][16]) {
+  if (!n) return;
+  if (w < 170 && n > 2) n = 2;
+  if (w < 230 && n > 3) n = 3;
+  float slot = w/n, cy = y+h/2;
+  gfx_rrect_v(x,y-10,w,h+10,0,BLACK_A(0),BLACK_A(210));
+  gfx_rect(x,y,w,h,RGBA(10,12,16,200));
+  gfx_rect(x,y,w,2,col_alpha(ACC,0.85f));
+  for (int i=0;i<n;i++) {
+    int fs = h < 32 ? 15 : 18;
+    while (fs > 11 && text_width(val[i],fs,800,0)+fs*1.7f+8 > slot) fs--;
+    float tw = text_width(val[i],fs,800,0);
+    float mh = (slot-tw-8)/1.7f;
+    if (mh > h-10) mh = h-10;
+    if (mh < 6) continue;
+    float left = x+slot*i+3;
+    float used = rt_mark(src[i],left,cy,mh);
+    text_draw(val[i],left+used+3,cy-text_line_height(fs)/2.0f,fs,800,WHITE_A(245),0,slot-used-6,ALIGN_LEFT);
+  }
+}
 float ratings_bar_draw(const Item *it, float x, float y, float w, float h) {
   if (!it || !sb_is_imdb(it->id) || w < 40 || h < 18) return 0;
   ratings_want(it->id);
   const RtItem *r = ratings_get(it->id); if (!r) return 0;
-  int n = 0; const RtScore *sc[4]; char txt[4][16];
+  int n = 0; const char *sc[4]; char txt[4][16];
   for (int i = 0; i < ratings_pref_count() && n < 4; i++) {
     const RtScore *s = ratings_score(r, ratings_pref_at(i)); if (!s) continue;
-    ratings_format(s, txt[n], sizeof txt[n]); if (!txt[n][0]) continue; sc[n++] = s;
+    ratings_format(s, txt[n], sizeof txt[n]); if (!txt[n][0]) continue; sc[n++] = s->source;
   }
   if (!n) return 0;
-  gfx_rrect_v(x, y, w, h, 0, BLACK_A(0), BLACK_A(210));
-  float slot = w / n, ty = y + (h - text_line_height(22)) / 2.0f;
-  for (int i = 0; i < n; i++) {
-    const char *lb = ratings_source_label(sc[i]->source);
-    char line[40]; snprintf(line, sizeof line, "%s %s", !strcmp(sc[i]->source, "imdb") ? "IMDb" : !strcmp(sc[i]->source, "tomatoes") ? "RT" : !strcmp(sc[i]->source, "metacritic") ? "MC" : !strcmp(sc[i]->source, "letterboxd") ? "LB" : lb, txt[i]);
-    text_draw(line, x + slot * i + slot / 2, ty, 22, 700, WHITE_A(245), 0, slot - 8, ALIGN_CENTER);
-  }
+  score_strip(x,y,w,h,n,sc,txt);
   return h;
 }
 void card_cinema_pill(float x, float y, float w, float h) {

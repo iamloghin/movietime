@@ -18,3 +18,10 @@ void gfx_rrect(float x, float y, float w, float h, float radius, uint32_t color)
 float text_draw(const char *utf8, float x, float y, int px, int weight, uint32_t color, float tracking, float maxW, int align) {
   (void)utf8; (void)x; (void)y; (void)px; (void)weight; (void)color; (void)tracking; (void)maxW; (void)align; return 0;
 }
+void gfx_rect(float x, float y, float w, float h, uint32_t color) { (void)x; (void)y; (void)w; (void)h; (void)color; }
+void gfx_rrect_v(float x, float y, float w, float h, float radius, uint32_t top, uint32_t bottom) { (void)x; (void)y; (void)w; (void)h; (void)radius; (void)top; (void)bottom; }
+void gfx_circle(float x, float y, float r, uint32_t color) { (void)x; (void)y; (void)r; (void)color; }
+int text_line_height(int px) { return px; }
+float text_width(const char *utf8, int px, int weight, float tracking) { (void)utf8; (void)px; (void)weight; (void)tracking; return 0; }
+
+uint32_t ACC = 0xff70a0ffu, ACC2 = 0xffa0c0ffu;

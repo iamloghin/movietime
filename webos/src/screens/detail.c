@@ -1,3 +1,42 @@
+#include "core/app.h"
+#include "ui/gfx.h"
+#include "ui/text.h"
+#include <string.h>
+static uint32_t src_col(const char *s) { if (strstr(s, "IMDb")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "audience") || strstr(s, "Audience")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "Rotten") || strstr(s, "RT")) return RGB(0xfa, 0x32, 0x0a); if (strstr(s, "Meta")) return RGB(0x66, 0xcc, 0x33); if (strstr(s, "Letterboxd")) return RGB(0x00, 0xe0, 0x54); if (strstr(s, "Ebert") || strstr(s, "Roger")) return RGB(0xc4, 0xa3, 0x5a); if (strstr(s, "Anime") || !strcmp(s, "MAL")) return RGB(0x2e, 0x51, 0xa2); if (strstr(s, "Trakt")) return RGB(0xed, 0x1c, 0x24); if (strstr(s, "TMDB")) return RGB(0x01, 0xb4, 0xe4); return ACC2; }
+/* a source's mark, drawn in its own colours (no pictures to fetch): the IMDb yellow plate, TMDB's teal-to-blue pill,
+   Trakt's red disc with its ring, the tomato, Metacritic's dark disc. Returns its width at height h */
+static float src_logo(const char *s, float x, float cy, float h) {
+  float y = cy - h / 2; int ts = (int)(h * 0.58f);
+  if (strstr(s, "IMDb")) { float w = h * 1.9f; gfx_rrect(x, y, w, h, h * 0.18f, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 900, RGB(0, 0, 0), -0.6f, 0, ALIGN_CENTER); return w; }
+  if (strstr(s, "TMDB") || strstr(s, "TMDb")) { float w = h * 2.2f; gfx_rrect_h(x, y, w, h, h / 2, RGB(0x90, 0xce, 0xa1), RGB(0x01, 0xb4, 0xe4)); text_draw("TMDB", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (strstr(s, "Trakt")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0xed, 0x1c, 0x24)); gfx_ring(x + r * 0.35f, cy - r * 0.65f, r * 1.3f, r * 1.3f, r * 0.65f, h * 0.07f, WHITE_A(255));
+    text_draw("trakt", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), -0.3f, 0, ALIGN_LEFT); return h + 8 + text_width("trakt", ts, 800, -0.3f); }
+  if (strstr(s, "Rotten") || !strcmp(s, "RT")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xfa, 0x32, 0x0a)); gfx_rrect(x + r * 0.62f, y, r * 0.76f, r * 0.42f, r * 0.2f, RGB(0x2e, 0xb8, 0x4b));
+    text_draw("Tomatometer", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("Tomatometer", ts, 800, 0); }
+  if (strstr(s, "Meta")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0x14, 0x14, 0x14)); gfx_ring(x + 1, y + 1, h - 2, h - 2, r - 1, h * 0.08f, RGB(0xff, 0xcc, 0x34)); text_draw("m", x + r, cy - text_line_height(ts) / 2.0f, ts, 900, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    const char *ml = strstr(s, "user") || strstr(s, "User") ? "Metacritic users" : "Metacritic";
+    text_draw(ml, x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width(ml, ts, 800, 0); }
+  if (strstr(s, "Letterboxd")) { float r = h / 2; gfx_circle(x + r * 0.55f, cy, r * 0.42f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + r * 1.15f, cy, r * 0.42f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + r * 1.75f, cy, r * 0.42f, RGB(0x40, 0xbc, 0xf4));
+    text_draw("Letterboxd", x + h * 2.2f, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h * 2.2f + text_width("Letterboxd", ts, 800, 0); }
+  if (strstr(s, "Ebert") || strstr(s, "Roger")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + r, cy - text_line_height(ts) / 2.0f, ts, 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER);
+    text_draw("Roger Ebert", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("Roger Ebert", ts, 800, 0); }
+  if (strstr(s, "Anime") || !strcmp(s, "MAL")) { float w = h * 2.1f; gfx_rrect(x, y, w, h, 6, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    text_draw("MyAnimeList", x + w + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return w + 8 + text_width("MyAnimeList", ts, 800, 0); }
+  if (strstr(s, "audience") || strstr(s, "Audience")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xf5, 0xc5, 0x18));
+    text_draw("RT audience", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("RT audience", ts, 800, 0); }
+  uint32_t c = src_col(s); gfx_circle(x + h * 0.3f, cy, h * 0.3f, c); text_draw(s, x + h * 0.7f, cy - text_line_height(ts) / 2.0f, ts, 700, WHITE_A(220), 0, 0, ALIGN_LEFT); return h * 0.7f + text_width(s, ts, 700, 0);
+}
+
+static void score_tile(const char *name,const char *val,float x,float y,float w) {
+  uint32_t c = src_col(name);
+  gfx_rrect(x,y,w,64,14,RGB(0x1f,0x1c,0x28));
+  gfx_rrect_v(x,y,w,64,14,col_alpha(c,0.16f),col_alpha(c,0.02f));
+  gfx_ring(x,y,w,64,14,1,col_alpha(c,0.35f));
+  gfx_clip_push(x,y,w,32);
+  src_logo(name,x+10,y+17,22);
+  gfx_clip_pop();
+  text_draw(val,x+10,y+30,26,800,WHITE_A(255),-0.4f,w-20,ALIGN_LEFT);
+}
 /* The title page: cover art, logo, meta, the facts, the synopsis and the faces, the buttons, seasons and episodes.
    Buttons + seasons + episodes are one block that slides up over the synopsis as you go down. */
 #include "screens/detail.h"
@@ -892,15 +931,13 @@ static void draw(void) {
       for (int i = 0; i < ratings_pref_count() && shown < 6; i++) {
         const RtScore *s = ratings_score(rt, ratings_pref_at(i)); if (!s) continue;
         char val[16]; ratings_format(s, val, sizeof val); if (!val[0]) continue;
-        const char *lb = ratings_source_label(s->source); char line[48]; snprintf(line, sizeof line, "%s  %s", lb, val);
-        float tw = text_width(line, 22, 700, 0) + 28, th = 12 + text_line_height(22);
+        float tw=184, th=64;
         if (shown && ((rtl && rx - tw < X0) || (!rtl && rx + tw > (X1 - 330 - 28)))) { y += th + 8; rx = lx; }
         float bx = rtl ? rx - tw : rx;
-        gfx_rrect(bx, y + 10, tw, th, th / 2, WHITE_A(22));
-        text_draw(line, bx + tw / 2, y + 16, 22, 700, WHITE_A(240), 0, tw - 16, ALIGN_CENTER);
+        score_tile(ratings_source_label(s->source),val,bx,y+10,tw);
         rx += (rtl ? -1 : 1) * (tw + 10); shown++;
       }
-      if (shown) y += 12 + text_line_height(22) + 16;
+      if (shown) y += 80;
     }
   }
   if (D.p.fromCinema && !is_series()) {

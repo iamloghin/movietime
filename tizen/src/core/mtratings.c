@@ -311,6 +311,74 @@ static const MtRating *find_src(const MtRating *r, int n, const char *src) {
   return NULL;
 }
 
+static float rt_mark(const char *src, float x, float cy, float h) {
+  float y = cy - h / 2;
+  if (!strcmp(src, "imdb")) { float w = h * 1.55f; gfx_rrect(x, y, w, h, 3, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height((int)(h * 0.72f)) / 2.0f, (int)(h * 0.62f), 900, RGB(0, 0, 0), -0.4f, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "tomatoes") || !strcmp(src, "tomatoesAudience")) { gfx_circle(x + h / 2, cy + 0.5f, h * 0.46f, !strcmp(src, "tomatoes") ? RGB(0xfa, 0x32, 0x0a) : RGB(0xf5, 0xc5, 0x18)); return h; }
+  if (!strcmp(src, "metacritic") || !strcmp(src, "metacriticUser")) { gfx_rrect(x, y, h, h, 3, !strcmp(src, "metacritic") ? RGB(0x66, 0xcc, 0x33) : RGB(0x2a, 0x2a, 0x2a)); text_draw("M", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.7f), 900, !strcmp(src, "metacritic") ? RGB(0, 0, 0) : RGB(0xff, 0xcc, 0x34), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "letterboxd")) { gfx_circle(x + h * 0.28f, cy, h * 0.22f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + h * 0.55f, cy, h * 0.22f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + h * 0.82f, cy, h * 0.22f, RGB(0x40, 0xbc, 0xf4)); return h; }
+  if (!strcmp(src, "tmdb")) { float w = h * 1.7f; gfx_rrect(x, y, w, h, h / 2, RGB(0x01, 0xb4, 0xe4)); text_draw("TM", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.58f), 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "trakt")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xed, 0x1c, 0x24)); return h; }
+  if (!strcmp(src, "rogerebert")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.66f), 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "myanimelist")) { float w = h * 1.45f; gfx_rrect(x, y, w, h, 3, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.52f), 800, WHITE_A(255), 0, 0, ALIGN_CENTER); return w; }
+  gfx_circle(x + h / 2, cy, h * 0.4f, ACC2); return h;
+}
+
+static void score_strip(float x,float y,float w,float h,int n,const char **src,char val[][16]) {
+  if (!n) return;
+  if (w < 170 && n > 2) n = 2;
+  if (w < 230 && n > 3) n = 3;
+  float slot = w/n, cy = y+h/2;
+  gfx_rrect_v(x,y-10,w,h+10,0,BLACK_A(0),BLACK_A(210));
+  gfx_rect(x,y,w,h,RGBA(10,12,16,200));
+  gfx_rect(x,y,w,2,col_alpha(ACC,0.85f));
+  for (int i=0;i<n;i++) {
+    int fs = h < 32 ? 15 : 18;
+    while (fs > 11 && text_width(val[i],fs,800,0)+fs*1.7f+8 > slot) fs--;
+    float tw = text_width(val[i],fs,800,0);
+    float mh = (slot-tw-8)/1.7f;
+    if (mh > h-10) mh = h-10;
+    if (mh < 6) continue;
+    float left = x+slot*i+3;
+    float used = rt_mark(src[i],left,cy,mh);
+    text_draw(val[i],left+used+3,cy-text_line_height(fs)/2.0f,fs,800,WHITE_A(245),0,slot-used-6,ALIGN_LEFT);
+  }
+}
+static uint32_t src_col(const char *s) { if (strstr(s, "IMDb")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "audience") || strstr(s, "Audience")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "Rotten") || strstr(s, "RT")) return RGB(0xfa, 0x32, 0x0a); if (strstr(s, "Meta")) return RGB(0x66, 0xcc, 0x33); if (strstr(s, "Letterboxd")) return RGB(0x00, 0xe0, 0x54); if (strstr(s, "Ebert") || strstr(s, "Roger")) return RGB(0xc4, 0xa3, 0x5a); if (strstr(s, "Anime") || !strcmp(s, "MAL")) return RGB(0x2e, 0x51, 0xa2); if (strstr(s, "Trakt")) return RGB(0xed, 0x1c, 0x24); if (strstr(s, "TMDB")) return RGB(0x01, 0xb4, 0xe4); return ACC2; }
+/* a source's mark, drawn in its own colours (no pictures to fetch): the IMDb yellow plate, TMDB's teal-to-blue pill,
+   Trakt's red disc with its ring, the tomato, Metacritic's dark disc. Returns its width at height h */
+static float src_logo(const char *s, float x, float cy, float h) {
+  float y = cy - h / 2; int ts = (int)(h * 0.58f);
+  if (strstr(s, "IMDb")) { float w = h * 1.9f; gfx_rrect(x, y, w, h, h * 0.18f, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 900, RGB(0, 0, 0), -0.6f, 0, ALIGN_CENTER); return w; }
+  if (strstr(s, "TMDB") || strstr(s, "TMDb")) { float w = h * 2.2f; gfx_rrect_h(x, y, w, h, h / 2, RGB(0x90, 0xce, 0xa1), RGB(0x01, 0xb4, 0xe4)); text_draw("TMDB", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (strstr(s, "Trakt")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0xed, 0x1c, 0x24)); gfx_ring(x + r * 0.35f, cy - r * 0.65f, r * 1.3f, r * 1.3f, r * 0.65f, h * 0.07f, WHITE_A(255));
+    text_draw("trakt", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), -0.3f, 0, ALIGN_LEFT); return h + 8 + text_width("trakt", ts, 800, -0.3f); }
+  if (strstr(s, "Rotten") || !strcmp(s, "RT")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xfa, 0x32, 0x0a)); gfx_rrect(x + r * 0.62f, y, r * 0.76f, r * 0.42f, r * 0.2f, RGB(0x2e, 0xb8, 0x4b));
+    text_draw("Tomatometer", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("Tomatometer", ts, 800, 0); }
+  if (strstr(s, "Meta")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0x14, 0x14, 0x14)); gfx_ring(x + 1, y + 1, h - 2, h - 2, r - 1, h * 0.08f, RGB(0xff, 0xcc, 0x34)); text_draw("m", x + r, cy - text_line_height(ts) / 2.0f, ts, 900, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    const char *ml = strstr(s, "user") || strstr(s, "User") ? "Metacritic users" : "Metacritic";
+    text_draw(ml, x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width(ml, ts, 800, 0); }
+  if (strstr(s, "Letterboxd")) { float r = h / 2; gfx_circle(x + r * 0.55f, cy, r * 0.42f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + r * 1.15f, cy, r * 0.42f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + r * 1.75f, cy, r * 0.42f, RGB(0x40, 0xbc, 0xf4));
+    text_draw("Letterboxd", x + h * 2.2f, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h * 2.2f + text_width("Letterboxd", ts, 800, 0); }
+  if (strstr(s, "Ebert") || strstr(s, "Roger")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + r, cy - text_line_height(ts) / 2.0f, ts, 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER);
+    text_draw("Roger Ebert", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("Roger Ebert", ts, 800, 0); }
+  if (strstr(s, "Anime") || !strcmp(s, "MAL")) { float w = h * 2.1f; gfx_rrect(x, y, w, h, 6, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    text_draw("MyAnimeList", x + w + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return w + 8 + text_width("MyAnimeList", ts, 800, 0); }
+  if (strstr(s, "audience") || strstr(s, "Audience")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xf5, 0xc5, 0x18));
+    text_draw("RT audience", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_LEFT); return h + 8 + text_width("RT audience", ts, 800, 0); }
+  uint32_t c = src_col(s); gfx_circle(x + h * 0.3f, cy, h * 0.3f, c); text_draw(s, x + h * 0.7f, cy - text_line_height(ts) / 2.0f, ts, 700, WHITE_A(220), 0, 0, ALIGN_LEFT); return h * 0.7f + text_width(s, ts, 700, 0);
+}
+
+static void score_tile(const char *name,const char *val,float x,float y,float w) {
+  uint32_t c = src_col(name);
+  gfx_rrect(x,y,w,64,14,RGB(0x1f,0x1c,0x28));
+  gfx_rrect_v(x,y,w,64,14,col_alpha(c,0.16f),col_alpha(c,0.02f));
+  gfx_ring(x,y,w,64,14,1,col_alpha(c,0.35f));
+  gfx_clip_push(x,y,w,32);
+  src_logo(name,x+10,y+17,22);
+  gfx_clip_pop();
+  text_draw(val,x+10,y+30,26,800,WHITE_A(255),-0.4f,w-20,ALIGN_LEFT);
+}
 void mt_ratings_draw_bar(const char *id, float x, float y, float w, float h) {
   if (!id || w < 80 || h < 80) return;
   MtRating got[MT_RATE_MAX];
@@ -318,25 +386,15 @@ void mt_ratings_draw_bar(const char *id, float x, float y, float w, float h) {
   if (!n) return;
   char order[MT_RATE_MAX][20];
   int no = mt_rating_sources(order, MT_RATE_MAX);
-  float bh = h < 280 ? 36 : 44;
-  float by = y + h - bh;
-  gfx_rrect_v(x, by - 18, w, bh + 18, 0, BLACK_A(0), BLACK_A(210));
-  float cx = x + 8, cy = by + (bh - text_line_height(h < 280 ? 16 : 20)) / 2;
-  int px = h < 280 ? 16 : 20;
-  int drawn = 0;
-  for (int i = 0; i < no && drawn < 4; i++) {
-    const MtRating *r = find_src(got, n, order[i]);
+  const char *src[4]; char val[4][16]; int count=0;
+  for (int i=0;i<no && count<4;i++) {
+    const MtRating *r=find_src(got,n,order[i]);
     if (!r) continue;
-    char sh[12], val[16], cell[32];
-    mt_rating_short(r->source, sh, sizeof sh);
-    mt_rating_label(r->source, r->value, r->scale, val, sizeof val);
-    snprintf(cell, sizeof cell, "%s %s", sh, val);
-    float tw = text_width(cell, px, 700, 0);
-    if (cx + tw > x + w - 8) break;
-    text_draw(cell, cx, cy, px, 700, WHITE_A(245), 0, 0, ALIGN_LEFT);
-    cx += tw + 12;
-    drawn++;
+    mt_rating_label(r->source,r->value,r->scale,val[count],16);
+    if (val[count][0]) src[count++]=r->source;
   }
+  float bh=h<280?36:40;
+  score_strip(x,y+h-bh,w,bh,count,src,val);
 }
 
 float mt_ratings_draw_tiles(const char *id, float x, float y, float maxW, int rtl) {
@@ -350,16 +408,19 @@ float mt_ratings_draw_tiles(const char *id, float x, float y, float maxW, int rt
   for (int i = 0; i < no; i++) {
     const MtRating *r = find_src(got, n, order[i]);
     if (!r) continue;
-    char sh[12], val[16];
-    mt_rating_short(r->source, sh, sizeof sh);
+    char val[16];
+    static const char *names[] = {
+  "IMDb", "Rotten Tomatoes", "RT audience", "Metacritic", "Metacritic users",
+  "Letterboxd", "TMDB", "Trakt", "Roger Ebert", "MyAnimeList", NULL
+};
+    const char *name=r->source;
+    for (int j=0;j<10;j++) if (!strcmp(SRC_ALL[j],name)) { name=names[j]; break; }
     mt_rating_label(r->source, r->value, r->scale, val, sizeof val);
-    float tw = 108;
+    float tw=184;
     if (!rtl && cx + tw > x + maxW) break;
     if (rtl && x - cx + tw > maxW) break;
     float bx = rtl ? cx - tw : cx;
-    gfx_rrect(bx, y, tw, h, 14, WHITE_A(18));
-    text_draw(val, bx + tw / 2, y + 8, 26, 800, WHITE_A(255), 0, tw - 8, ALIGN_CENTER);
-    text_draw(sh, bx + tw / 2, y + 36, 16, 600, WHITE_A(180), 0, tw - 8, ALIGN_CENTER);
+    score_tile(name,val,bx,y,tw);
     cx += (rtl ? -1 : 1) * (tw + 10);
     drawn++;
   }
