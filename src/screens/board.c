@@ -29,6 +29,7 @@
 #include <time.h>
 #include "core/hit.h"
 #include "core/taste.h"
+#include "core/movietime.h"
 #include "screens/tasteoffer.h"
 #include "screens/player.h"
 #include "screens/lib.h"
@@ -417,8 +418,10 @@ static void load_catalog_rows(Board *b, int disc, int keep) {
   static HomeSlot slots[MAXROWS + 3]; int ns = disc ? 0 : board_home_slots(slots, MAXROWS + 3);
   int all = editAll; /* (every row, the hidden ones too) */
   for (int si = 0; si < ns; si++) { if (slots[si].hidden && !all) continue;
-    if (slots[si].kind == 4) { int n0 = b->n; ItemList fy; memset(&fy, 0, sizeof fy); /* For you (core/taste.h): the picks for the moment, as a row */
-      if (taste_row(&fy, 20) > 0) { Row *r = row_add(b, "For you", 0, 0); if (r) { r->items = fy; r->hidden = 0; } else itemlist_clear(&fy); } else { itemlist_clear(&fy); if (all) { Row *e = row_add(b, "For you", 0, 0); if (e) e->hidden = 0; } }
+    if (slots[si].kind == 4) continue; /* For you / Pentru dvs.: not on Home */
+    if (slots[si].kind == 5) { int n0 = b->n; ItemList cin; memset(&cin, 0, sizeof cin);
+      if (mt_cinema_items(&cin) > 0) { Row *r = row_add(b, "În cinema", 0, 0); if (r) { r->items = cin; r->hidden = 0; } else itemlist_clear(&cin); }
+      else { itemlist_clear(&cin); if (all) { Row *e = row_add(b, "În cinema", 0, 0); if (e) e->hidden = 0; } }
       if (b->n > n0) { Row *e = &b->rows[b->n - 1]; snprintf(e->key, sizeof e->key, "%s", slots[si].key); e->dim = slots[si].hidden != 0; } continue; }
     if (slots[si].kind < 3) { int n0 = b->n; board_special_row(b, kp, nk, slots[si].kind);
       if (b->n == n0 && all) { Row *e = row_add(b, slots[si].title, slots[si].kind < 2, 0); if (e) { e->round = slots[si].kind == 2; e->hidden = 0; } } /* (editing: an empty one still has its place to move) */

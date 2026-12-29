@@ -269,7 +269,7 @@ static void settings_page(float a, int focus, float usbOn, int about) { /* about
   if (about) { /* About as it is (settings.c): the app's card (its icon, name, version, Up to date, What's new), then its rows */
     float cx = px + 30, cw = pw - 60, cy = py + 98, ch = 200; gfx_rrect(cx, cy, cw, ch, 18, RGB(0x1c, 0x1a, 0x24));
     { static char icn[1100]; if (!icn[0]) snprintf(icn, sizeof icn, "file://%s/icon.png", plat_asset_dir()); float asp; GLuint t = img_get(icn, 256, 256, &asp); if (t) gfx_image(t, cx + 30, cy + 30, 140, 140, 0, WHITE_A(255), 0, 0, 1, 1); }
-    float tx = cx + 30 + 140 + 30, ty = cy + 24, sh = 16 + text_line_height(26); text_draw("Stremio Original", tx, ty, 46, 800, WHITE_A(255), -0.8f, 0, ALIGN_LEFT); ty += text_line_height(46) + 4;
+    float tx = cx + 30 + 140 + 30, ty = cy + 24, sh = 16 + text_line_height(26); text_draw("MovieTime", tx, ty, 46, 800, WHITE_A(255), -0.8f, 0, ALIGN_LEFT); ty += text_line_height(46) + 4;
     text_draw(T1("Version {v}", "v", update_current()[0] ? update_current() : "1.2.0"), tx, ty, 28, 500, WHITE_A(200), 0, 0, ALIGN_LEFT); ty += text_line_height(28) + 14;
     { const char *u = T("Up to date"), *wl = T("What\xe2\x80\x99s new"); float sw = 40 + text_width(u, 26, 700, 0), ww = 40 + 26 + 10 + text_width(wl, 26, 700, 0);
       gfx_rrect(tx, ty, sw, sh, sh / 2, WHITE_A(24)); text_draw(u, tx + 20, ty + sh / 2 - text_line_height(26) / 2.0f, 26, 700, WHITE_A(230), 0, 0, ALIGN_LEFT);
@@ -1161,8 +1161,9 @@ static int env_on(const char *k) { const char *v = getenv(k); return v && *v && 
 /* a guide or the version's page is due (the first start, or a new version): its pictures are got ready from the start */
 static int due = -1;
 static int is_due(void) { if (due < 0) { int has = load(); const char *seen = store_get("whatsNewSeen", ""); due = getenv("SB_GUIDE") || getenv("SB_WHATSNEW") || (!store_get("guideSeen", NULL) && !seen[0]) || (has && strcmp(seen, W.ver)) || tour_due_again(); } return due; }
-int welcome_ready(void) { return !is_due() || W.checked || preload(); }
+int welcome_ready(void) { extern int mt_connected(void); if (mt_connected() && !getenv("SB_GUIDE") && !getenv("SB_WHATSNEW")) return 1; return !is_due() || W.checked || preload(); }
 void welcome_tick(void) {
+  { extern int mt_connected(void); if (mt_connected() && !getenv("SB_GUIDE") && !getenv("SB_WHATSNEW")) { W.checked = 1; return; } } /* MovieTime: Home at once, no tour */
   if (W.open || (!W.checked && is_due())) { int r = preload(); static double since; if (!since) since = app_now(); if (!W.open && !r && app_now() - since < 4) return; } /* (kept fresh while it shows; it opens once they are in, 4 s at most) */
   if (W.checked || W.open || !app_splash_done || SCR != SCR_HOME || app_overlay || app_idle() < 1.2f || player_open()) return; /* (a film loading or playing, a phone's too: never the guide over it; it waits for Home) */
   W.checked = 1; if (getenv("SB_STRESS")) return;

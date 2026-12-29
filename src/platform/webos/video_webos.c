@@ -38,7 +38,7 @@
 #include <time.h>
 
 #ifndef SB_APP_ID
-#define SB_APP_ID "tv.stremioorigin.app.original"
+#define SB_APP_ID "tv.movietime.app"
 #endif
 
 typedef struct LSHandle LSHandle; typedef struct LSMessage LSMessage;

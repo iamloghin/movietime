@@ -82,7 +82,8 @@ void store_preview(const char *k, const char *v) { int i = 0; while (i < nPrev &
 void store_preview_clear(void) { if (nPrev) { nPrev = 0; serial++; } }
 void store_set(const char *k, const char *val) {
   const char *cur = store_kept(k, NULL); if (cur && val && !strcmp(cur, val)) return; if (!cur && !val) return;
-  cJSON *t = tree_of(k)->j; cJSON_DeleteItemFromObjectCaseSensitive(t, k); if (val) cJSON_AddStringToObject(t, k, val); touch_key(k); }
+  cJSON *t = tree_of(k)->j; cJSON_DeleteItemFromObjectCaseSensitive(t, k); if (val) cJSON_AddStringToObject(t, k, val); touch_key(k);
+  { extern void mt_settings_touch(const char *key) __attribute__((weak)); if (mt_settings_touch) mt_settings_touch(k); } }
 cJSON *store_node(const char *k) { return find(k); }
 void store_set_node(const char *k, cJSON *n) { if (n && find(k) == n) { touch_key(k); return; } /* the store's own node, changed in place */ cJSON *t = tree_of(k)->j; cJSON_DeleteItemFromObjectCaseSensitive(t, k); if (n) cJSON_AddItemToObject(t, k, n); touch_key(k); }
 void store_remove(const char *k) { if (find(k)) { cJSON_DeleteItemFromObjectCaseSensitive(tree_of(k)->j, k); touch_key(k); } }

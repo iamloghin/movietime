@@ -40,6 +40,7 @@
 #include "core/picsubs.h"
 #include "core/cinesync.h"
 #include "core/prefsubs.h"
+#include "core/movietime.h"
 #include "core/best.h"
 #include "core/trailer.h"
 #include "core/tmdb.h"
@@ -455,6 +456,10 @@ static void save_progress(int push) { double d = dur(); if (!P.id[0] || no_lib()
      official apps keep it (video_id the next, offset 1), so it stays in Continue Watching on the next episode */
   if (ep && (P.marked || P.ended || at_credits())) lib_set_progress(P.id, &it, P.next.vid, 1, 0, push);
   else lib_set_progress(P.id, &it, P.vid, video_time() * 1000, d * 1000, push);
+  { int se = !strcmp(P.type, "series") ? P.season : -1, epn = !strcmp(P.type, "series") ? P.episode : -1;
+    mt_play_telemetry(P.subLang, "", P.saddon[0] ? P.saddon : P.st.addon, P.sname[0] ? P.sname : P.st.name, P.res ? P.res : "");
+    mt_history_progress(P.id, P.type, P.name, P.poster, P.vid, se, epn, video_time() * 1000, d * 1000, P.marked, P.marked ? 1 : 0);
+    if (push) mt_history_flush(); }
   if (push) fprintf(stderr, "[lib] place kept: %s at %.0f of %.0f s\n", P.vid, video_time(), d);
   P.lastSave = now_(); }
 static void mark_watched(void) {
@@ -462,6 +467,9 @@ static void mark_watched(void) {
   if (episodic() && P.videos && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, P.videos); } /* it and the aired ones before it; the show's place on to the next (a special: itself) */
   else if (!strcmp(P.type, "series") && P.vid[0] && strcmp(P.vid, P.id)) { snprintf(it.videoId, sizeof it.videoId, "%s", P.vid); lib_episode_watched(&it, NULL); } /* its episode list not here yet: from the cached one (never as a film) */
   else lib_set_movie_watched(l, 1);
+  { int se = !strcmp(P.type, "series") ? P.season : -1, epn = !strcmp(P.type, "series") ? P.episode : -1;
+    cJSON *lit = lib_get(P.id); int tw = lit ? (int)js_num(js_obj(lit, "state"), "timesWatched", 1) : 1;
+    mt_history_progress(P.id, P.type, P.name, P.poster, P.vid, se, epn, 0, dur() * 1000, 1, tw > 0 ? tw : 1); mt_history_flush(); }
   fprintf(stderr, "[lib] watched (%s)\n", P.ended ? "the end" : "the credits");
 }
 static char resumeMsg[80];
@@ -2067,9 +2075,68 @@ static void back(void) {
 }
 static void ss_exit(void) { P.ssOn = 0; P.lastAct = now_(); }
 static void try_next(void);
+/* missing preferred subtitles: once tracks settle (or 3.8 s), log and maybe ask */
+static struct { int on, sel, posted, done; char key[SB_VID]; double since; } MS;
+static int pref_configured(void) { prefsubs_ensure(); return prefsubs_at(0)[0] != 0; }
+static int track_preferred(const char *lang) {
+  if (!lang || !*lang) return 0;
+  for (int i = 0; i < PREFSUBS_MAX; i++) { const char *p = prefsubs_at(i); if (p[0] && (lang_match(lang, p) || mt_lang_match(lang, p))) return 1; }
+  return 0;
+}
+static int preferred_hits(void) {
+  int n = 0;
+  for (int i = 0; i < P.nEmb; i++) if (track_preferred(P.emb[i].lang)) n++;
+  for (int i = 0; i < P.nExt; i++) if (track_preferred(P.ext[i].lang)) n++;
+  for (int i = 0; i < P.nAdx; i++) if (track_preferred(P.adx[i].lang)) n++;
+  return n;
+}
+static void miss_collect(const char **avail, int *na, int max) {
+  *na = 0;
+  for (int i = 0; i < P.nEmb && *na < max; i++) if (P.emb[i].lang[0]) avail[(*na)++] = P.emb[i].lang;
+  for (int i = 0; i < P.nExt && *na < max; i++) if (P.ext[i].lang[0]) avail[(*na)++] = P.ext[i].lang;
+  for (int i = 0; i < P.nAdx && *na < max; i++) if (P.adx[i].lang[0]) avail[(*na)++] = P.adx[i].lang;
+}
+static void miss_check(void) {
+  if (!P.open || P.closing || P.isTrailer || live_title() || MS.done || !mt_connected() || !pref_configured()) return;
+  if (!P.live) return; /* wait until the picture is running so the 3.8 s window is about the tracks */
+  if (!MS.since) MS.since = now_();
+  int settled = !P.extLoading && !P.adxLoading && (P.embKnown || P.embWaitOver);
+  if (!settled && now_() - MS.since < 3.8) return;
+  MS.done = 1;
+  if (preferred_hits() > 0) return;
+  const char *avail[48]; int na = 0; miss_collect(avail, &na, 48);
+  int total = P.nEmb + P.nExt + P.nAdx;
+  const char *reason = (!settled) ? "addon_error_or_timeout" : total == 0 ? "no_subtitles_returned" : "only_non_preferred_languages";
+  int remembered = mt_missing_remembered(P.id);
+  if (!MS.posted) { MS.posted = 1;
+    mt_subtitle_missing(P.id, P.vid, P.type, P.name, reason, remembered ? "auto_bypassed_remembered" : "prompted", avail, na, total,
+                        P.saddon[0] ? P.saddon : P.st.addon, P.sname[0] ? P.sname : P.st.name); }
+  if (remembered) return;
+  if (!paused()) { video_pause(); save_progress(1); }
+  MS.on = 1; MS.sel = 0;
+}
+static void miss_draw(void) {
+  if (!MS.on) return;
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(160));
+  float w = 820, h = 280, x = SB_W / 2 - w / 2, y = SB_H / 2 - h / 2;
+  gfx_rrect(x, y, w, h, 22, RGB(0x1c, 0x1a, 0x24)); gfx_ring(x, y, w, h, 22, 1.4f, WHITE_A(40));
+  text_draw(T("Vrei să continui fără subtitrare?"), SB_W / 2, y + 48, 34, 800, WHITE_A(255), 0, w - 60, ALIGN_CENTER);
+  const char *labs[2] = { T("Da, continuă"), T("Anulează") };
+  for (int i = 0; i < 2; i++) { float bw = 280, bh = 64, bx = SB_W / 2 - bw - 16 + i * (bw + 32), by = y + h - 100;
+    if (MS.sel == i) lglass_accent(bx, by, bw, bh, bh / 2, 1); else { gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A(18)); gfx_ring(bx, by, bw, bh, bh / 2, 1, WHITE_A(40)); }
+    text_draw(labs[i], bx + bw / 2, by + bh / 2 - text_line_height(26) / 2.0f, 26, 700, MS.sel == i ? ACC_FG : WHITE_A(240), 0, 0, ALIGN_CENTER); }
+}
+static int miss_key(int k) {
+  if (!MS.on) return 0;
+  if (k == K_LEFT) MS.sel = 0; else if (k == K_RIGHT) MS.sel = 1;
+  else if (k == K_OK) { if (MS.sel == 0) { mt_missing_remember(P.id); MS.on = 0; play_on(); } else { MS.on = 0; close_player(0, 0); } }
+  else if (k == K_BACK) { MS.on = 0; close_player(0, 0); }
+  return 1;
+}
 void player_key(int k, int down) {
   if (!down) { if (P.open && P.mode == 6 && k == K_OK) hub_ok_up(); return; } /* (the hub over the picture: OK let go, a tap; held, its streams) */
   if (!P.open) return; if (shrinkAt > 0) return; /* (going back into its box) */ app_touch();
+  if (miss_key(k)) return;
   if (P.pw.on && k != K_BACK) { if (k == K_OK) pw_end("Play now"); return; } /* (waiting for the previews: OK plays at once, Back closes, nothing else) */
   P.lastAct = now_(); if (P.ssOn) { ss_exit(); return; } /* the key that wakes the screensaver does nothing else */
   if (P.failed && P.canNext && k == K_OK) { try_next(); return; }
@@ -2267,7 +2334,7 @@ static void prepare(const char *vid, double startAt, int keepSubs) {
   cJSON *meta = P.meta; P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear();
   char id[SB_ID]; snprintf(id, sizeof id, "%s", P.id); char name[256]; snprintf(name, sizeof name, "%s", P.name); char poster[512]; snprintf(poster, sizeof poster, "%s", P.poster); char bg[512]; snprintf(bg, sizeof bg, "%s", P.bg); char logo[512]; snprintf(logo, sizeof logo, "%s", P.logo); unsigned subReq = P.subReq, adxReq = P.adxReq;
   char v[SB_VID]; snprintf(v, sizeof v, "%s", vid && *vid ? vid : id);
-  sync_stop(0); memset(&P, 0, sizeof P); sub_reset(); P.subReq = subReq; P.adxReq = adxReq; P.open = 1; P.openedAt = now_(); P.seekT = -1; P.curAud = -1; snprintf(P.curSub, sizeof P.curSub, "off"); csync_reset();
+  sync_stop(0); memset(&P, 0, sizeof P); memset(&MS, 0, sizeof MS); sub_reset(); P.subReq = subReq; P.adxReq = adxReq; P.open = 1; P.openedAt = now_(); P.seekT = -1; P.curAud = -1; snprintf(P.curSub, sizeof P.curSub, "off"); csync_reset();
   snprintf(P.type, sizeof P.type, "%s", type); snprintf(P.id, sizeof P.id, "%s", id); snprintf(P.vid, sizeof P.vid, "%s", v); if (aud_original_mode()) (void)tmdb_orig_lang(P.id); /* (Original audio: its language on its way while the film loads) */ snprintf(P.name, sizeof P.name, "%s", name); snprintf(P.poster, sizeof P.poster, "%s", poster); snprintf(P.bg, sizeof P.bg, "%s", bg); snprintf(P.logo, sizeof P.logo, "%s", logo);
   P.meta = meta; P.ext = keep; P.nExt = nkeep; P.adx = keepA; P.nAdx = nkeepA; P.startAt = startAt; aspect_load(); set_status(""); if (!again) plRate = 1; video_set_rate(again ? plRate : 1); /* (the speed: kept for the next episode, 1x for a new title) */
   if (!strcmp(P.type, "series")) { const char *c = strrchr(P.vid, ':'); if (c && c > P.vid) { const char *q = c - 1; while (q > P.vid && *q != ':') q--; if (*q == ':') { P.season = atoi(q + 1); P.episode = atoi(c + 1); } } } /* known from the id, the metadata or not */
@@ -2495,7 +2562,7 @@ int player_cast_state(double *pos, double *du, char *title, int cap) {
   *pos = video_time(); *du = dur();
   return vs == VID_ENDED ? 4 : vs == VID_ERROR ? 5 : paused() ? 3 : vs == VID_LOADING || vs == VID_BUFFERING ? 1 : 2;
 }
-static void finish_close(void) { if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
+static void finish_close(void) { if (hub_on() && hub_player_mode()) hub_close(); /* (one from Home stays: it is the page) */ { extern void detail_refresh_watched(void); detail_refresh_watched(); } /* the title page under it: its ticks as they are now */ mt_history_flush(); sync_stop(0); gfx_target_free(&handSnap); mo_set(&handA, 0); if (!keepVideo) video_unload(); keepVideo = 0; /* (back into its preview: it plays on there) */ asssubs_close(); relay_drop(); if (mkv) { prevspike_stop(); sp_close(); mkv_close(mkv); mkv = NULL; } p2p_player_closed(); p2pTok++; metaTok++; P.open = 0; P.closing = 0; if (P.meta) cJSON_Delete(P.meta); P.meta = NULL; subs_free(P.cues, P.ncues); free(P.ext); free(P.adx); srcs_free(); cols_clear(); memset(&P, 0, sizeof P); memset(&MS, 0, sizeof MS); sub_reset(); free(extAss); extAss = NULL; app_refresh_boards(); }
 static int closeNext, closeSim, closeArt; static double closeAt, closeT0; /* closeArt: closed on the loading screen (its line and words fade as the logo flies back) */
 /* what plays, for a crash report's context (core/crashrep.c reads the last such line): its kind, container, picture and
    sound, and torrent / HLS / direct / the phone's file; never a title or an address */
@@ -2755,6 +2822,8 @@ void player_away(int behind) {
   awayHold = 1; if (!paused() && video_state() == VID_PLAYING) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: paused at %.0f s\n", video_time()); } }
 void player_tick(float dt) {
   speed_tick(); taste_watch_tick(dt);
+  if (P.open && !P.closing && !P.isTrailer) mt_history_watch_tick(video_state() == VID_PLAYING && !paused(), dt);
+  miss_check();
   if (awayHold && (!P.open || P.closing)) awayHold = 0;
   if (awayHold && video_state() == VID_PLAYING) { extern int app_behind(void); if (app_behind()) { video_pause(); save_progress(1); fprintf(stderr, "[player] behind another app: held as it started\n"); } }
   status_tick(); pw_tick(); ps_tick(); if (getenv("SB_PREV_LOG")) sp_dev_log(); { static double npAt; if (now_() - npAt > 1) { npAt = now_(); np_tick(); } }
@@ -3822,6 +3891,7 @@ void player_draw(void) {
   else if (P.quiet && P.mode != 6) live_card_draw(); /* switching channels, nothing running yet: the corner pill alone */
   else if (P.artA.v < 0.999f) hand_draw();
   draw_art();
+  miss_draw();
   gfx_opacity_pop();
 }
 static void chapters_hook(const char *url, int p2p) { (void)url; (void)p2p; P.chapWant = 1; }

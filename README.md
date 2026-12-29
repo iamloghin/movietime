@@ -6,18 +6,18 @@
   <img src="docs/platform-lg.svg" height="72" alt="LG" align="middle">
 </p>
 
-<h1 align="center">Stremio Original for LG webOS</h1>
+<h1 align="center">MovieTime for LG webOS</h1>
 
-<p align="center">A native app for Stremio addons, written in C. This build installs as <code>tv.stremioorigin.app.original</code> beside Stremio Origin.</p>
+<p align="center">A native MovieTime app for LG webOS, written in C. This build installs as <code>tv.movietime.app</code> beside Stremio and Stremio Original.</p>
 
 <p align="center"><em>Stremio™ is a trademark of its owner. Stremio Origin is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. LG is a trademark of its owner; its logo only shows which platform this is for.</em></p>
 
-<p align="center">You bring your own Stremio account and your own addons. The app ships empty and plays only the stream links your addons return.</p>
+<p align="center">Connect with a MovieTime profile ID. Plugins, settings and watch history sync with <code>https://movietime-sync.vercel.app</code>. The app plays only the stream links those plugins return.</p>
 
 ## Features
 - Seek previews: a picture of the film on the seek bar, for debrid and direct links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
-- Home, Discover, Library and Search, with the addons from your Stremio account
+- Home, Discover, Library and Search, with the plugins from your MovieTime profile
 - Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
 - Home Studio: three Home layouts (Classic, Cinema, Unfold), Arrange rows, trailers in the poster, and Play from Home
 - Player Studio: try the player's settings on a playing sample
@@ -37,7 +37,7 @@
 - A viewer notice as a film starts: an age and its reasons, from IMDb's Parents Guide
 - A row for every catalog, with artwork, logos, trailers, people, reviews and ratings
 - Titles and descriptions in your language
-- Library, watched state and Continue Watching synced with your Stremio account
+- Library, watched state and Continue Watching synced with your MovieTime profile
 - Accent colour, a 12 or 24 hour clock and interface sounds
 - Dolby Vision on TVs that support it
 - DTS sound converted on the TV
@@ -47,15 +47,16 @@
 - The pointer hides when idle, and OK presses what you point at
 - 28 languages, Arabic included (right to left); updates and Share logs from the app
 - Romanian Cinemagia trailers with a D-pad chooser, continuous subtitle auto-sync, a profile lock until logout, preferred subtitle languages, and an In Cinemas badge
+- Combined All / Toate sources view by default, an În cinema row on Home, and a missing-subtitles prompt when preferred languages are absent
 
 ## Install
-LG TVs on webOS 3 or later (ARM). With the Homebrew Channel, search for Stremio Origin. If it doesn't show up, add the repository `https://stremio-origin.github.io/webos/apps.json`. Or install the `.ipk` from [Releases](https://github.com/stremio-origin/webos/releases) with the TV in Developer Mode.
+LG TVs on webOS 3 or later (ARM). Install the MovieTime `.ipk` (`tv.movietime.app`) with the TV in Developer Mode. It sits beside stock Stremio and Stremio Original.
 
 ## Compatibility
 Developed and tested on webOS 4.4, and reported working by users on webOS 3 to 26. [More](docs/compatibility.md).
 
 ## Privacy
-- Sign-in goes directly to Stremio. Your account stays on the TV.
+- Connect uses a MovieTime profile ID. The profile stays on the TV and syncs with the MovieTime backend.
 - A short, scrubbed device report goes out once a day, and crash reports when the app crashes, so problems can be fixed per device. One switch turns them off: Settings > About. Never titles, links or accounts. [More](https://stremioorigin.com/privacy/)
 - Share logs are sent only when you press Share logs.
 

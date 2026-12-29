@@ -24,7 +24,7 @@
 #include <time.h>
 #include <unistd.h>
 #ifndef SB_APP_ID
-#define SB_APP_ID "tv.stremioorigin.app.original"
+#define SB_APP_ID "tv.movietime.app"
 #endif
 
 #define UPD_GH "https://api.github.com/repos/stremio-origin/webos/releases?per_page=8"

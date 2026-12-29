@@ -96,6 +96,7 @@ static int rsPending; static void remote_switch_now(void); /* (a phone's switch 
 void whos_tick(void) {
   if (rsPending && !player_open() && !profiles_switching()) remote_switch_now(); /* (the film closed: the phone's switch now) */
   if (SCR == SCR_LOGIN) { W.startShown = 0; return; } /* (signing in: the page comes once Home is there, as at a start) */
+  { extern int mt_connected(void); if (mt_connected()) { W.startShown = 1; return; } } /* MovieTime: no profile picker */
   if (W.startShown || !app_splash_done) return;
   if (proflock_on()) { /* later launches: the locked profile, no picker and no PIN */
     const char *id = proflock_id();

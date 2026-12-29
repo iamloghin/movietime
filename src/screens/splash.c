@@ -29,7 +29,7 @@ static void splash_end(void) {
   if (gone) return; gone = 1; timer_start(&out, 0.36f); app_splash_done = 1;
   fprintf(stderr, "[start] ready in %.0f ms\n", (app_now() - t0) * 1000);
   if (waitHome) app_reveal_start();
-  if (signedAt > 0) welcome_open_now(); /* right after signing in: the guide comes straight from the loading (Home revealed under it) */
+  /* MovieTime: skip the welcome / tutorial after Connect */
 }
 int splash_up(void) { return on; }
 int splash_signed_in(void) { return on && signedAt > 0; }
@@ -53,9 +53,12 @@ void splash_draw(void) {
   float s = 0.96f + 0.04f * k;
   if (gone) { s = outS + (1.05f - outS) * lv; } else outS = s;
   gfx_scale_push(s, s, cx, cy);
-  gfx_opacity_push(k); gfx_rrect_v(cx - R, cy - R, 2 * R, 2 * R, R, RGB(0x6a, 0x45, 0xe0), RGB(0x2f, 0x1a, 0x9e)); gfx_rrect_v(cx - R, cy - R, 2 * R, 2 * R, R, WHITE_A(26), WHITE_A(0)); /* (its light from the top, inside the circle) */ gfx_opacity_pop();
-  { float S = 2 * R * 512 / 264.0f; gfx_opacity_push(kp); icon_draw("o_play", cx - S * 256 / 512 + 6 * (1 - kp), cy - S * 226 / 512, S, WHITE_A(255)); gfx_opacity_pop(); }
+  { static char logo[600]; if (!logo[0]) snprintf(logo, sizeof logo, "file://%s/logo.png", plat_asset_dir());
+    float asp; GLuint tex = img_get(logo, 280, 280, &asp); gfx_opacity_push(k);
+    if (tex) gfx_image(tex, cx - 140, cy - 140, 280, 280, 0, WHITE_A(255), 0, 0, 1, 1);
+    else { gfx_rrect_v(cx - R, cy - R, 2 * R, 2 * R, 36, RGB(0x14, 0x16, 0x1A), RGB(0x14, 0x16, 0x1A)); }
+    gfx_opacity_pop(); }
   gfx_scale_pop();
-  gfx_opacity_push(kt); text_draw("ORIGIN", cx + 10, cy + R + 56 + 8 * (1 - kt), 40, 700, WHITE_A(240), 20 - 6 * kt, 0, ALIGN_CENTER); gfx_opacity_pop();
+  gfx_opacity_push(kt); text_draw("MovieTime", cx, cy + R + 56 + 8 * (1 - kt), 40, 700, WHITE_A(240), 0, 0, ALIGN_CENTER); gfx_opacity_pop();
   gfx_opacity_pop();
 }

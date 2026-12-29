@@ -12,8 +12,8 @@ static const char *now_key(const char *k, const HomeSlot *out, int n, const Cata
   for (int i = 0; i < n; i++) if (out[i].kind == 3 && defs[out[i].d].okey[0] && !strcmp(k + 2, defs[out[i].d].okey)) return out[i].key;
   return k; }
 int home_slots(HomeSlot *out, int max, const CatalogDef *defs, int nd, int band) {
-  static const char *const SK[4] = { "cw", "up", "fy", "live" }, *const ST[4] = { "Continue Watching", "Upcoming episodes", "For you", "Live TV" }; static const int KD[4] = { 0, 1, 4, 2 }; int n = 0;
-  for (int i = 0; i < 4 && n < max; i++) { if (KD[i] == 2 && !band) continue; if (KD[i] == 4 && !SB_TASTE_ROW) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h); snprintf(h->key, sizeof h->key, "%s", SK[i]); snprintf(h->title, sizeof h->title, "%s", ST[i]); h->kind = KD[i]; h->d = -1; }
+  static const char *const SK[4] = { "cw", "cin", "up", "live" }, *const ST[4] = { "Continue Watching", "În cinema", "Upcoming episodes", "Live TV" }; static const int KD[4] = { 0, 5, 1, 2 }; int n = 0;
+  for (int i = 0; i < 4 && n < max; i++) { if (KD[i] == 2 && !band) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h); snprintf(h->key, sizeof h->key, "%s", SK[i]); snprintf(h->title, sizeof h->title, "%s", ST[i]); h->kind = KD[i]; h->d = -1; }
   for (int d = 0; d < nd && n < max; d++) { if (band && live_type(defs[d].type)) continue; HomeSlot *h = &out[n++]; memset(h, 0, sizeof *h);
     snprintf(h->key, sizeof h->key, "c:%.76s", defs[d].key[0] ? defs[d].key : defs[d].url); snprintf(h->title, sizeof h->title, "%s", defs[d].title); h->kind = 3; h->d = d; }
   cJSON *lay = cJSON_Parse(store_get("homeLayout", "")); cJSON *o = cJSON_GetObjectItemCaseSensitive(lay, "o"), *hd = cJSON_GetObjectItemCaseSensitive(lay, "h"), *e; int moved = 0;
@@ -24,7 +24,7 @@ int home_slots(HomeSlot *out, int max, const CatalogDef *defs, int nd, int band)
   for (int i = 0; i < n; i++) { int pos = -1, k = 0; cJSON_ArrayForEach(e, o) { if (cJSON_IsString(e) && !strcmp(e->valuestring, out[i].key)) { pos = k; break; } k++; }
     out[i].rank = pos >= 0 ? (float)pos : prev + 0.01f; prev = out[i].rank;
     cJSON_ArrayForEach(e, hd) if (cJSON_IsString(e) && !strcmp(e->valuestring, out[i].key)) out[i].hidden = 1;
-    if (out[i].kind == 4 && pos < 0) out[i].hidden = 1; } /* (For you: off until the person turns it on in Home Studio) */
+    if (out[i].kind == 4) out[i].hidden = 1; } /* (For you stays off Home) */
   cJSON_Delete(lay);
   for (int a = 1; a < n; a++) for (int c = a; c > 0 && out[c].rank < out[c - 1].rank; c--) { HomeSlot t = out[c]; out[c] = out[c - 1]; out[c - 1] = t; } /* (stable: equal ranks keep the default order) */
   return n; }
