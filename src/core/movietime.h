@@ -16,6 +16,22 @@ const char *mt_display_name(void);
 int  mt_allow_plugin_edits(void);
 
 typedef void (*MtCb)(int ok, const char *err, void *ud);
+
+enum { MT_AV_NONE = 0, MT_AV_PRESET = 1, MT_AV_IMAGE = 2 };
+int  mt_name_ok(const char *in, char *out, size_t cap); /* trim; 1–32 characters */
+int  mt_avatar_kind(void);
+const char *mt_avatar_id(void);
+const char *mt_avatar_data_url(void);
+unsigned mt_avatar_serial(void);
+int  mt_preset_count(void);
+const char *mt_preset_id(int i);
+const char *mt_preset_label(int i);                    /* English key: Fox, Owl, … */
+int  mt_preset_kind(const char *id);                   /* face kind, or -1 */
+int  mt_apply_public_profile(const cJSON *j);           /* PATCH 200: display_name, avatar */
+void mt_patch_name(const char *name, MtCb cb, void *ud);
+void mt_patch_avatar_preset(const char *id, MtCb cb, void *ud);
+void mt_patch_avatar_clear(MtCb cb, void *ud);
+
 void mt_connect(const char *id, MtCb cb, void *ud);     /* bootstrap, apply, remember the id */
 void mt_bootstrap(MtCb cb, void *ud);                   /* refresh from the stored id */
 void mt_disconnect(void);
@@ -43,6 +59,10 @@ void mt_subtitle_missing(const char *itemId, const char *videoId, const char *it
 
 int  mt_cinema_items(ItemList *out);                   /* cached În cinema row; 0 if empty/offline */
 void mt_cinema_refresh(void);
+void mt_cinema_lookup(const char *id);                 /* GET in-cinema/{id}; 404 hides the label */
+int  mt_cinema_label(const char *id, int romanian, char *out, int cap); /* 1 when the Details label is shown */
+void mt_cinema_note(const cJSON *movie);               /* remember digital_status / digital_release_date */
+void mt_cinema_mark_missing(const char *id);           /* 404: hide */
 int  mt_apply_bootstrap(const cJSON *j);                /* plugins, settings, history; 1 ok */
 int  mt_parse_cinema(const cJSON *j, ItemList *out);
 

@@ -14,7 +14,6 @@ for row in body.split('\n'):
             t = x.encode('latin-1').decode('unicode_escape').encode('latin-1').decode('utf-8')
             if m.group(1) == 'OLD': oldLines.append(t)
             else: lines.append(t); pool[t] = m.group(1)
-CARD = ['Enjoying Stremio Origin?', 'One person makes it in their spare time. A coffee or a star keeps it going.', 'Maybe later', "Don't show again"]
 DEVICE = ('LG', 'LG_OLED', 'LG_QNED', 'LG_NANO', 'SAMSUNG', 'ATV', 'ATV_SHIELD', 'ATV_SONY', 'ATV_CHROMECAST', 'ATV_FIRETV', 'ATV_XIAOMI', 'ATV_PHILIPS', 'ATV_TCL', 'PHONE')
 # bugs found once and fixed (2026-11-11 sweep), each kept from coming back: (language, which lines, a pattern that must not match, why)
 NEVER = [
@@ -47,12 +46,12 @@ for c in codes:
         if base.count('.') > 1 and base.split('.')[0] != c: continue
         d.update(json.load(open(f, encoding='utf-8')))
     bad = []
-    for en in CARD + oldLines:   # the support card and the old humour: present, translated, punctuation and spacing
+    for en in oldLines:   # the old humour: present, translated, punctuation and spacing
         t = d.get(en)
         if not t: bad.append('missing: ' + en); continue
         if t == en: bad.append('the English again: ' + en)
         if '?' in en and '?' not in t and '؟' not in t and ';' not in t and ';' not in t: bad.append('lost its question mark: ' + t)
-    for en in lines + CARD + oldLines:
+    for en in lines + oldLines:
         t = d.get(en)
         if not t: continue
         if '  ' in t or t != t.strip(): bad.append('a double or stray space: "%s"' % t)

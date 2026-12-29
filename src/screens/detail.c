@@ -37,6 +37,7 @@
 #include "core/coll.h"
 #include "core/cinemagia.h"
 #include "core/cinemabadge.h"
+#include "core/movietime.h"
 #include "core/prefsubs.h"
 #include "core/subs.h"
 #include "screens/cineui.h"
@@ -510,6 +511,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
     make_btns(); if (!D.bgKeep[0] && (D.p.it.background[0] || D.p.it.poster[0])) { char u[512], a[512]; bg_set(sb_bg_mid(&D.p.it, u, sizeof u), 0, sb_poster_of(&D.p.it, a, sizeof a)); } paint(); }
   sb_meta(D.p.it.type, ID(), on_meta, (void *)(uintptr_t)D.gen);
   cine_page_start();
+  if (!strcmp(D.p.it.type, "movie") && ID()[0]) mt_cinema_lookup(ID());
 }
 static void leave(void) { homePlay = 0; streams_close(1); faces_cancel(); spoil_forget(); if (cinePrefTok) { cine_cancel(cinePrefTok); cinePrefTok = 0; } cineGen++; }
 static void ep_label(const char *vid, char *out, size_t cap) {
@@ -830,11 +832,12 @@ static void draw(void) {
   y += 22;
   meta_draw_p(&DC.mp[drewLogo ? 1 : 0], lx, y, WHITE_A(230), al); y += text_line_height(27);
   if (!is_series()) {
-    const char *rel = D.meta ? js_str(D.meta, "released", js_str(D.meta, "releaseInfo", js_str(D.meta, "year", ""))) : D.p.it.metaLine;
-    int ck = cinema_badge_kind(rel, cinema_probe_blob(), cinema_probe_n(), 1);
-    if (ck) { char bt[96]; cinema_badge_text(ck, !strncmp(i18n_lang(), "ro", 2), bt, sizeof bt);
-      float bw = text_width(bt, 22, 700, 0.2f) + 36, bh = 14 + text_line_height(22), bx = rtl ? lx - bw : lx, by = y + 10;
-      gfx_rrect(bx, by, bw, bh, bh / 2, RGBA(51, 190, 97, 210)); text_draw(bt, rtl ? bx + bw - 18 : bx + 18, by + 7, 22, 700, WHITE_A(255), 0.2f, 0, al);
+    char bt[160];
+    if (mt_cinema_label(ID(), !strncmp(i18n_lang(), "ro", 2), bt, sizeof bt)) {
+      float maxw = rtl ? lx - X0 : (X1 - 330 - 28) - lx; if (maxw < 120) maxw = 120;
+      float bw = text_width(bt, 22, 700, 0.2f) + 36; if (bw > maxw) bw = maxw;
+      float bh = 14 + text_line_height(22), bx = rtl ? lx - bw : lx, by = y + 10;
+      gfx_rrect(bx, by, bw, bh, bh / 2, RGBA(51, 190, 97, 210)); text_draw(bt, rtl ? bx + bw - 18 : bx + 18, by + 7, 22, 700, WHITE_A(255), 0.2f, bw - 36, al);
       y += bh + 12; }
   }
   /* the facts: the awards in gold, the country */

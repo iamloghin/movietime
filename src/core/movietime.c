@@ -26,10 +26,25 @@ static void boards_changed(void) {
   if (app_refresh_boards) app_refresh_boards();
 }
 
-static char profileId[32], displayName[96];
+static char profileId[32], displayName[160];
 static int allowEdits = 1, applying, settingsDirty;
 static double cinemaAt;
 static ItemList cinema;
+static int avKind, avLoaded;
+static char avId[32];
+static char *avData;
+static unsigned avSerial = 1;
+static const struct { const char *id, *lb; int kind; } PRESETS[] = {
+  { "fox", "Fox", 4 }, { "owl", "Owl", 7 }, { "cat", "Cat", 0 }, { "robot", "Robot", 15 },
+  { "dog", "Dog", 1 }, { "bear", "Bear", 2 }, { "rabbit", "Rabbit", 3 }, { "panda", "Panda", 5 },
+  { "frog", "Frog", 6 }, { "penguin", "Penguin", 8 }, { "mouse", "Mouse", 9 }, { "koala", "Koala", 11 }
+};
+#define NPRESET ((int)(sizeof PRESETS / sizeof PRESETS[0]))
+typedef struct { char id[SB_ID], status[16], date[16]; int hide, have; } CinNote;
+static CinNote cinNote[64];
+static int nCinNote;
+static char lookId[SB_ID];
+static int looking;
 static double watchDelta;
 static char telSubLang[24], telSubLabel[96], telAddon[96], telSource[160], telQuality[48];
 static char histId[SB_ID], histType[16], histName[256], histPoster[512], histVid[SB_VID];
@@ -74,6 +89,49 @@ const char *mt_profile_id(void) {
 }
 const char *mt_display_name(void) { if (!displayName[0]) copy(displayName, sizeof displayName, store_get("mtDisplayName", "")); return displayName[0] ? displayName : mt_profile_id(); }
 int mt_allow_plugin_edits(void) { const char *v = store_get("mtAllowPluginEdits", NULL); if (v) return strcmp(v, "false") != 0; return allowEdits; }
+
+static int utf8_chars(const char *s) { int n = 0; for (; s && *s; s++) if (((unsigned char)*s & 0xC0) != 0x80) n++; return n; }
+int mt_name_ok(const char *in, char *out, size_t cap) {
+  if (!out || !cap) return 0; out[0] = 0; if (!in) return 0;
+  while (*in && (unsigned char)*in <= 32) in++;
+  size_t n = strlen(in); while (n && (unsigned char)in[n - 1] <= 32) n--;
+  if (!n || n + 1 > cap) return 0;
+  memcpy(out, in, n); out[n] = 0;
+  int c = utf8_chars(out); return c >= 1 && c <= 32;
+}
+int mt_preset_count(void) { return NPRESET; }
+const char *mt_preset_id(int i) { return i >= 0 && i < NPRESET ? PRESETS[i].id : ""; }
+const char *mt_preset_label(int i) { return i >= 0 && i < NPRESET ? PRESETS[i].lb : ""; }
+int mt_preset_kind(const char *id) { if (!id) return -1; for (int i = 0; i < NPRESET; i++) if (!strcmp(PRESETS[i].id, id)) return PRESETS[i].kind; return -1; }
+
+static void av_persist(void) {
+  store_set("mtAvatarKind", avKind == MT_AV_PRESET ? "preset" : avKind == MT_AV_IMAGE ? "image" : "");
+  store_set("mtAvatarId", avId);
+  if (avKind == MT_AV_IMAGE && avData) store_set("mtAvatarData", avData); else store_remove("mtAvatarData");
+}
+static void av_clear(int persist) {
+  avKind = MT_AV_NONE; avId[0] = 0; free(avData); avData = NULL; avSerial++;
+  if (persist) av_persist();
+}
+static void av_load(void) {
+  if (avLoaded) return; avLoaded = 1;
+  const char *k = store_get("mtAvatarKind", "");
+  if (!strcmp(k, "preset")) { const char *id = store_get("mtAvatarId", ""); if (mt_preset_kind(id) >= 0) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
+  else if (!strcmp(k, "image")) { const char *d = store_get("mtAvatarData", ""); if (d && !strncmp(d, "data:", 5)) { avKind = MT_AV_IMAGE; avData = strdup(d); } }
+}
+static void apply_avatar(const cJSON *av) {
+  avLoaded = 1; av_clear(0);
+  if (av && !cJSON_IsNull(av) && cJSON_IsObject(av)) {
+    const char *kind = js_either(av, "kind", "type", "");
+    if (!strcmp(kind, "preset")) { const char *id = js_str(av, "id", ""); if (mt_preset_kind(id) >= 0) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
+    else if (!strcmp(kind, "image")) { const char *d = js_either(av, "data_url", "dataUrl", ""); if (d && !strncmp(d, "data:", 5)) { avKind = MT_AV_IMAGE; avData = strdup(d); } }
+  }
+  av_persist();
+}
+int mt_avatar_kind(void) { av_load(); return avKind; }
+const char *mt_avatar_id(void) { av_load(); return avId; }
+const char *mt_avatar_data_url(void) { av_load(); return avData ? avData : ""; }
+unsigned mt_avatar_serial(void) { av_load(); return avSerial; }
 
 int mt_lang_match(const char *a, const char *b) {
   if (!a || !b || !*a || !*b) return 0;
@@ -244,11 +302,53 @@ int mt_apply_bootstrap(const cJSON *j) {
   allowEdits = js_bool_either(pr, "allow_user_plugin_edits", "allowUserPluginEdits", 1);
   store_set("mtAllowPluginEdits", allowEdits ? "true" : "false");
   if (displayName[0]) store_set("mtDisplayName", displayName);
+  { const cJSON *av = cJSON_GetObjectItemCaseSensitive(pr, "avatar"); if (av) apply_avatar(av); }
   apply_settings(js_obj(j, "settings"));
   apply_plugins(js_arr(j, "plugins"));
   apply_history(js_arr(j, "history"));
   store_flush();
   boards_changed();
+  return 1;
+}
+
+static CinNote *cin_slot(const char *id, int create) {
+  if (!id || !*id) return NULL;
+  for (int i = 0; i < nCinNote; i++) if (!strcmp(cinNote[i].id, id)) return &cinNote[i];
+  if (!create || nCinNote >= 64) return NULL;
+  CinNote *s = &cinNote[nCinNote++]; memset(s, 0, sizeof *s); copy(s->id, sizeof s->id, id); return s;
+}
+void mt_cinema_note(const cJSON *m) {
+  if (!m) return;
+  const char *id = js_str(m, "id", ""); if (!id[0]) id = js_either(m, "imdb_id", "imdbId", ""); if (!id[0]) return;
+  CinNote *s = cin_slot(id, 1); if (!s) return;
+  const char *st = js_either(m, "digital_status", "digitalStatus", "unknown");
+  const char *dt = js_either(m, "digital_release_date", "digitalReleaseDate", "");
+  copy(s->status, sizeof s->status, st && *st ? st : "unknown");
+  copy(s->date, sizeof s->date, dt ? dt : "");
+  s->hide = 0; s->have = 1;
+}
+void mt_cinema_mark_missing(const char *id) {
+  CinNote *s = cin_slot(id, 1); if (!s) return; s->hide = 1; s->have = 0; s->status[0] = s->date[0] = 0;
+}
+static int ymd_ok(const char *s, int *y, int *m, int *d) {
+  return s && sscanf(s, "%d-%d-%d", y, m, d) == 3 && *y >= 1900 && *m >= 1 && *m <= 12 && *d >= 1 && *d <= 31;
+}
+static void fmt_day(const char *iso, int romanian, char *out, size_t cap) {
+  static const char *RO[] = { "ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sep.", "oct.", "nov.", "dec." };
+  static const char *EN[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
+  int y = 0, m = 0, d = 0; out[0] = 0; if (!ymd_ok(iso, &y, &m, &d)) return;
+  snprintf(out, cap, "%d %s %d", d, romanian ? RO[m - 1] : EN[m - 1], y);
+}
+int mt_cinema_label(const char *id, int romanian, char *out, int cap) {
+  if (!out || cap < 8) return 0; out[0] = 0;
+  CinNote *s = cin_slot(id, 0); if (!s || s->hide || !s->have) return 0;
+  char day[32]; fmt_day(s->date, romanian, day, sizeof day);
+  if (!strcmp(s->status, "released") && day[0])
+    snprintf(out, (size_t)cap, romanian ? "În cinematografe · disponibil digital din %s" : "In cinemas · available digitally from %s", day);
+  else if (!strcmp(s->status, "announced") && day[0])
+    snprintf(out, (size_t)cap, romanian ? "În cinematografe · lansare digitală pe %s" : "In cinemas · digital release on %s", day);
+  else
+    snprintf(out, (size_t)cap, "%s", romanian ? "În cinematografe · lansare digitală neanunțată" : "In cinemas · digital release unannounced");
   return 1;
 }
 
@@ -268,6 +368,7 @@ int mt_parse_cinema(const cJSON *j, ItemList *out) {
     copy(it->description, sizeof it->description, js_str(m, "description", ""));
     copy(it->metaLine, sizeof it->metaLine, js_str(m, "releaseInfo", ""));
     copy(it->videoId, sizeof it->videoId, id);
+    mt_cinema_note(m);
   }
   out->n = k; return k;
 }
@@ -299,8 +400,56 @@ void mt_bootstrap(MtCb cb, void *ud) {
 }
 void mt_disconnect(void) {
   profileId[0] = displayName[0] = 0; allowEdits = 1; watchDelta = 0; histPending = 0;
+  av_clear(0); avLoaded = 1;
   store_remove("userProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits");
+  store_remove("mtAvatarKind"); store_remove("mtAvatarId"); store_remove("mtAvatarData");
   store_remove("addons"); store_remove("lib"); store_flush();
+}
+
+int mt_apply_public_profile(const cJSON *j) {
+  if (!j) return 0;
+  const cJSON *pr = js_obj(j, "profile"); if (!pr) pr = j;
+  const char *dn = js_either(pr, "display_name", "displayName", NULL);
+  if (dn) { copy(displayName, sizeof displayName, dn); if (displayName[0]) store_set("mtDisplayName", displayName); }
+  const cJSON *av = cJSON_GetObjectItemCaseSensitive(pr, "avatar");
+  if (av) apply_avatar(av);
+  store_flush();
+  return 1;
+}
+
+typedef struct { MtCb cb; void *ud; } PatchBox;
+static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n; PatchBox *x = ud;
+  cJSON *j = b ? net_json(b) : NULL;
+  if (st == 200 && j && mt_apply_public_profile(j)) { if (x && x->cb) x->cb(1, NULL, x->ud); }
+  else {
+    const char *err = st == 0 ? "No connection" : st == 403 ? "Not allowed" : st == 404 ? "Profile not found" : st == 413 ? "Avatar is too large" : "Could not save profile";
+    if (j) { const char *e = js_str(j, "error", NULL); if (e && *e) err = e; }
+    if (x && x->cb) x->cb(0, err, x->ud);
+  }
+  net_json_free(j); free(x);
+}
+static void patch_profile(cJSON *o, MtCb cb, void *ud) {
+  if (!mt_connected()) { cJSON_Delete(o); if (cb) cb(0, "Not connected", ud); return; }
+  char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
+  PatchBox *box = malloc(sizeof *box); if (!box) { free(body); if (cb) cb(0, "No memory", ud); return; }
+  box->cb = cb; box->ud = ud;
+  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s", mt_profile_id());
+  net_send("PATCH", url, "Content-Type: application/json", body, body ? strlen(body) : 0, 15000, on_patch, box);
+  free(body);
+}
+void mt_patch_name(const char *name, MtCb cb, void *ud) {
+  char n[160]; if (!mt_name_ok(name, n, sizeof n)) { if (cb) cb(0, "Enter a name of 1 to 32 characters", ud); return; }
+  cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "display_name", n); patch_profile(o, cb, ud);
+}
+void mt_patch_avatar_preset(const char *id, MtCb cb, void *ud) {
+  if (mt_preset_kind(id) < 0) { if (cb) cb(0, "Unknown avatar", ud); return; }
+  cJSON *o = cJSON_CreateObject(), *a = cJSON_CreateObject();
+  cJSON_AddStringToObject(a, "kind", "preset"); cJSON_AddStringToObject(a, "id", id); cJSON_AddItemToObject(o, "avatar", a);
+  patch_profile(o, cb, ud);
+}
+void mt_patch_avatar_clear(MtCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject(); cJSON_AddNullToObject(o, "avatar"); patch_profile(o, cb, ud);
 }
 
 int mt_settings_key(const char *key) {
@@ -458,6 +607,21 @@ static void on_cinema(int st, const unsigned char *b, size_t n, void *ud) {
   { extern void app_refresh_boards(void) __attribute__((weak)); if (app_refresh_boards) app_refresh_boards(); }
 }
 void mt_cinema_refresh(void) { cinemaAt = 0; net_get(MT_BASE "/api/v1/catalog/in-cinema", on_cinema, NULL); }
+static void on_cinema_one(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n; (void)ud; looking = 0;
+  if (st == 404) { mt_cinema_mark_missing(lookId); return; }
+  cJSON *j = (st == 200 && b) ? net_json(b) : NULL;
+  if (j) { if (js_str(j, "id", "")[0]) mt_cinema_note(j); else { const cJSON *m = js_obj(j, "meta"); if (m) mt_cinema_note(m); } }
+  net_json_free(j);
+}
+void mt_cinema_lookup(const char *id) {
+  if (!id || !*id) return;
+  CinNote *s = cin_slot(id, 0); if (s && (s->have || s->hide)) return;
+  if (looking && !strcmp(lookId, id)) return;
+  copy(lookId, sizeof lookId, id); looking = 1;
+  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/catalog/in-cinema/%s", id);
+  net_get(url, on_cinema_one, NULL);
+}
 int mt_cinema_items(ItemList *out) {
   memset(out, 0, sizeof *out);
   if (cinema.n <= 0 || !cinema.items) return 0;

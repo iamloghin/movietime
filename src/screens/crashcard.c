@@ -1,5 +1,5 @@
 /* The crash-report card (core/crashrep.c says when): after a crash, the first time only, on Home once it has been still
-   a moment, never over a film, the guide or any other card. The support card's look and keys: Home frosted behind,
+   a moment, never over a film, the guide or any other card. Home frosted behind,
    a glass sheet, what happened and what would be sent, the keys under the words: OK sends (now and from now on),
    Back not this time, Down reaches "Never ask again" (OK there ends the asking). */
 #include "screens/crashcard.h"

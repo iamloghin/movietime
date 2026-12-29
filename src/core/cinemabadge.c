@@ -85,7 +85,7 @@ const char *cinema_probe_blob(void) { return probeBlob; }
 
 void cinema_badge_text(int kind, int romanian, char *out, int cap) {
   if (!out || cap < 8) return;
-  if (kind == CINEMA_SOON) snprintf(out, (size_t)cap, "%s", romanian ? "Urmează în cinema • Fără lansare digitală" : "Coming to Cinemas • No Digital Release Yet");
-  else if (kind == CINEMA_NOW) snprintf(out, (size_t)cap, "%s", romanian ? "În cinematografe • Fără lansare digitală" : "In Cinemas • No Digital Release Yet");
+  if (kind == CINEMA_SOON) snprintf(out, (size_t)cap, "%s", romanian ? "Urmează în cinema" : "Coming to Cinemas");
+  else if (kind == CINEMA_NOW) snprintf(out, (size_t)cap, "%s", romanian ? "În cinematografe" : "In Cinemas");
   else out[0] = 0;
 }
