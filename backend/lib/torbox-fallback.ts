@@ -336,7 +336,7 @@ export async function listAllTorboxItems(apiKey: string): Promise<{ ok: boolean;
 }
 
 type LinkFailure = "timeout" | "network" | "upstream" | "invalid_link";
-type LinkResult = { ok: true; url: string } | { ok: false; reason: LinkFailure; status: number };
+type LinkResult = { ok: true; url: string } | { ok: false; reason: LinkFailure; status: number; shape?: "absent" | "relative" | "network_path" | "absolute"; hostClass?: "api" | "cdn" | "other"; scheme?: "https" | "http" | "other" };
 
 // Request a single file, never a zip. Capture the documented 307 at the API
 // boundary: following it would fetch the actual video on the backend.
@@ -346,37 +346,56 @@ export async function resolveTorboxLink(
   const path = kind === "torrent" ? "torrents" : kind;
   const idParam = kind === "torrent" ? "torrent_id" : kind === "webdl" ? "web_id" : "usenet_id";
   const params = new URLSearchParams({
-    token: apiKey, [idParam]: String(itemId), file_id: String(fileId), redirect: "true",
+    token: apiKey, [idParam]: String(itemId), file_id: String(fileId), redirect: "false",
   });
   if (userIp && /^\d{1,3}(\.\d{1,3}){3}$/.test(userIp)) params.set("user_ip", userIp);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TORBOX_TIMEOUT_MS);
   let status = 0;
   try {
-    const response = await fetch(`${TORBOX_API}/${path}/requestdl?${params}`, {
-      method: "GET", redirect: "manual", cache: "no-store", signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    status = response.status;
-    let link: unknown;
-    if (status === 307 || status === 302 || status === 303) {
-      link = response.headers.get("location");
-    } else if (status === 200 && response.headers.get("content-type")?.toLowerCase().includes("json")) {
-      const body = await response.json().catch(() => null);
-      if (body?.success !== false) link = body?.data;
+    const endpoint = new URL(TORBOX_API + "/" + path + "/requestdl");
+    // Prefer JSON. Never follow a redirect into a media response. A canonical
+    // trailing slash is the only API redirect we retry, with our own parameters.
+    for (const suffix of ["", "/"]) {
+      const response = await fetch(endpoint.href + suffix + "?" + params, {
+        method: "GET", redirect: "manual", cache: "no-store", signal: controller.signal,
+        headers: { Accept: "application/json" },
+      });
+      status = response.status;
+      const redirect = [301,302,303,307,308].includes(status);
+      let link: unknown;
+      if (redirect) {
+        link = response.headers.get("location");
+      } else if (status === 200 && response.headers.get("content-type")?.toLowerCase().includes("json")) {
+        const body = await response.json().catch(() => null);
+        if (body?.success !== false) link = body?.data;
+      }
+      if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
+      if (typeof link !== "string" || !link) return { ok:false, reason:"upstream", status, shape:"absent" };
+      const shape: "network_path" | "absolute" | "relative" = link.startsWith("//") ? "network_path" : /^[a-z][a-z0-9+.-]*:/i.test(link) ? "absolute" : "relative";
+      const invalid = {ok:false,reason:"invalid_link",status,shape} as const;
+      if (/[\x00-\x1f\x7f\\]/.test(link) || link.trim() !== link) return invalid;
+      let url: URL;
+      try { url = new URL(link, endpoint); } catch { return invalid; }
+      // TorBox Help Center, article 12667085. Match complete DNS labels only.
+      const cdn = /^(?:[a-z0-9-]+\.)+(?:tb-cdn\.(?:cx|io|pw|sh|st|to|earth)|torbox\.app)$/.test(url.hostname);
+      const hostClass: "api" | "cdn" | "other" = url.hostname === endpoint.hostname ? "api" : cdn ? "cdn" : "other";
+      const scheme: "https" | "http" | "other" = url.protocol === "https:" ? "https" : url.protocol === "http:" ? "http" : "other";
+      const rejected = { ...invalid, hostClass, scheme } as const;
+      if (scheme !== "https" || url.username || url.password || url.port || url.hash) return rejected;
+      if (redirect && !suffix && hostClass === "api" && url.pathname === endpoint.pathname + "/") continue;
+      if (hostClass !== "cdn" || shape === "relative" || url.pathname === "/") return rejected;
+      // Inspect encoded credentials without rewriting a signed CDN query.
+      let decoded = url.href;
+      for (let depth=0; depth<4; depth++) {
+        if (decoded.includes(apiKey)) return rejected;
+        const next = decoded.replace(/%([0-9a-f]{2})/gi, (_,hex) => String.fromCharCode(parseInt(hex,16)));
+        if (next === decoded) return {ok:true,url:url.href};
+        decoded = next;
+      }
+      return rejected;
     }
-    if (!response.bodyUsed) await response.body?.cancel().catch(() => {});
-    if (typeof link !== "string" || !link) return { ok: false, reason: "upstream", status };
-    // No permanent API URLs, credentials or raw query tokens in client responses.
-    const invalid = { ok: false, reason: "invalid_link", status } as const;
-    let url: URL;
-    try { url = new URL(link); } catch { return invalid; }
-    if (url.protocol !== "https:" || url.username || url.password || url.hostname === "api.torbox.app" ||
-        link.includes(apiKey) || link.includes(encodeURIComponent(apiKey))) return invalid;
-    try {
-      if (decodeURIComponent(link).includes(apiKey)) return invalid;
-    } catch { return invalid; }
-    return { ok: true, url: url.href };
+    return {ok:false,reason:"invalid_link",status};
   } catch {
     return { ok: false, reason: controller.signal.aborted ? "timeout" : "network", status };
   } finally {

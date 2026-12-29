@@ -34,7 +34,7 @@ test("Discover checks profile and consent, pages files and resolves only listed 
   }));
   let links=0;
   const requests: Array<[URL,RequestInit]> = [];
-  let answer=()=>Response.json({data:"https://example.invalid/movie"});
+  let answer=()=>Response.json({data:"https://test.tb-cdn.io/movie"});
   t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
     if (url.includes("requestdl")) { links++; requests.push([new URL(url),init]); return answer(); }
     return Response.json({data:url.includes("/webdl/")?[{id:9,name:"Home",download_finished:true,
@@ -52,16 +52,16 @@ test("Discover checks profile and consent, pages files and resolves only listed 
   assert.equal((await (await post({offset:40})).json()).files.length,2);
   assert.equal((await post({play:"webdl:9:99"})).status,404);
   assert.equal(links,0);
-  assert.equal((await (await post({play:"webdl:9:0"})).json()).url,"https://example.invalid/movie");
+  assert.equal((await (await post({play:"webdl:9:0"})).json()).url,"https://test.tb-cdn.io/movie");
   assert.equal(links,1);
   const [target,init]=requests[0];
   assert.equal(target.pathname,"/v1/api/webdl/requestdl");
   assert.equal(target.searchParams.get("web_id"),"9");
   assert.equal(target.searchParams.get("file_id"),"0");
-  assert.equal(target.searchParams.get("redirect"),"true");
+  assert.equal(target.searchParams.get("redirect"),"false");
   assert.equal(target.searchParams.has("zip_link"),false);
   assert.equal(init.redirect,"manual");
-  const cdn="https://example.invalid/clip.mp4?signature=mock%2Bvalue";
+  const cdn="https://test.tb-cdn.io/clip.mp4?signature=mock%2Bvalue";
   answer=()=>new Response(null,{status:307,headers:{Location:cdn}});
   const video=await post({play:"webdl:9:0"});
   assert.equal(video.status,200);
@@ -69,7 +69,10 @@ test("Discover checks profile and consent, pages files and resolves only listed 
   assert.deepEqual(await video.json(),{url:cdn});
   const warnings:unknown[]=[];
   t.mock.method(console,"warn",(...args:unknown[])=>warnings.push(args));
-  for (const location of ["http://example.invalid/file","https://example.invalid/test-only",
+  for (const location of ["http://test.tb-cdn.io/file","https://test.tb-cdn.io/test-only",
+    "https://test.tb-cdn.sh/test%252Donly","https://test.tb-cdn.to/a?x=test%2Donly",
+    "https://test.tb-cdn.io.evil.invalid/video","https://example.invalid/video","/video",
+    "https://user@test.tb-cdn.io/file","//test.tb-cdn.io:8443/file","https://127.0.0.1/file",
     "https://example.invalid/test%2Donly","https://api.torbox.app/v1/api/webdl/requestdl","not-a-url"]) {
     answer=()=>new Response(null,{status:307,headers:{Location:location}});
     const bad=await post({play:"webdl:9:0"});
@@ -89,7 +92,7 @@ test("TorBox download contracts use per-kind identifiers without following CDN r
   const calls: URL[]=[];
   t.mock.method(globalThis,"fetch",async (url:string)=>{
     calls.push(new URL(url));
-    return new Response(null,{status:307,headers:{Location:"https://example.invalid/video"}});
+    return new Response(null,{status:307,headers:{Location:"https://test.tb-cdn.io/video"}});
   });
   for (const [kind,path,param] of [["torrent","torrents","torrent_id"],["usenet","usenet","usenet_id"],["webdl","webdl","web_id"]] as const) {
     const r=await resolveTorboxLink(kind,"mock-token",15,0);
@@ -102,4 +105,30 @@ test("TorBox download contracts use per-kind identifiers without following CDN r
     assert.equal(u.searchParams.get("token"),"mock-token");
     assert.equal(calls.length,0);
   }
+});
+
+test("relative API slash is retried only on the original endpoint and CDN locations are never fetched",async t=>{
+  const {resolveTorboxLink}=await import("../lib/torbox-fallback");
+  const calls:URL[]=[];
+  let location="/v1/api/torrents/requestdl/?token=ignored";
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    calls.push(new URL(url));
+    assert.equal(init.redirect,"manual");
+    if (calls.length===2) return Response.json({success:true,data:"https://edge.tb-cdn.earth/a?sig=mock%2Babc"});
+    return new Response(null,{status:307,headers:{Location:location}});
+  });
+  const resolve=()=>resolveTorboxLink("torrent","fixture-key",12,0);
+  assert.deepEqual(await resolve(),{ok:true,url:"https://edge.tb-cdn.earth/a?sig=mock%2Babc"});
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].pathname,"/v1/api/torrents/requestdl/");
+  assert.equal(calls[0].search,calls[1].search);
+  assert.equal(calls[1].searchParams.get("token"),"fixture-key");
+  for (const tld of ["cx","io","pw","sh","st","to","earth"]) {
+    location="//edge.tb-cdn."+tld+"/video";
+    assert.deepEqual(await resolve(),{ok:true,url:"https:"+location});
+  }
+  location="/private/link";
+  assert.deepEqual(await resolve(),{ok:false,status:307,reason:"invalid_link",shape:"relative",hostClass:"api",scheme:"https"});
+  assert.equal(calls.length,10);
+  assert.ok(calls.every(u=>u.origin==="https://api.torbox.app"));
 });

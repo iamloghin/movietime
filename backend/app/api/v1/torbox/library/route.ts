@@ -31,7 +31,7 @@ export async function POST(req: Request) {
     const link = await resolveTorboxLink(kind as TorboxKind, profile.torbox_api_key, Number(item), Number(file), ip);
     if (!link.ok) {
       // Only bounded diagnostics. Never log IDs, request URLs, upstream bodies or exceptions.
-      console.warn("torbox.library", { stage: "requestdl", kind, status: link.status, reason: link.reason });
+      console.warn("torbox.library", { stage: "requestdl", kind, status: link.status, reason: link.reason, shape: link.shape, hostClass: link.hostClass, scheme: link.scheme });
       const status = link.status === 429 ? 429 : link.status === 404 ? 404 : link.reason === "timeout" ? 504 : 502;
       return reply({ error: link.reason }, status);
     }
