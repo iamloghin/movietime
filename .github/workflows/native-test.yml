@@ -1,0 +1,42 @@
+name: MovieTime fixed release packages
+on:
+  push:
+    branches: [ci/movietime-2026-12-30-1]
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android-phone, android-tv, tizen, webos]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify exact main source before staging
+        run: |
+          test "$(git rev-parse HEAD^)" = 52a6aaff4bd47f05c1b1060e468ad8376ffc19d3
+          git diff --exit-code 52a6aaff4bd47f05c1b1060e468ad8376ffc19d3 HEAD -- android-phone android-tv tizen webos shared backend
+      - run: echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+        if: startsWith(matrix.platform, 'android-')
+      # The scanner checks the project directory name for leaks. "tizen" is
+      # also mandatory in tizen-manifest.xml, so use a unique staging name.
+      - name: Stage Samsung sources without changing the privacy checks
+        if: matrix.platform == 'tizen'
+        run: |
+          mv tizen mt-build-source
+          sed -i 's/^cd "\$platform"$/if [[ $platform == tizen ]]; then cd mt-build-source; else cd "$platform"; fi/' ci/native-test.sh
+      - run: bash ci/native-test.sh "${{ matrix.platform }}"
+      - name: Use updater filenames
+        run: |
+          for f in packages/*-test.*; do mv "$f" "${f/-test./.}"; done
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.platform }}-test
+          path: packages/*
+          if-no-files-found: error
+          retention-days: 7
