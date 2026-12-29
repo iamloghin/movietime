@@ -1120,6 +1120,55 @@ void mt_patch_message(int status, const unsigned char *body, size_t n, char *out
   else snprintf(out, cap, "%s", mt_status_message(status));
 }
 
+cJSON *mt_patch_rating_sources_body(const char *csv) {
+  cJSON *o = cJSON_CreateObject();
+  cJSON *arr = cJSON_CreateArray();
+  if (!o || !arr) { cJSON_Delete(o); cJSON_Delete(arr); return NULL; }
+  char buf[200];
+  snprintf(buf, sizeof buf, "%s", csv ? csv : "");
+  for (char *p = buf; *p; ) {
+    char *c = strchr(p, ',');
+    if (c) *c = 0;
+    if (*p) cJSON_AddItemToArray(arr, cJSON_CreateString(p));
+    if (!c) break;
+    p = c + 1;
+  }
+  cJSON_AddItemToObject(o, "rating_sources", arr);
+  return o;
+}
+int mt_rating_sources_csv(const cJSON *body, char *out, size_t cap) {
+  if (out && cap) out[0] = 0;
+  if (!body || !out || cap < 2) return 0;
+  const cJSON *p = js_obj(body, "profile");
+  if (!p) p = body;
+  const cJSON *v = cJSON_GetObjectItemCaseSensitive(p, "rating_sources");
+  if (!v) v = cJSON_GetObjectItemCaseSensitive(p, "ratingSources");
+  if (!v) {
+    const cJSON *st = js_obj(body, "settings");
+    if (st) {
+      v = cJSON_GetObjectItemCaseSensitive(st, "rating_sources");
+      if (!v) v = cJSON_GetObjectItemCaseSensitive(st, "ratingSources");
+    }
+  }
+  if (!v) return 0;
+  size_t u = 0;
+  if (cJSON_IsString(v) && v->valuestring) {
+    snprintf(out, cap, "%s", v->valuestring);
+    return 1;
+  }
+  if (!cJSON_IsArray(v)) return 0;
+  const cJSON *it;
+  cJSON_ArrayForEach(it, v) {
+    if (!cJSON_IsString(it) || !it->valuestring || !it->valuestring[0]) continue;
+    size_t n = strlen(it->valuestring);
+    if (u && u + 1 < cap) out[u++] = ',';
+    if (u + n >= cap) break;
+    memcpy(out + u, it->valuestring, n);
+    u += n;
+    out[u] = 0;
+  }
+  return 1;
+}
 cJSON *mt_patch_name_body(const char *name) {
   cJSON *o = cJSON_CreateObject();
   if (o) cJSON_AddStringToObject(o, "display_name", name ? name : "");

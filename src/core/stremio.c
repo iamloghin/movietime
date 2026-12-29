@@ -14,6 +14,7 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
+#include "core/ratings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -484,7 +485,9 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
 
 /* ---- pictures ------------------------------------------------------------------------------ */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) { if (getenv("SB_POSTER_FAIL")) { snprintf(buf, cap, "https://invalid.invalid/poster/%s.jpg", it->id); return buf; } /* (development: every poster fails, to see the stand-ins) */
-  if (it->poster[0]) { copy_str(buf, cap, it->poster);
+  if (it->poster[0]) {
+    if (ratings_rated_poster(it->poster) && sb_is_imdb(it->id)) { snprintf(buf, cap, "https://images.metahub.space/poster/small/%s/img", it->id); return buf; }
+    copy_str(buf, cap, it->poster);
     if (find_in(buf, "images.metahub.space/poster/")) { replace_in(buf, cap, "/poster/small/", "/poster/medium/"); replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */ }
     else if (find_in(buf, "image.tmdb.org/t/p/")) { const char *k[] = { "/t/p/w500/", "/t/p/w780/", "/t/p/w1280/", "/t/p/original/" }; for (int i = 0; i < 4; i++) replace_in(buf, cap, k[i], "/t/p/w342/"); }
     return buf; }

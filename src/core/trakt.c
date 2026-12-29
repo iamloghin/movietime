@@ -17,16 +17,12 @@ static char phoneKey[80]; static unsigned phoneKeyGen, seenKeyGen; /* an id save
 static int key_ok(const char *k) { size_t n = strlen(k); if (n < 32 || n > 72) return 0; for (const char *p = k; *p; p++) if (!isalnum((unsigned char)*p) && *p != '-' && *p != '_') return 0; return 1; } /* a client id: 64 hex digits (old apps) or 43 URL-safe letters (new ones) */
 static void strip_ws(const char *in, char *out, size_t cap) { size_t o = 0; for (; *in && o + 1 < cap; in++) if (!isspace((unsigned char)*in)) out[o++] = *in; out[o] = 0; }
 static void headers(const char *k, char *out, size_t cap) { snprintf(out, cap, "Content-Type: application/json\ntrakt-api-version: 2\ntrakt-api-key: %s", k); }
-static int write_file(const char *p, const char *data, size_t len) {
-  char tmp[1300]; snprintf(tmp, sizeof tmp, "%s.tmp", p); FILE *f = fopen(tmp, "wb"); if (!f) return 0;
-  size_t w = fwrite(data, 1, len, f); fclose(f); if (w != len) { remove(tmp); return 0; } return rename(tmp, p) == 0;
-}
 /* the phone page's Save (server thread): the id is tried on Trakt before it is kept */
 static int key_from_phone(const char *raw) {
   char k[80]; strip_ws(raw, k, sizeof k); if (!key_ok(k)) return 0;
   char h[200]; headers(k, h, sizeof h); size_t len = 0; int st = 0; unsigned char *b = net_fetch_sync_hdr(TRAKT_API "/movies/trending?limit=1", h, &len, &st, 12000); free(b);
   if (st != 200) return 0;
-  if (!write_file(keyPath, k, strlen(k))) return 0;
+  /* The id stays in memory for this session. New ids are not written to disk. */
   pthread_mutex_lock(&mu); snprintf(phoneKey, sizeof phoneKey, "%s", k); phoneKeyGen++; pthread_mutex_unlock(&mu);
   return 1;
 }

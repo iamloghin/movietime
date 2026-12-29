@@ -94,7 +94,7 @@ static int key_from_phone(const char *raw) {
   char k[420]; strip_ws(raw, k, sizeof k); if (!key_ok(k)) return 0;
   int st = 0; cJSON *j = tmdb_get("/configuration", k, &st); cJSON_Delete(j);
   if (st != 200) return 0;
-  if (!write_file(keyPath, k, strlen(k))) return 0;
+  /* The key stays in memory for this session. New keys are not written to disk. */
   pthread_mutex_lock(&mu); snprintf(phoneKey, sizeof phoneKey, "%s", k); phoneKeyGen++; pthread_mutex_unlock(&mu);
   return 1;
 }

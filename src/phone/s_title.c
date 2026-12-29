@@ -25,6 +25,7 @@
 #include "core/rating.h"
 #include "core/subpref.h"
 #include "core/cinema.h"
+#include "core/ratings.h"
 
 static void cine_prefetch_meta(const cJSON *m);
 static void cine_prefetch_cancel(void);
@@ -171,7 +172,7 @@ static void pop_begin(float k, float cx, float cy) { gfx_opacity_push(k); float 
 static void pop_end(void) { gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); }
 static struct { GLuint tex; float x, y, w, h, a; int on; } SL; /* the logo where the page put it this frame (sticky_logo draws it) */
 static void sticky_logo(void);
-static uint32_t src_col(const char *s) { if (strstr(s, "IMDb")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "Rotten") || strstr(s, "RT")) return RGB(0xfa, 0x32, 0x0a); if (strstr(s, "Meta")) return RGB(0x66, 0xcc, 0x33); if (strstr(s, "Trakt")) return RGB(0xed, 0x1c, 0x24); if (strstr(s, "TMDB")) return RGB(0x01, 0xb4, 0xe4); return ACC2; }
+static uint32_t src_col(const char *s) { if (strstr(s, "IMDb")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "audience") || strstr(s, "Audience")) return RGB(0xf5, 0xc5, 0x18); if (strstr(s, "Rotten") || strstr(s, "RT")) return RGB(0xfa, 0x32, 0x0a); if (strstr(s, "Meta")) return RGB(0x66, 0xcc, 0x33); if (strstr(s, "Letterboxd")) return RGB(0x00, 0xe0, 0x54); if (strstr(s, "Ebert") || strstr(s, "Roger")) return RGB(0xc4, 0xa3, 0x5a); if (strstr(s, "Anime") || !strcmp(s, "MAL")) return RGB(0x2e, 0x51, 0xa2); if (strstr(s, "Trakt")) return RGB(0xed, 0x1c, 0x24); if (strstr(s, "TMDB")) return RGB(0x01, 0xb4, 0xe4); return ACC2; }
 /* a source's mark, drawn in its own colours (no pictures to fetch): the IMDb yellow plate, TMDB's teal-to-blue pill,
    Trakt's red disc with its ring, the tomato, Metacritic's dark disc. Returns its width at height h */
 static float src_logo(const char *s, float x, float cy, float h) {
@@ -183,7 +184,16 @@ static float src_logo(const char *s, float x, float cy, float h) {
   if (strstr(s, "Rotten") || !strcmp(s, "RT")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xfa, 0x32, 0x0a)); gfx_rrect(x + r * 0.62f, y, r * 0.76f, r * 0.42f, r * 0.2f, RGB(0x2e, 0xb8, 0x4b));
     text_draw("Tomatometer", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h + 8 + text_width("Tomatometer", ts, 800, 0); }
   if (strstr(s, "Meta")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0x14, 0x14, 0x14)); gfx_ring(x + 1, y + 1, h - 2, h - 2, r - 1, h * 0.08f, RGB(0xff, 0xcc, 0x34)); text_draw("m", x + r, cy - text_line_height(ts) / 2.0f, ts, 900, WHITE_A(255), 0, 0, ALIGN_CENTER);
-    text_draw("Metacritic", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h + 8 + text_width("Metacritic", ts, 800, 0); }
+    const char *ml = strstr(s, "user") || strstr(s, "User") ? "Metacritic users" : "Metacritic";
+    text_draw(ml, x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h + 8 + text_width(ml, ts, 800, 0); }
+  if (strstr(s, "Letterboxd")) { float r = h / 2; gfx_circle(x + r * 0.55f, cy, r * 0.42f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + r * 1.15f, cy, r * 0.42f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + r * 1.75f, cy, r * 0.42f, RGB(0x40, 0xbc, 0xf4));
+    text_draw("Letterboxd", x + h * 2.2f, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h * 2.2f + text_width("Letterboxd", ts, 800, 0); }
+  if (strstr(s, "Ebert") || strstr(s, "Roger")) { float r = h / 2; gfx_circle(x + r, cy, r, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + r, cy - text_line_height(ts) / 2.0f, ts, 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER);
+    text_draw("Roger Ebert", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h + 8 + text_width("Roger Ebert", ts, 800, 0); }
+  if (strstr(s, "Anime") || !strcmp(s, "MAL")) { float w = h * 2.1f; gfx_rrect(x, y, w, h, 6, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(255), 0, 0, ALIGN_CENTER);
+    text_draw("MyAnimeList", x + w + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return w + 8 + text_width("MyAnimeList", ts, 800, 0); }
+  if (strstr(s, "audience") || strstr(s, "Audience")) { float r = h / 2; gfx_circle(x + r, cy + r * 0.08f, r * 0.92f, RGB(0xf5, 0xc5, 0x18));
+    text_draw("RT audience", x + h + 8, cy - text_line_height(ts) / 2.0f, ts, 800, WHITE_A(240), 0, 0, ALIGN_START); return h + 8 + text_width("RT audience", ts, 800, 0); }
   uint32_t c = src_col(s); gfx_circle(x + h * 0.3f, cy, h * 0.3f, c); text_draw(s, x + h * 0.7f, cy - text_line_height(ts) / 2.0f, ts, 700, TXT2, 0, 0, ALIGN_START); return h * 0.7f + text_width(s, ts, 700, 0);
 }
 /* a review read in full: a sheet with its source, its writer and all its words */
@@ -224,12 +234,7 @@ static float reviews_draw(float y) {
       for (int i = 0; i < 10; i++) { float fh = bh * R->dist[i] / mx * k; gfx_rrect(bx + i * bw + 3, by + bh - fh, bw - 6, fh > 4 ? fh : 4, 4, i >= 7 ? ACC2 : WHITE_A(70)); char n[4]; snprintf(n, sizeof n, "%d", i + 1); text_draw(n, bx + i * bw + bw / 2, by + bh + 8, F_TINY - 2, 600, TXT3, 0, 0, ALIGN_CENTER); } }
     else { const char *r = js_str(D.meta, "imdbRating", ""); (void)r; float bw = cw - 60; gfx_rrect(PAD + 30, y + 176, bw, 8, 4, WHITE_A(30)); gfx_rrect_h(PAD + 30, y + 176, bw * R->score / 10 * k, 8, 4, RGB(0xf5, 0xc5, 0x18), ACC2); }
     pop_end(); y += h + 18; }
-  /* one tile per source */
-  if (R->ntiles) { int cols = 3; float gap = 12, tw = (cw - gap * (cols - 1)) / cols, th = 120;
-    for (int i = 0; i < R->ntiles; i++) { float tx = PAD + (i % cols) * (tw + gap), ty = y + (i / cols) * (th + gap), k = pop_k(pi++, ty); const RevTile *t = &R->tiles[i]; uint32_t c = src_col(t->src);
-      pop_begin(k, tx + tw / 2, ty + th / 2); gfx_rrect(tx, ty, tw, th, 22, SURF); gfx_rrect_v(tx, ty, tw, th, 22, col_alpha(c | 0xff000000u, 0.16f), col_alpha(c | 0xff000000u, 0.02f)); gfx_ring(tx, ty, tw, th, 22, 1, col_alpha(c | 0xff000000u, 0.35f));
-      gfx_clip_push(tx, ty, tw, th); src_logo(t->src, tx + 18, ty + 32, 30); gfx_clip_pop(); text_draw(t->val, tx + 20, ty + 58, F_H1 - 4, 800, TXT, -0.6f, tw - 30, ALIGN_START); (void)c; pop_end(); }
-    y += ((R->ntiles + cols - 1) / cols) * (th + gap) + 10; }
+  /* tiles live near the facts line now; this section keeps the score, awards and comments */
   /* the awards */
   { const char *aw = js_str(D.meta, "awards", ""); if (*aw) { float k = pop_k(pi++, y); pop_begin(k, SB_W / 2, y + 30); icon_draw("d_award", PAD, y + 4, 34, RGB(0xf5, 0xc5, 0x18)); int n = text_draw_wrapped(aw, PAD + 48, y + 4, cw - 48, 3, F_SMALL + 1, 500, WHITE_A(200), 0, ALIGN_START, 30); pop_end(); y += n * 30 + 24; } }
   /* the comments */
@@ -252,7 +257,7 @@ static float reviews_draw(float y) {
         if (all > 5) { gfx_rrect_v(x + 1, y + ch - 100, cwid - 2, 60, 0, col_alpha(SURF | 0xff000000u, 0), SURF | 0xff000000u); text_draw(T("Read more"), x + ip, y + ch - ip - 22, F_SMALL, 800, ACC3, 0, 0, ALIGN_START); } }
       gfx_scale_pop(); gfx_offset_pop(); gfx_opacity_pop(); hit_act(x, y, cwid, ch, rev_open, i, 0); }
     gfx_clip_pop(); y += ch + 24; }
-  else if (!R->pending && R->score <= 0 && !R->ntiles) { text_draw(T("No reviews for this title"), PAD, y, F_BODY, 500, TXT2, 0, 0, ALIGN_START); y += 50; }
+  else if (!R->pending && R->score <= 0 && !R->ntiles && !ratings_get(D.it.id)) { text_draw(T("No reviews for this title"), PAD, y, F_BODY, 500, TXT2, 0, 0, ALIGN_START); y += 50; }
   if (sb_is_imdb(D.it.id)) { y += 6; button(PAD, y, cw, 76, "ph_ext", T("Read the reviews on IMDb"), 0, reviews_act, 0, 0); y += 76 + 20; }
   return y - y0;
 }
@@ -269,7 +274,7 @@ static void ep_act(int k, int b) { (void)b; if (k < 0 || k >= D.ne || hold_ended
 
 static struct { Item it; float pos; int tab; } H[12]; static int nh, leftPage;
 static void load(const Item *it, int openStreams) { cine_prefetch_cancel(); D.gen++; D.it = *it; D.meta = NULL; D.gotMeta = 0; D.openStreams = openStreams; D.ne = 0; D.ns = 0; D.tab = 0; D.descOpen = 0; D.ncast = 0; D.simGot = 0; itemlist_clear(&D.sim); memset(&D.v, 0, sizeof D.v); memset(&D.sv, 0, sizeof D.sv); memset(&D.fv, 0, sizeof D.fv); D.fi = -1;
-  accent_scope(it->id, it->poster, it->logo); /* the colour now, from what the card had */ sb_meta(it->type, it->id, on_meta, (void *)(uintptr_t)D.gen); }
+  accent_scope(it->id, it->poster, it->logo); ratings_want(it->id); /* the colour now, from what the card had */ sb_meta(it->type, it->id, on_meta, (void *)(uintptr_t)D.gen); }
 static void enter(const void *params) {
   const DetailParams *p = params; bg_clear(); timer_start(&D.in, 0.35f);
   if (p) { /* a title opened: from a tab, a new history; from a title (Similar), one more step */
@@ -338,6 +343,28 @@ static void draw(void) { ph_fly_ready(&D.it);
         icon_draw("collection", PAD, y + (36 - is) / 2 - 4, is, WHITE_A(pr ? 255 : 190)); text_draw(CL.line, PAD + is + 10, y, F_SMALL, 600, WHITE_A(pr ? 255 : 210), 0, SB_W - 2 * PAD - is - 10, ALIGN_START);
         hit_act(PAD - 8, y - 4, lw + is + 30, 40, coll_open, 0, 0); gfx_opacity_pop(); y += 40 * ck; } }
     gfx_opacity_pop(); }
+  { /* rating tiles, from the shared store first, then the older Wikidata / Trakt / TMDB tiles */
+    ratings_want(D.it.id);
+    const RtItem *store = ratings_get(D.it.id);
+    const Reviews *Rv = reviews_get(D.it.type, D.it.id, 0, 0);
+    char names[10][24], vals[10][12]; int nt = 0;
+    if (store) for (int i = 0; i < store->n && nt < 10; i++) {
+      snprintf(names[nt], sizeof names[0], "%s", ratings_source_label(store->score[i].source));
+      ratings_format(&store->score[i], vals[nt], sizeof vals[0]); nt++;
+    }
+    for (int i = 0; i < Rv->ntiles && nt < 10; i++) {
+      int dup = 0; for (int k = 0; k < nt; k++) if (!strcmp(names[k], Rv->tiles[i].src) || strstr(names[k], Rv->tiles[i].src) || strstr(Rv->tiles[i].src, names[k])) dup = 1;
+      if (dup) continue;
+      snprintf(names[nt], sizeof names[0], "%s", Rv->tiles[i].src);
+      snprintf(vals[nt], sizeof vals[0], "%s", Rv->tiles[i].val); nt++;
+    }
+    if (nt) { int cols = nt > 6 ? 4 : 3; float gap = 10, tw = (SB_W - 2 * PAD - gap * (cols - 1)) / cols, th = 78;
+      for (int i = 0; i < nt; i++) { float tx = PAD + (i % cols) * (tw + gap), ty = y + (i / cols) * (th + gap); uint32_t c = src_col(names[i]);
+        gfx_rrect(tx, ty, tw, th, 18, SURF); gfx_rrect_v(tx, ty, tw, th, 18, col_alpha(c | 0xff000000u, 0.16f), col_alpha(c | 0xff000000u, 0.02f)); gfx_ring(tx, ty, tw, th, 18, 1, col_alpha(c | 0xff000000u, 0.35f));
+        gfx_clip_push(tx, ty, tw, 36); src_logo(names[i], tx + 12, ty + 20, 22); gfx_clip_pop();
+        text_draw(vals[i], tx + 12, ty + 40, F_H2 - 2, 800, TXT, -0.4f, tw - 20, ALIGN_START); }
+      y += ((nt + cols - 1) / cols) * (th + gap) + 6; }
+  }
   y += 10;
   static char resLeft[64]; CwInfo ci; int resume = lib_cw_info(&D.it, &ci) && ci.pct > 0.01f && js_num(js_obj(lib_get(D.it.id), "state"), "timeOffset", 0) > 60000; /* (Resume past a minute in, as the TV) */ /* (known from the Library at once: Resume from the first frame, never Play turning into it) */
   if (resume) { char lf[64]; int lm = (int)ci.leftMin; if (lm >= 60) snprintf(lf, sizeof lf, "%dh%02d", lm / 60, lm % 60); else snprintf(lf, sizeof lf, "%d min", lm < 1 ? 1 : lm); /* short: "1h05", "25 min" */

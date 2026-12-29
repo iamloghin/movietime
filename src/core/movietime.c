@@ -9,6 +9,8 @@
 #include "platform/plat.h"
 #include "core/update.h"
 #include "core/subpref.h"
+#include "core/ratings.h"
+#include "core/secrets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,6 +168,8 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   apply_settings(settings);
   apply_plugins(plugins);
   apply_history(history, x->connect);
+  { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
+  secrets_refresh();
   store_flush();
   net_json_free(j);
   settingsDirty = historyDirty = pluginsDirty = 0;
@@ -224,6 +228,7 @@ void mt_sign_out(void) {
   store_remove("mtProfileId");
   store_remove("mtDisplayName");
   store_remove("mtAllowPlugins");
+  secrets_forget();
   mt_avatar_forget();
   store_remove("lib");
   store_remove("addons");
@@ -378,6 +383,7 @@ static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
       applying = 1;
       if (p.name[0]) store_set("mtDisplayName", p.name);
       if (p.avatar_present) mt_avatar_apply_json(j);
+      { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
       applying = 0;
       store_flush();
       net_json_free(j);
@@ -410,6 +416,9 @@ static void patch_profile(cJSON *body, MtCb cb, void *ud) {
   free(s);
 }
 
+void mt_set_rating_sources(const char *csv, MtCb cb, void *ud) {
+  patch_profile(mt_patch_rating_sources_body(csv), cb, ud);
+}
 void mt_set_display_name(const char *name, MtCb cb, void *ud) {
   char clean[80];
   if (!mt_display_name_ok(name, clean, sizeof clean)) { if (cb) cb(0, "Name must be 1 to 32 characters", ud); return; }
