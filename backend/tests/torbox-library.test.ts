@@ -33,9 +33,18 @@ test("Discover checks profile and consent, pages files and resolves only listed 
     method:"POST", headers:{authorization:"Bearer "+key,"x-movietime-profile":id},body:JSON.stringify(body)
   }));
   let links=0;
+  const media:RequestInit[]=[];
+  let redirectMedia=false;
   const requests: Array<[URL,RequestInit]> = [];
   let answer=()=>Response.json({data:"https://test.tb-cdn.io/movie"});
   t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    if (url.startsWith("https://fixture.edge.tb-cdn.io/")) {
+      media.push(init);
+      if (redirectMedia) return new Response(null,{status:307,headers:{location:"https://example.invalid/"}});
+      return new Response(init.method==="HEAD"?null:new Uint8Array([17,18,19]),{
+        status:206,headers:{"content-range":"bytes 2-4/9","content-length":"3","set-cookie":"private","location":"https://example.invalid/"}
+      });
+    }
     if (url.includes("requestdl")) { links++; requests.push([new URL(url),init]); return answer(); }
     return Response.json({data:url.includes("/webdl/")?[{id:9,name:"Home",download_finished:true,
       files:Array.from({length:42},(_,id)=>({id,name:id+".mp4"}))}]:[]});
@@ -82,7 +91,37 @@ test("Discover checks profile and consent, pages files and resolves only listed 
   answer=()=>Response.json({detail:"private upstream body"},{status:429});
   assert.equal((await post({play:"webdl:9:0"})).status,429);
   assert.doesNotMatch(JSON.stringify(warnings),/test-only|https:|private upstream body|webdl:9/);
+  const {GET,HEAD}=await import("../app/api/v1/torbox/play/route");
+  const {playbackTicket}=await import("../lib/torbox-relay");
+  const cdnPath="https://fixture.edge.tb-cdn.io/opaque?token=";
+  answer=()=>Response.json({success:true,data:cdnPath+"test-only&file=0"});
+  const issued=await post({play:"webdl:9:0"});
+  assert.equal(issued.status,200);
+  const ticket=(await issued.json()).url;
+  assert.ok(ticket.includes("/api/v1/torbox/play?t="));
+  assert.doesNotMatch(ticket,/test-only|fixture|opaque|tb-cdn/);
+  assert.equal(media.length,0);
+  const req=(url:string,method="GET")=>new Request(url,{method,headers:{Range:"bytes=2-4",Authorization:"Bearer dummy",Cookie:"dummy"}});
+  const part=await GET(req(ticket));
+  assert.equal(part.status,206);
+  assert.equal(part.headers.get("content-range"),"bytes 2-4/9");
+  assert.equal(part.headers.get("set-cookie"),null);
+  assert.equal(part.headers.get("location"),null);
+  assert.deepEqual([...new Uint8Array(await part.arrayBuffer())],[17,18,19]);
+  assert.equal(media[0].redirect,"manual");
+  assert.deepEqual(media[0].headers,{"Accept-Encoding":"identity",Range:"bytes=2-4"});
+  assert.equal((await HEAD(req(ticket,"HEAD"))).body,null);
+  assert.equal((await GET(req(ticket+"a"))).status,403);
+  const expired=playbackTicket(profile as unknown as import("../lib/types").Profile,[cdnPath,""],0)!;
+  assert.equal((await GET(req(expired))).status,403);
+  assert.equal(media.length,2);
+  redirectMedia=true;
+  assert.equal((await GET(req(ticket))).status,502);
+  assert.equal(media.length,3);
   plugin.enabled=false;
+  await save();
+  assert.equal((await GET(req(ticket))).status,403);
+  assert.equal(media.length,3);
   await save();
   assert.equal((await post({play:"webdl:9:0"})).status,403);
 });
@@ -128,7 +167,28 @@ test("relative API slash is retried only on the original endpoint and CDN locati
     assert.deepEqual(await resolve(),{ok:true,url:"https:"+location});
   }
   location="/private/link";
-  assert.deepEqual(await resolve(),{ok:false,status:307,reason:"invalid_link",shape:"relative",hostClass:"api",scheme:"https"});
+  assert.deepEqual(await resolve(),{ok:false,status:307,reason:"invalid_link",shape:"relative",hostClass:"api",scheme:"https",rejection:"host_or_relative"});
   assert.equal(calls.length,10);
   assert.ok(calls.every(u=>u.origin==="https://api.torbox.app"));
+});
+
+test("sanitized CDN rejection diagnostics distinguish all remaining HTTPS cases", async t=>{
+  const {resolveTorboxLink}=await import("../lib/torbox-fallback");
+  let data="";
+  t.mock.method(globalThis,"fetch",async()=>Response.json({data}));
+  for (const [address,code] of [
+    ["https://edge.tb-cdn.to/?x=fixture","root_path"],
+    ["https://edge.tb-cdn.io:8443/video","port"],
+    ["https://user@edge.tb-cdn.st/video","auth_component"],
+    ["https://edge.tb-cdn.pw/video#x","fragment"],
+    ["https://edge.tb-cdn.io/video?x=fixture-key","credential_present"],
+    ["https://edge.tb-cdn.io/video?x=%25252541","encoding_depth"],
+    ["https://edge.tb-cdn.io/video?token=fixture-key&token=second","credential_present"]
+  ]) {
+    data=address;
+    const result=await resolveTorboxLink("torrent","fixture-key",5,0);
+    assert.ok(!result.ok);
+    assert.equal(result.rejection,code);
+    assert.doesNotMatch(JSON.stringify(result),/fixture-key|tb-cdn|https:/);
+  }
 });

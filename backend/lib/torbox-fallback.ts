@@ -336,7 +336,7 @@ export async function listAllTorboxItems(apiKey: string): Promise<{ ok: boolean;
 }
 
 type LinkFailure = "timeout" | "network" | "upstream" | "invalid_link";
-type LinkResult = { ok: true; url: string } | { ok: false; reason: LinkFailure; status: number; shape?: "absent" | "relative" | "network_path" | "absolute"; hostClass?: "api" | "cdn" | "other"; scheme?: "https" | "http" | "other" };
+type LinkResult = { ok: true; url: string } | { ok: true; relay: [string,string] } | { ok: false; reason: LinkFailure; rejection?: string; status: number; shape?: "absent" | "relative" | "network_path" | "absolute"; hostClass?: "api" | "cdn" | "other"; scheme?: "https" | "http" | "other" };
 
 // Request a single file, never a zip. Capture the documented 307 at the API
 // boundary: following it would fetch the actual video on the backend.
@@ -374,26 +374,40 @@ export async function resolveTorboxLink(
       if (typeof link !== "string" || !link) return { ok:false, reason:"upstream", status, shape:"absent" };
       const shape: "network_path" | "absolute" | "relative" = link.startsWith("//") ? "network_path" : /^[a-z][a-z0-9+.-]*:/i.test(link) ? "absolute" : "relative";
       const invalid = {ok:false,reason:"invalid_link",status,shape} as const;
-      if (/[\x00-\x1f\x7f\\]/.test(link) || link.trim() !== link) return invalid;
+      if (/[\x00-\x1f\x7f\\]/.test(link) || link.trim() !== link) return {...invalid, rejection:"syntax"};
       let url: URL;
-      try { url = new URL(link, endpoint); } catch { return invalid; }
+      try { url = new URL(link, endpoint); } catch { return {...invalid, rejection:"parse"}; }
       // TorBox Help Center, article 12667085. Match complete DNS labels only.
       const cdn = /^(?:[a-z0-9-]+\.)+(?:tb-cdn\.(?:cx|io|pw|sh|st|to|earth)|torbox\.app)$/.test(url.hostname);
       const hostClass: "api" | "cdn" | "other" = url.hostname === endpoint.hostname ? "api" : cdn ? "cdn" : "other";
       const scheme: "https" | "http" | "other" = url.protocol === "https:" ? "https" : url.protocol === "http:" ? "http" : "other";
       const rejected = { ...invalid, hostClass, scheme } as const;
-      if (scheme !== "https" || url.username || url.password || url.port || url.hash) return rejected;
+      if (scheme !== "https") return { ...rejected, rejection:"scheme" };
+      if (url.username || url.password) return { ...rejected, rejection:"auth_component" };
+      if (url.port) return { ...rejected, rejection:"port" };
+      if (url.hash) return { ...rejected, rejection:"fragment" };
       if (redirect && !suffix && hostClass === "api" && url.pathname === endpoint.pathname + "/") continue;
-      if (hostClass !== "cdn" || shape === "relative" || url.pathname === "/") return rejected;
+      if (hostClass !== "cdn" || shape === "relative") return { ...rejected, rejection:"host_or_relative" };
+      if (url.pathname === "/") return { ...rejected, rejection:"root_path" };
+      // Never give the account key to a client. Only a single, exact token on a
+      // TorBox delivery host can be reconstructed by the private playback route.
+      let relay: [string,string] | undefined;
+      if (url.searchParams.getAll("token").length === 1 && url.searchParams.get("token") === apiKey &&
+          url.hostname.includes(".tb-cdn.")) {
+        const match = /[?&]token=([^&]*)/.exec(url.search);
+        if (!match) return { ...rejected, rejection:"credential_present" };
+        const end = url.href.indexOf("?") + match.index + match[0].length;
+        relay = [url.href.slice(0,end-match[1].length),url.href.slice(end)];
+      }
       // Inspect encoded credentials without rewriting a signed CDN query.
-      let decoded = url.href;
+      let decoded = relay ? relay.join("") : url.href;
       for (let depth=0; depth<4; depth++) {
-        if (decoded.includes(apiKey)) return rejected;
+        if (decoded.includes(apiKey)) return { ...rejected, rejection:"credential_present" };
         const next = decoded.replace(/%([0-9a-f]{2})/gi, (_,hex) => String.fromCharCode(parseInt(hex,16)));
-        if (next === decoded) return {ok:true,url:url.href};
+        if (next === decoded) return relay ? {ok:true,relay} : {ok:true,url:url.href};
         decoded = next;
       }
-      return rejected;
+      return { ...rejected, rejection:"encoding_depth" };
     }
     return {ok:false,reason:"invalid_link",status};
   } catch {

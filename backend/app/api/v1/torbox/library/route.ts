@@ -1,3 +1,4 @@
+import { playbackTicket } from "@/lib/torbox-relay";
 import { readDb } from "@/lib/db";
 import { findProfileByAddonToken, listAllTorboxItems, resolveTorboxLink, torboxStatus, type TorboxKind } from "@/lib/torbox-fallback";
 import { libraryVideos } from "@/lib/torbox-library";
@@ -31,9 +32,14 @@ export async function POST(req: Request) {
     const link = await resolveTorboxLink(kind as TorboxKind, profile.torbox_api_key, Number(item), Number(file), ip);
     if (!link.ok) {
       // Only bounded diagnostics. Never log IDs, request URLs, upstream bodies or exceptions.
-      console.warn("torbox.library", { stage: "requestdl", kind, status: link.status, reason: link.reason, shape: link.shape, hostClass: link.hostClass, scheme: link.scheme });
+      console.warn("torbox.library", { stage: "requestdl", kind, status: link.status, reason: link.reason, shape: link.shape, hostClass: link.hostClass, scheme: link.scheme, rejection: link.rejection });
       const status = link.status === 429 ? 429 : link.status === 404 ? 404 : link.reason === "timeout" ? 504 : 502;
       return reply({ error: link.reason }, status);
+    }
+    if ("relay" in link) {
+      const url = playbackTicket(profile, link.relay);
+      console.info("torbox.library", {stage:"requestdl",kind,reason:"credential_present",mode:url?"relay":"ticket_failed"});
+      return url ? reply({url}) : reply({error:"ticket_failed"},502);
     }
     return reply({ url: link.url });
   }
