@@ -14,3 +14,4 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g \
 "$ROOT/build/movietime_profile_test"
 "$ROOT/tests/ratings/run.sh"
 bash "$ROOT/tests/nosub/run.sh"
+bash "$ROOT/tests/reviews/run.sh"

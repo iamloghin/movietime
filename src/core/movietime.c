@@ -54,6 +54,7 @@ void mt_init(void) {
 #endif
   mt_history_device("android-phone", model, update_current());
 #endif
+  sb_meta_system_sync();
 }
 int mt_active(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_get("mtProfileId", ""); }
@@ -167,6 +168,7 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   applying = 0;
   apply_settings(settings);
   apply_plugins(plugins);
+  sb_meta_system_sync();
   apply_history(history, x->connect);
   { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
   secrets_refresh();
@@ -233,6 +235,7 @@ void mt_sign_out(void) {
   store_remove("lib");
   store_remove("addons");
   applying = 0;
+  sb_meta_system_sync();
   settingsDirty = historyDirty = pluginsDirty = 0;
   bootOkAt = 0;
   lib_invalidate();
@@ -451,7 +454,10 @@ void mt_tick(void) {
   if (pluginsDirty && now - pluginsAt > 500 && mt_plugins_editable()) {
     pluginsDirty = 0;
     cJSON *wrap = cJSON_CreateObject();
-    cJSON_AddItemToObject(wrap, "plugins", mt_addons_to_plugins(sb_addons()));
+    cJSON *ads = sb_addons() ? cJSON_Duplicate(sb_addons(), 1) : cJSON_CreateArray();
+    for (int i = cJSON_GetArraySize(ads) - 1; i >= 0; i--) { const cJSON *ad = cJSON_GetArrayItem(ads, i); if (!strcmp(js_str(js_obj(ad, "manifest"), "id", ""), "app.movietime.meta")) cJSON_DeleteItemFromArray(ads, i); }
+    cJSON_AddItemToObject(wrap, "plugins", mt_addons_to_plugins(ads));
+    cJSON_Delete(ads);
     send_json("PUT", "/plugins", wrap);
   }
 }

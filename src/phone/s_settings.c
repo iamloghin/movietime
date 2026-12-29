@@ -157,7 +157,7 @@ static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.
    down, remove it from the account */
 static int adSel = -1;
 static void ad_done(int ok, void *ud) { (void)ud; toast(ok ? T("Addons updated") : T("Could not change the addons"), 1800, NULL); app_refresh_boards(); }
-static void ad_toggle(int a, int b) { (void)a; (void)b; cJSON *list = sb_addons(); const cJSON *ad = cJSON_GetArrayItem(list, adSel); if (!ad) return; char key[200], sk[220]; sb_addon_key(ad, key, sizeof key); snprintf(sk, sizeof sk, "adOn_%s", key); store_set(sk, sb_addon_on(ad) ? "false" : "true"); app_refresh_boards(); }
+static void ad_toggle(int a, int b) { (void)a; (void)b; cJSON *list = sb_addons(); const cJSON *ad = cJSON_GetArrayItem(list, adSel); if (!ad || !strcmp(js_str(js_obj(ad, "manifest"), "id", ""), "app.movietime.meta")) return; char key[200], sk[220]; sb_addon_key(ad, key, sizeof key); snprintf(sk, sizeof sk, "adOn_%s", key); store_set(sk, sb_addon_on(ad) ? "false" : "true"); app_refresh_boards(); }
 static void ad_conf(int a, int b) { (void)a; (void)b; const cJSON *ad = cJSON_GetArrayItem(sb_addons(), adSel); char u[1100]; if (ad && sb_addon_configure_url(ad, u, sizeof u)[0] && !pplat_open_url(u)) toast(u, 3000, NULL); }
 static void ad_remove(int a, int b) { (void)a; (void)b; int i = adSel; ph_sheet_close(); sb_addon_remove(i, ad_done, NULL); }
 static void ad_draw(float a) {

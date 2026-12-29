@@ -91,11 +91,14 @@ static void facts_build(const cJSON *m) {
   else if (cJSON_IsArray(cj)) { const cJSON *e; int k = 0; cJSON_ArrayForEach(e, cj) { if (k >= 2 || !cJSON_IsString(e)) break; size_t l = strlen(co); snprintf(co + l, sizeof co - l, "%s%s", k ? ", " : "", e->valuestring); k++; } }
   snprintf(D.facts[1], sizeof D.facts[1], "%s", co); }
 static void on_meta(cJSON *m, void *ud) { if ((unsigned)(uintptr_t)ud != D.gen) return; D.gotMeta = 1; if (!m) return; D.meta = m;
-  Item keep = D.it; sb_fill_item(&D.it, m, keep.type); if (!D.it.poster[0]) snprintf(D.it.poster, sizeof D.it.poster, "%s", keep.poster); D.it.progress = keep.progress; D.it.cw = keep.cw; snprintf(D.it.videoId, sizeof D.it.videoId, "%s", keep.videoId);
+  Item keep = D.it; sb_fill_item(&D.it, m, keep.type); if (!D.it.poster[0]) snprintf(D.it.poster, sizeof D.it.poster, "%s", keep.poster); if (!D.it.background[0]) snprintf(D.it.background, sizeof D.it.background, "%s", keep.background); if (!D.it.logo[0]) snprintf(D.it.logo, sizeof D.it.logo, "%s", keep.logo); D.it.progress = keep.progress; D.it.cw = keep.cw; snprintf(D.it.videoId, sizeof D.it.videoId, "%s", keep.videoId); /* the meta's own backdrop and logo, when it has them */
   D.genres[0] = 0; const cJSON *g; int k = 0; cJSON_ArrayForEach(g, js_arr(m, "genres")) if (cJSON_IsString(g) && k < 3) { size_t l = strlen(D.genres); snprintf(D.genres + l, sizeof D.genres - l, "%s%s", k ? "  \xc2\xb7  " : "", g->valuestring); k++; }
   facts_build(m);
-  D.ncast = 0; const cJSON *c; cJSON_ArrayForEach(c, js_arr(m, "cast")) if (cJSON_IsString(c) && D.ncast < 9) snprintf(D.cast[D.ncast++], 96, "%s", c->valuestring);
-  { memset(D.face, 0, sizeof D.face); memset(D.faceId, 0, sizeof D.faceId); memset(D.role, 0, sizeof D.role); memset(D.tid, 0, sizeof D.tid); memset(&D.rate, 0, sizeof D.rate); D.rateGot = 0; rating_get(D.it.type, D.it.id, on_rating, (void *)(uintptr_t)D.gen); D.faceGot = 0; D.credOn = 0; D.faceAsked = 0; D.castAt = app_now(); cast_tick(); }
+  D.ncast = 0; int rich = 0; const cJSON *c;
+  cJSON_ArrayForEach(c, js_arr(js_obj(m, "app_extras"), "cast")) if (cJSON_IsObject(c) && D.ncast < CASTN) { const char *nm = js_str(c, "name", ""); if (!nm[0]) continue;
+    snprintf(D.cast[D.ncast], sizeof D.cast[0], "%s", nm); snprintf(D.role[D.ncast], sizeof D.role[0], "%s", js_str(c, "character", "")); snprintf(D.face[D.ncast], sizeof D.face[0], "%s", js_str(c, "photo", "")); if (D.face[D.ncast][0]) rich = 1; D.ncast++; }
+  if (!D.ncast) cJSON_ArrayForEach(c, js_arr(m, "cast")) if (cJSON_IsString(c) && D.ncast < CASTN) snprintf(D.cast[D.ncast++], 96, "%s", c->valuestring);
+  { int kept = D.ncast && D.role[0][0]; if (!rich) memset(D.face, 0, sizeof D.face); if (!kept) memset(D.role, 0, sizeof D.role); memset(D.faceId, 0, sizeof D.faceId); memset(D.tid, 0, sizeof D.tid); memset(&D.rate, 0, sizeof D.rate); D.rateGot = 0; rating_get(D.it.type, D.it.id, on_rating, (void *)(uintptr_t)D.gen); D.faceGot = rich ? D.ncast : 0; D.credOn = rich || kept; D.faceAsked = rich; D.castAt = app_now(); cast_tick(); }
   build_eps(); accent_scope(D.it.id, D.it.poster, D.it.logo);
   cine_prefetch_meta(m);
   if (D.openStreams) { D.openStreams = 0; extern void title_play(int a, int b); title_play(0, 0); }
