@@ -77,7 +77,7 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   const timed=(method:string,credential:string)=> (method==="HEAD"?HEAD:GET)(
     new Request(ticket,{method,headers:{Range:"bytes=123456-"}}),
     {params:Promise.resolve({token:credential,kind:"torrent",itemId:"9",fileId:"0"})});
-  const unused=issuePlayback(initial,initial.profiles[0],"torrent:9:0",new Request(ticket),start+1000)!.split("/")[5];
+  const unused=issuePlayback(initial,initial.profiles[0],"torrent:9:0",new Request(ticket),start+1000)!.split("/")[6];
   const clock=t.mock.method(Date,"now",()=>start+10000);
   assert.equal((await timed("HEAD",unused)).status,302);
   assert.equal((await readDb()).profiles[0].torbox_sessions?.length ?? 0,0);
