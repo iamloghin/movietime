@@ -28,7 +28,7 @@ typedef struct { char name[256],filename[256],title[1024],url[4096]; } Stream;
 #define player_open() (starts>0)
 static void player_play_at(Stream *s,const char *type,const char *id,const char *vid,double pos) {
   assert(!strcmp(s->url,"https://example.invalid/video"));
-  assert(!strcmp(s->filename,"home.mp4"));
+  assert(!s->filename[0]);
   assert(!strcmp(id,"link") && !strcmp(vid,"link") && !strcmp(type,"movie") && !pos);
   ++starts;
 }
