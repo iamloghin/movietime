@@ -1,5 +1,5 @@
-/* Similar: a grid of titles of the same genre. Also a person's page (OK on a face on a title page):
-   photo, name, bio, then the titles they acted, directed, wrote or created. */
+/* Similar: a grid of titles of the same genre. Also a person's films and series (OK on a face on a title page):
+   the face and the name, then one grid of every title. */
 #include "screens/similar.h"
 #include "core/keys.h"
 #include "core/i18n.h"
@@ -20,20 +20,15 @@
 #include "core/taste.h"
 #include "core/person.h"
 #include "core/movietime.h"
-#include "core/ratings.h"
 
 #define COLS 6
 static struct { DetailParams p; ItemList items; int idx; char title[300], sub[200]; int loading, empty, person, coll, pendTmdb; double pendAt; unsigned collVer; char from[16], ckey[24]; double loadT0; struct { float x, y; int shown; Timer1 pop; } ring; Tween gridY; Timer1 fade; Nudge nudge; unsigned gen; } G;
-static PersonPage PP; static int pRow, pCol, pNrow; static const char *pLab[4]; static PersonCredit *pCred[4]; static int pCnt[4];
-static void person_rows(void) {
-  pNrow = 0;
-  if (PP.nActing) { pLab[pNrow] = T("As actor"); pCred[pNrow] = PP.acting; pCnt[pNrow++] = PP.nActing; }
-  if (PP.nDirecting) { pLab[pNrow] = T("Director"); pCred[pNrow] = PP.directing; pCnt[pNrow++] = PP.nDirecting; }
-  if (PP.nWriting) { pLab[pNrow] = T("Writer"); pCred[pNrow] = PP.writing; pCnt[pNrow++] = PP.nWriting; }
-  if (PP.nCreator) { pLab[pNrow] = T("Creator"); pCred[pNrow] = PP.creator; pCnt[pNrow++] = PP.nCreator; }
-  if (pRow >= pNrow) pRow = pNrow ? pNrow - 1 : 0;
-  if (pNrow && pCol >= pCnt[pRow]) pCol = pCnt[pRow] - 1;
-  G.loading = 0; G.empty = pNrow == 0; timer_start(&G.fade, 0.3f); G.ring.shown = 0;
+static PersonPage PP;
+static void person_show(void) {
+  itemlist_clear(&G.items);
+  G.items.items = calloc(PERSON_TITLES, sizeof(Item));
+  G.items.n = G.items.items ? person_merge(&PP, G.items.items, PERSON_TITLES) : 0;
+  G.loading = 0; G.empty = G.items.n == 0; timer_start(&G.fade, 0.3f); G.idx = 0; G.ring.shown = 0;
 }
 static void on_mt_person(int st, const unsigned char *body, size_t len, void *ud) {
   if ((unsigned)(uintptr_t)ud != G.gen || SCR != SCR_SIM) return;
@@ -45,12 +40,12 @@ static void on_mt_person(int st, const unsigned char *body, size_t len, void *ud
     snprintf(PP.name, sizeof PP.name, "%s", G.p.it.name);
     snprintf(PP.photo, sizeof PP.photo, "%s", G.p.it.poster);
   }
-  person_rows();
+  person_show();
 }
 static void person_load(void) {
-  memset(&PP, 0, sizeof PP); pRow = pCol = 0;
+  memset(&PP, 0, sizeof PP);
   snprintf(PP.name, sizeof PP.name, "%s", G.p.it.name); snprintf(PP.photo, sizeof PP.photo, "%s", G.p.it.poster);
-  if (!person_id_ok(G.p.it.id)) { person_rows(); return; }
+  if (!person_id_ok(G.p.it.id)) { person_show(); return; }
   char url[256], hdr[80]; snprintf(url, sizeof url, "%s/api/v1/person/%s", MT_BASE, G.p.it.id);
   mt_profile_hdr(hdr, sizeof hdr);
   if (hdr[0]) net_get_hdr(url, hdr, on_mt_person, (void *)(uintptr_t)G.gen);
@@ -113,23 +108,10 @@ static void enter(const void *pp) {
   snprintf(G.title, sizeof G.title, "%s", T(SB_TASTE_MORE ? "More like this" : "Similar"));
   sim_start(); sb_meta(G.p.it.type, G.p.it.id, on_meta, (void *)(uintptr_t)G.gen);
 }
-static const Item *focused(void) {
-  if (G.person) return pNrow && pCol < pCnt[pRow] ? &pCred[pRow][pCol].it : NULL;
-  return G.idx < G.items.n ? &G.items.items[G.idx] : NULL; }
+static const Item *focused(void) { return G.idx < G.items.n ? &G.items.items[G.idx] : NULL; }
 static void open_it(const Item *it) { if (!strncmp(it->id, "tmdb:", 5)) { G.pendTmdb = atoi(it->id + 5); G.pendAt = app_now(); return; } /* (its IMDb id on its way: opened when it comes, see tick) */
   DetailParams p; memset(&p, 0, sizeof p); p.it = *it; app_go(SCR_DETAIL, &p, 0); }
-static int person_key(int k) {
-  if (!pNrow) { if (k == K_UP) topnav_focus(); return k != K_BACK; }
-  if (k == K_RIGHT) { if (pCol + 1 < pCnt[pRow]) pCol++; else nudge_start(&G.nudge, k); }
-  else if (k == K_LEFT) { if (pCol > 0) pCol--; else nudge_start(&G.nudge, k); }
-  else if (k == K_DOWN) { if (pRow + 1 < pNrow) { pRow++; if (pCol >= pCnt[pRow]) pCol = pCnt[pRow] - 1; } else nudge_start(&G.nudge, k); }
-  else if (k == K_UP) { if (pRow > 0) { pRow--; if (pCol >= pCnt[pRow]) pCol = pCnt[pRow] - 1; } else { topnav_focus(); return 1; } }
-  else if (k == K_OK) { open_it(&pCred[pRow][pCol].it); return 1; }
-  else if (k == K_BACK) return 0;
-  return 1;
-}
 static int key(int k) {
-  if (G.person) return person_key(k);
   if (!G.items.n) { if (k == K_UP) topnav_focus(); return k != K_BACK; } int i0 = G.idx;
   if (k == K_RIGHT) G.idx = G.idx + 1 < G.items.n ? G.idx + 1 : G.idx;
   else if (k == K_LEFT) { if (G.idx > 0) G.idx--; }
@@ -144,11 +126,8 @@ static int key(int k) {
 /* the text art of the titles around the focus, for their pages (drawn there at 520x175): ready when one opens */
 static void logos_ahead(void) { static double at0; double now = app_now(); if (now - at0 < 0.5) return; at0 = now;
   for (int i = G.idx - COLS; i <= G.idx + COLS; i++) { if (i < 0 || i >= G.items.n) continue; char lu[512]; sb_logo_of(&G.items.items[i], lu, sizeof lu); if (lu[0]) img_prefetch_pri(lu, 520, 175); } }
+static float grid_top(void) { return G.person ? 120 + 148 : 120 + 104; }
 static void tick(float dt) {
-  if (G.person) { timer_tick(&G.ring.pop, dt); timer_tick(&G.fade, dt); nudge_tick(&G.nudge, dt); tween_tick(&G.gridY, dt);
-    float y = pRow > 0 ? pRow * (CARD_H + 70) : 0; tween_to(&G.gridY, -y, 0.3f, EASE_OUT);
-    { static int lastR = -1, lastC = -1; if (pRow != lastR || pCol != lastC) { ratings_scroll(); lastR = pRow; lastC = pCol; } }
-    return; }
   coll_show(); logos_ahead();
   if (!G.person && !G.coll && catGot && !simGot && catAt > 0 && app_now() - catAt > 2.5) { catAt = 0; sim_merge(); } /* (the graph slow: the genre list now; its answer replaces it when it comes) */
   if (G.pendTmdb) { if (app_now() - G.pendAt > 15) G.pendTmdb = 0; else for (int i = 0; i < G.items.n; i++) { const Coll *c = coll_get(G.ckey); if (!c) break; for (int k = 0; k < c->n; k++) if (c->part[k].tmdb == G.pendTmdb && c->part[k].id[0]) { Item it = G.items.items[i]; for (int q = 0; q < G.items.n; q++) if (!strcmp(G.items.items[q].id, c->part[k].id)) it = G.items.items[q]; G.pendTmdb = 0; open_it(&it); return; } break; } } /* (a film picked before its id came) */
@@ -158,44 +137,22 @@ static void tick(float dt) {
   if (G.items.n) { int rtl = app_rtl(); float cx = 48 + 14 + (G.idx % COLS) * (CARD_W + CARD_GAP), cy = 16 + row * ROWH; if (rtl) cx = SB_W - cx - CARD_W;
     if (!G.ring.shown || G.ring.x != cx || G.ring.y != cy) { static double last; int pop = !G.ring.shown || focus_pops(&last); G.ring.x = cx; G.ring.y = cy; G.ring.shown = 1; if (pop) timer_start(&G.ring.pop, 0.2f); else G.ring.pop.on = 0; } } /* held: it jumps, lit */
 }
-static int origin(float *x, float *y) {
-  if (G.person) { if (topNav.active || !pNrow) return 0; float cx = 48 + pCol * (CARD_W + CARD_GAP); if (app_rtl()) cx = SB_W - cx - CARD_W; *x = cx + CARD_W / 2; *y = 380 + G.gridY.v + pRow * (CARD_H + 70) + 36 + CARD_H / 2; return 1; }
-  if (topNav.active || G.idx >= G.items.n) return 0; int row = G.idx / COLS; float cx = 48 + 14 + (G.idx % COLS) * (CARD_W + CARD_GAP); if (app_rtl()) cx = SB_W - cx - CARD_W; *x = cx + CARD_W / 2; *y = 120 + 104 + G.gridY.v + 16 + row * ROWH + CARD_H / 2; return 1; }
+static int origin(float *x, float *y) { if (topNav.active || G.idx >= G.items.n) return 0; int row = G.idx / COLS; float cx = 48 + 14 + (G.idx % COLS) * (CARD_W + CARD_GAP); if (app_rtl()) cx = SB_W - cx - CARD_W; *x = cx + CARD_W / 2; *y = grid_top() + G.gridY.v + 16 + row * ROWH + CARD_H / 2; return 1; }
 static void sim_focus(int i, int b) { (void)b; int was = topNav.active; topNav.active = 0; if (was || G.idx != i) G.idx = i; }
-static void person_focus(int a, int b) { int was = topNav.active; topNav.active = 0; if (was || pRow != a || pCol != b) { pRow = a; pCol = b; } }
-static void person_draw(void) {
-  int rtl = app_rtl(), al = rtl ? ALIGN_RIGHT : ALIGN_LEFT;
-  float px = rtl ? SB_W - 48 - 160 : 48, py = 120;
-  if (PP.photo[0]) { float asp; GLuint t = img_get(PP.photo, 160, 240, &asp); if (t) gfx_image(t, px, py, 160, 240, 16, WHITE_A(255), 0, 0, 1, 1); else ph_box(px, py, 160, 240, 16); }
-  else ph_box(px, py, 160, 240, 16);
-  float tx = rtl ? px - 28 : px + 188, tw = SB_W - 48 - 188 - 48;
-  text_draw(PP.name[0] ? PP.name : G.title, tx, py, 40, 800, WHITE_A(255), -0.6f, tw, al);
-  if (PP.bio[0]) text_draw_wrapped(PP.bio, tx, py + 56, tw, 4, 22, 400, WHITE_A(200), 0, al, 28);
-  float top = 380; gfx_clip_push(34, top - 8, SB_W - 34, SB_H - top + 8);
-  gfx_offset_push(nudge_x(&G.nudge), nudge_y(&G.nudge) + top + G.gridY.v);
-  if (G.loading) text_draw(T("Loading…"), rtl ? SB_W - 48 : 48, 20, 24, 500, WHITE_A(180), 0, 0, al);
-  else if (!pNrow) text_draw(T("No titles found."), rtl ? SB_W - 48 : 48, 20, 24, 400, WHITE_A(180), 0, 0, al);
-  for (int r = 0; r < pNrow; r++) {
-    float y = r * (CARD_H + 70);
-    text_draw(pLab[r], rtl ? SB_W - 48 : 48, y, 26, 700, WHITE_A(230), 0, SB_W - 96, al);
-    for (int i = 0; i < pCnt[r]; i++) {
-      float x = 48 + i * (CARD_W + CARD_GAP); if (rtl) x = SB_W - x - CARD_W;
-      int foc = !topNav.active && r == pRow && i == pCol;
-      unsigned long long lk = lift_key(&PP, r * 32 + i);
-      lift_begin(lk, foc, 0, x, y + 36, CARD_W, CARD_H, CARD_R);
-      card_draw(&pCred[r][i].it, x, y + 36, 0, 1, abs(r - pRow) <= 1);
-      lift_end(lk, x, y + 36, CARD_W, CARD_H, CARD_R);
-      hit_add(x, y + 36, CARD_W, CARD_H, person_focus, NULL, r, i);
-    }
-  }
-  gfx_offset_pop(); gfx_clip_pop();
-}
 static void draw(void) {
-  if (G.person) { person_draw(); return; }
   int rtl = app_rtl();
-  text_draw(G.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
-  if (G.sub[0]) text_draw(G.sub, rtl ? SB_W - 48 : 48, 120 + 58, 24, 600, WHITE_A(180), 0, SB_W - 96, rtl ? ALIGN_RIGHT : ALIGN_LEFT); /* (a collection: how many films, which years) */
-  float top = 120 + 104; gfx_clip_push(34, top - 28, SB_W - 34, SB_H - top + 28); /* (from 28 above the grid: the first line's focused card grows 9% and has its outline; cut at the grid's top, its top edge was lost) */
+  if (G.person) {
+    float d = 112, px = rtl ? SB_W - 48 - d : 48, py = 120;
+    const char *photo = PP.photo[0] ? PP.photo : G.p.it.poster;
+    GLuint t = photo[0] ? img_get_shaped(photo, (int)d, (int)d, d / 2, 2) : 0;
+    if (t) gfx_image(t, px, py, d, d, 0, WHITE_A(255), 0, 0, 1, 1); else ph_box(px, py, d, d, d / 2);
+    float tx = rtl ? px - 28 : px + d + 28, tw = SB_W - 48 - d - 28 - 48;
+    text_draw(PP.name[0] ? PP.name : G.title, tx, py + (d - text_line_height(44)) / 2, 44, 800, WHITE_A(255), -0.8f, tw, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+  } else {
+    text_draw(G.title, rtl ? SB_W - 48 : 48, 120, 44, 800, WHITE_A(255), -0.8f, SB_W - 96, rtl ? ALIGN_RIGHT : ALIGN_LEFT);
+    if (G.sub[0]) text_draw(G.sub, rtl ? SB_W - 48 : 48, 120 + 58, 24, 600, WHITE_A(180), 0, SB_W - 96, rtl ? ALIGN_RIGHT : ALIGN_LEFT); /* (a collection: how many films, which years) */
+  }
+  float top = grid_top(); gfx_clip_push(34, top - 28, SB_W - 34, SB_H - top + 28); /* (from 28 above the grid: the first line's focused card grows 9% and has its outline; cut at the grid's top, its top edge was lost) */
   float fa = G.fade.on ? 1 - powf(1 - timer_x(&G.fade), 2) : 1; gfx_opacity_push(fa);
   gfx_offset_push(nudge_x(&G.nudge), nudge_y(&G.nudge) + top + G.gridY.v);
   if (G.loading) { /* loading: a thin line under the title, a short accent stroke sweeping along it */
@@ -203,7 +160,7 @@ static void draw(void) {
     if (in > 0) { float W = 360, x0 = rtl ? SB_W - 48 - 40 - W : 48 + 40, ph = (float)fmod(t, 1.4) / 1.4f, e = ph * ph * (3 - 2 * ph), sw = W * 0.32f, sx = x0 - sw + (W + sw) * e;
       gfx_opacity_push(in); gfx_rrect(x0, 52, W, 3, 1.5f, WHITE_A(22));
       float l = sx < x0 ? x0 : sx, r = sx + sw > x0 + W ? x0 + W : sx + sw; if (r - l > 1) gfx_rrect(l, 52, r - l, 3, 1.5f, ACC); gfx_opacity_pop(); } } /* the stroke enters and leaves at the line's ends */
-  if (G.empty && !G.loading) text_draw(T("Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
+  if (G.empty && !G.loading) text_draw(T(G.person ? "No films found for this person" : "Nothing found."), rtl ? SB_W - 48 - 40 : 48 + 40, 40, 27, 400, WHITE_A(191), 0, 0,
  rtl ? ALIGN_RIGHT : ALIGN_LEFT);
   /* the cards; the focused one last, over its neighbours as it grows */
   int fi = !topNav.active && G.idx < G.items.n ? G.idx : -1; float hp = app_hold_progress();

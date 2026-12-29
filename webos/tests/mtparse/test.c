@@ -46,6 +46,14 @@ int main(void) {
     "\"directing\":[],\"writing\":[],\"creator\":[]}}";
   PersonPage p; CHECK(person_parse(pj, &p) && !strcmp(p.name, "Actor") && p.nActing == 1 && !strcmp(p.acting[0].it.id, "tt0111161"), "person payload parsed");
   CHECK(person_id_ok("nm0000138") && person_id_ok("287") && !person_id_ok("tt1"), "person ids");
+  const char *mj =
+    "{\"name\":\"Denis\",\"credits\":{"
+    "\"acting\":[{\"imdb_id\":\"tt0111161\",\"name\":\"Acted\",\"type\":\"movie\",\"popularity\":2,\"year\":1994}],"
+    "\"directing\":[{\"imdb_id\":\"tt1160419\",\"name\":\"Dune\",\"type\":\"movie\",\"popularity\":9,\"year\":2021},"
+    "{\"imdb_id\":\"tt0111161\",\"name\":\"Acted\",\"type\":\"movie\",\"popularity\":2,\"year\":1994}],"
+    "\"writing\":[],\"creator\":[]}}";
+  PersonPage m; Item titles[8]; memset(titles, 0, sizeof titles);
+  CHECK(person_parse(mj, &m) && person_merge(&m, titles, 8) == 2 && !strcmp(titles[0].id, "tt1160419") && !strcmp(titles[1].id, "tt0111161"), "person credits merged and deduped");
 
   const char *vj =
     "{\"tmdb\":{\"available\":true,\"reviews\":[{\"author\":\"A\",\"content\":\"Good\",\"rating\":8,\"date\":\"2026-01-01\"}]},"
