@@ -12,6 +12,7 @@
 #include "core/i18n.h"
 #include "core/live.h"
 #include "ui/livewall.h"
+#include "core/ratings.h"
 #include <stdio.h>
 #include <time.h>
 #include <string.h>
@@ -303,11 +304,38 @@ int card_marks(const Item *it, float bx, float by, int dir) {
   return watched + inLib; }
 /* the Live now band's last card: All channels, a quiet glass tile with the live mark and its words */
 static void allch_tile(float x, float y, float w, float h) { livewall_card(x, y, w, h, CARD_R, 0); }
+float ratings_bar_draw(const Item *it, float x, float y, float w, float h) {
+  if (!it || !sb_is_imdb(it->id) || w < 40 || h < 18) return 0;
+  ratings_want(it->id);
+  const RtItem *r = ratings_get(it->id); if (!r) return 0;
+  int n = 0; const RtScore *sc[4]; char txt[4][16];
+  for (int i = 0; i < ratings_pref_count() && n < 4; i++) {
+    const RtScore *s = ratings_score(r, ratings_pref_at(i)); if (!s) continue;
+    ratings_format(s, txt[n], sizeof txt[n]); if (!txt[n][0]) continue; sc[n++] = s;
+  }
+  if (!n) return 0;
+  gfx_rrect_v(x, y, w, h, 0, BLACK_A(0), BLACK_A(210));
+  float slot = w / n, ty = y + (h - text_line_height(22)) / 2.0f;
+  for (int i = 0; i < n; i++) {
+    const char *lb = ratings_source_label(sc[i]->source);
+    char line[40]; snprintf(line, sizeof line, "%s %s", !strcmp(sc[i]->source, "imdb") ? "IMDb" : !strcmp(sc[i]->source, "tomatoes") ? "RT" : !strcmp(sc[i]->source, "metacritic") ? "MC" : !strcmp(sc[i]->source, "letterboxd") ? "LB" : lb, txt[i]);
+    text_draw(line, x + slot * i + slot / 2, ty, 22, 700, WHITE_A(245), 0, slot - 8, ALIGN_CENTER);
+  }
+  return h;
+}
+void card_cinema_pill(float x, float y, float w, float h) {
+  const char *lb = T("Cinema"); float fs = 20, tw = text_width(lb, fs, 700, 0.2f), pw = tw + 28, ph = 12 + text_line_height(fs);
+  float px = app_rtl() ? x + w - 12 - pw : x + 12, py = y + h - ph - 12;
+  gfx_rrect(px, py, pw, ph, ph / 2, RGBA(51, 190, 97, 220));
+  text_draw(lb, px + pw / 2, py + 6, fs, 700, WHITE_A(255), 0.2f, pw - 16, ALIGN_CENTER);
+  (void)h;
+}
 static int card_body(const Item *it, const CardPrep *cp, float x, float y, float w, float h, int wide, int label, int loadArt) {
   int shown; CardPrep own;
   if (!strcmp(it->id, LIVE_ALL_ID)) { allch_tile(x, y, w, h); return 1; }
   if (!cp) { card_prep(&own, it, wide, NULL); cp = &own; } /* a card without its own: resolved here, as before */
   card_art(cp->art, x, y, w, h, CARD_R, wide, loadArt, &shown);
+  if (shown < 0 && !wide) { char fb[512]; if (sb_poster_fallback(it, cp->art, fb, sizeof fb)) card_art(fb, x, y, w, h, CARD_R, wide, loadArt, &shown); }
   gfx_clip_push(x, y, w, h);
   if (shown < 0) { gfx_clip_pop(); card_standin(it, x, y, w, h, CARD_R, wide, 0); gfx_clip_push(x, y, w, h); } /* the art failed: its stand-in, never an empty card */
   int cat = wide && cp->cat; if (cat) wide = 0; /* (#116: a landscape catalog's card: 16:9, otherwise a poster's, its marks and no name over it) */
@@ -316,6 +344,7 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
      page) a disc of the same make with a bookmark, beside it: the accent lit from above, a fine light edge, a soft
      shadow, the marks in the accent's own contrast colour */
   int rtl = app_rtl(); if (!wide) card_marks(it, rtl ? x + 12 : x + w - 12 - 42, y + 12, rtl ? 1 : -1);
+  if (!wide) ratings_bar_draw(it, x, y + h - 40, w, 40);
   if (live_type(it->type)) { /* a channel: LIVE, small, on dark glass in the top corner */
     static float lw; static unsigned lg; if (!lw || lg != i18n_gen()) { lg = i18n_gen(); lw = text_width(T("LIVE"), 20, 800, 1.2f); }
     float cw = 12 + 10 + 8 + lw + 13, ch = 8 + text_line_height(20), cx = rtl ? x + w - 12 - cw : x + 12;

@@ -49,6 +49,8 @@ void sb_sync_soon(int force);          /* pull if the last one was a while ago (
 unsigned sb_lib_sync_age(void);        /* ms since the last library pull began (huge when none yet) */
 cJSON *sb_addons(void);                /* the installed addon list (array), including those off on this TV */
 int  sb_addon_on(const cJSON *addon);  /* not switched off on this TV ("adOn_<key>") */
+void sb_meta_system_sync(void);        /* MovieTime Meta for the active profile: first, and not removable */
+int  sb_addon_protected(const cJSON *addon);
 unsigned sb_addons_sig(void);                /* the addons on now for the profile in use, as one number (a switch: the rows that depend on them made again) */
 void sb_addon_key(const cJSON *addon, char *out, size_t cap);  /* its manifest id, or its URL */
 
@@ -70,11 +72,13 @@ void itemlist_free(ItemList *l);   /* a malloc'd list (catalog answers) */
 void itemlist_clear(ItemList *l);  /* the items of a list kept elsewhere */
 
 /* ---- metadata ---- */
-void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud), void *ud); /* meta belongs to the cache (do not free) */
+void sb_meta(const char *type, const char *id, void (*cb)(cJSON *meta, void *ud), void *ud);
+int  mt_meta_base(char *out, size_t cap); /* this profile's MovieTime Meta address; 0 when not connected */ /* meta belongs to the cache (do not free) */
 cJSON *sb_meta_cached(const char *type, const char *id);
 void sb_meta_tick(void); /* every frame: a title page whose addon is stuck gets Cinemeta's */
 void sb_fill_item(Item *it, const cJSON *m, const char *type);
 const char *sb_poster_of(const Item *it, char *buf, size_t cap);
+int  sb_poster_fallback(const Item *it, const char *shown, char *buf, size_t cap); /* original poster when the metahub swap failed */
 const char *sb_bg_small(const Item *it, char *buf, size_t cap);
 const char *sb_bg_mid(const Item *it, char *buf, size_t cap);
 const char *sb_logo_of(const Item *it, char *buf, size_t cap);

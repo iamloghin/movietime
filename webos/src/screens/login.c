@@ -76,7 +76,7 @@ static int key(int k) {
   if ((k == K_DOWN && L.zone == 1) || (k == K_UP && L.zone == 0)) { nudge_start(&L.nudge, k); return 1; }
   if (k == K_DOWN) L.zone = 1;
   else if (k == K_UP) L.zone = 0;
-  else if (k == K_OK) { if (L.zone == 0) { L.editing = 1; if (plat_text_input()) SDL_StartTextInput(); else osk_open(&L.osk); } else do_connect(); }
+  else if (k == K_OK) { if (L.zone == 0) { L.editing = 1; SDL_StartTextInput(); if (!plat_text_input()) osk_open(&L.osk); } else do_connect(); }
   return 1;
 }
 static void text(const char *s) {
@@ -124,16 +124,18 @@ static void zone_focus(int z, int b) { (void)b; if (L.zone != z) { if (L.editing
 static void draw(void) {
   login_backdrop_draw();
   int rtl = app_rtl();
-  float boxW = 640, boxH = 520, bx = SB_W / 2 - boxW / 2, by = SB_H / 2 - boxH / 2;
+  float boxW = 720, boxH = 640, by = SB_H / 2 - boxH / 2;
   by -= L.osk.a.v * (osk_height() + 30) / 2;
+  if (plat_vkb_visible()) by = 36;
   float boxA = L.done ? 0 : 1;
   if (boxA > 0.001f) {
     gfx_opacity_push(boxA);
     static char logo[600]; if (!logo[0]) snprintf(logo, sizeof logo, "file://%s/logo.png", plat_asset_dir());
     float asp; GLuint t = img_get(logo, 180, 180, &asp); if (t) gfx_image(t, SB_W / 2 - 90, by, 180, 180, 0, WHITE_A(255), 0, 0, 1, 1);
-    text_draw("MovieTime", SB_W / 2, by + 196, 46, 800, WHITE_A(255), -0.8f, 0, ALIGN_CENTER);
-    text_draw(T("Enter your profile ID"), SB_W / 2, by + 250, 26, 500, WHITE_A(200), 0, 0, ALIGN_CENTER);
-    float fW = 520, fx = SB_W / 2 - fW / 2, y = by + 300, lin = 18 * 2 + text_line_height(28);
+    text_draw("MovieTime", SB_W / 2, by + 188, 42, 800, WHITE_A(255), -0.8f, 0, ALIGN_CENTER);
+    text_draw(T("Invite only"), SB_W / 2, by + 240, 28, 700, WHITE_A(240), 0, boxW - 48, ALIGN_CENTER);
+    text_draw_wrapped(T("MovieTime is a private app. You need a profile ID from the administrator to use it."), SB_W / 2, by + 278, boxW - 64, 3, 22, 500, WHITE_A(190), 0, ALIGN_CENTER, 28);
+    float fW = 520, fx = SB_W / 2 - fW / 2, y = by + 372, lin = 18 * 2 + text_line_height(28);
     { int foc = L.zone == 0; float nx = foc ? nudge_x(&L.nudge) : 0, ny = foc ? nudge_y(&L.nudge) : 0;
       hit_add(fx, y, fW, lin, zone_focus, NULL, 0, 0); lpill(fx + nx, y + ny, fW, lin, lin / 2, foc, 4);
       if (L.id[0]) text_draw(L.id, fx + 26 + nx, y + 18 + ny, 28, 700, WHITE_A(255), 2, fW - 52, ALIGN_LEFT);

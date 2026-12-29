@@ -21,7 +21,7 @@ typedef struct {
 } Screen;
 
 /* parameters for the title page */
-typedef struct { Item it; int openStreams, playNow; } DetailParams; /* (playNow: Play from Home on a series with no episode known yet: the page plays its Play once it knows it) */
+typedef struct { Item it; int openStreams, playNow, fromCinema; } DetailParams; /* playNow: Play from Home on a series with no episode known yet. fromCinema: opened from the În cinema row */
 
 extern Scr SCR;
 extern Screen *screens[SCR_N];
@@ -44,6 +44,7 @@ void app_draw_under(void);            /* the page under the sheets (for their gl
 float app_screen_alpha(void);         /* the entrance fade of the current screen (0..1) */
 int  app_is_board(Scr s);
 void app_open_item(const Item *it);   /* resume where it was left, or the title page */
+void app_open_item_cinema(const Item *it); /* the same, from the În cinema row: Details may show the cinema label */
 extern int (*app_resume_hook)(const Item *it);   /* the player: 1 when it took the item */
 extern void (*app_card_menu_hook)(const Item *it); /* the card menu */
 extern void (*app_play_hook)(const Stream *s, const char *type, const char *id, const char *vid, int fromStart); /* the player */

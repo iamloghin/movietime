@@ -37,6 +37,10 @@ static int cache_file(const char *k, int age, char *path, size_t cap) { snprintf
 static void cache_write(const char *k, const void *b, size_t n) { assert(n < sizeof disk); memcpy(disk, b, n); disk[n] = 0; diskWrites++; }
 static void addon_cache_hints(const cJSON *j, AddonCache *h) { h->maxAge = (int)js_num(j, "cacheMaxAge", 0); }
 static int sb_is_imdb(const char *id) { return id && id[0] == 't' && id[1] == 't'; }
+static int sb_addon_on(const cJSON *a) { (void)a; return 1; }
+static int mt_meta_base(char *out, size_t cap) { if (out && cap) out[0] = 0; return 0; } /* tests keep the old addon order */
+static void mt_profile_hdr(char *out, size_t cap) { if (out && cap) out[0] = 0; }
+static unsigned net_get_hdr(const char *url, const char *hdr, NetCb cb, void *ud) { (void)hdr; return net_get(url, cb, ud); }
 static void copy_str(char *out, size_t cap, const char *s) { snprintf(out, cap, "%s", s); }
 static int live; static void *rec[64]; /* request records alive */
 static void *t_calloc(size_t n, size_t s) { void *p = calloc(n, s); rec[live++] = p; return p; }

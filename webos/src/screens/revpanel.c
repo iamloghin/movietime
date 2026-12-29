@@ -128,7 +128,7 @@ static void act(int kind) {
     case O_LIB: sound_play(SND_TOGGLE); lib_toggle(&it); app_refresh_boards(); if (SCR == SCR_DETAIL) detail_paint_lib(); break;
   }
 }
-static int key_card(void) { return !R.rv->nc && !R.rv->pending && !trakt_has_key(); } /* the comments' place holds the Trakt card */
+static int key_card(void) { return 0; } /* reviews come from MovieTime; no Trakt id prompt */
 /* the switch: the show's reviews, or the season's */
 static void tab_go(int t) { if (t == R.tab || t < 0 || t >= R.ntab) return; R.tabDir = t > R.tab ? 1 : -1; R.tab = t; R.cIdx = 0; R.expanded = -1; R.animN = 0; qt_set(&R.listY, 0); R.tabAt = app_now(); sound_focus(); }
 static void select_sel(int sel) { if (sel == R.sel || sel < 0 || sel > R.ns) return; R.sel = sel; R.season = sel ? R.seasonList[sel - 1] : 0; R.rv = reviews_get(R.it.type, R.it.id, R.season, 0); R.cIdx = 0; R.expanded = -1; R.animN = 0; R.tab = 0; /* (what stays the same stays; what changes fades in by itself) */ qt_set(&R.listY, 0); fpill_snap(&R.cpill); sound_play(SND_TOGGLE); }
@@ -434,18 +434,10 @@ static void draw_right(float x, float top, float bottom, int rtl) {
       if (f < 0.999f) { gfx_opacity_push(1 - f); gfx_rrect(bx, y, w, th, th / 2, R.tab == t ? acc_a(0.45f) : WHITE_A(16)); gfx_ring(bx, y, w, th, th / 2, 1, WHITE_A(R.tab == t ? 60 : 30)); gfx_opacity_pop(); }
       text_draw(lb, bx + w / 2, y + 7, 22, 700, col_mix(WHITE_A(R.tab == t ? 255 : 190), ACC_FG, f), 0.3f, 0, ALIGN_CENTER); cx += (rtl ? -1 : 1) * (w + 10); }
     y += 14 + text_line_height(22) + 16; gfx_opacity_pop(); }
-  else { text_draw(T("Comments"), tx, y, 22, 600, WHITE_A(160), 0, RW, al); y += text_line_height(22) + 12; }
+  else { text_draw(T("What people say"), tx, y, 22, 600, WHITE_A(160), 0, RW, al); y += text_line_height(22) + 12; }
   float vh = bottom - y;
   if (!R.rv->nc) { if (R.rv->pending) { for (int k = 0; k < 2; k++) { float cy = y + k * 150; ph_circle(rtl ? x + RW - 36 : x + 36, cy + 36, 20); ph_text(rtl ? x + RW - 68 : x + 68, cy + 22, 220, 1, 24, 30, al); ph_text(tx, cy + 64, RW - 32, 2, 23, CM_LH, al); } }
-    else if (trakt_has_key()) text_draw(T("No comments yet"), tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
-    else { /* no Trakt id yet: a card in the comments' place, OK on it shows the code for the phone */
-      int f = R.zone == 1; float h = 32 + text_line_height(26) + 6 + 2 * 28, kx = rtl ? x + RW - 24 - 36 : x + 24, ktx = rtl ? x + RW - 24 - 36 - 20 : x + 24 + 36 + 20; hit_add(x, y, RW, h, cm_focus, cm_act, 0, 0);
-      if (R.cpill.a.v > 0.001f) { gfx_offset_push(x + (f ? nudge_x(&R.nudge) : 0), y + (f ? nudge_y(&R.nudge) : 0)); fpill_draw(&R.cpill, 18, 0.985f); gfx_offset_pop(); }
-      if (f) gfx_offset_push(nudge_x(&R.nudge), nudge_y(&R.nudge)); else { gfx_rrect(x, y, RW, h, 18, WHITE_A(14)); gfx_ring(x, y, RW, h, 18, 1, WHITE_A(18)); }
-      icon_draw("reviews", kx, y + 16 + 2, 36, f ? ACC_FG : ACC2);
-      text_draw(T("People\xe2\x80\x99s comments come with a Trakt id"), ktx, y + 16, 26, 700, f ? ACC_FG : WHITE_A(255), 0, RW - 100, al);
-      text_draw_wrapped(T("OK shows a code for your phone; later, Settings \xe2\x80\xba Keys"), ktx, y + 16 + text_line_height(26) + 6, RW - 100, 2, 22, 500, f ? col_alpha(ACC_FG, 0.8f) : WHITE_A(150), 0, al, 28);
-      if (f) gfx_offset_pop(); }
+    else text_draw(T("No comments yet"), tx, y + 6, 24, 400, WHITE_A(150), 0, RW, al);
     return; }
   /* scrolled so the focused one shows whole */
   if (R.zone == 1 && R.cIdx < R.nvis) { int i = R.cIdx; float want = R.listY.to; if (R.cy[i] + R.ch[i] - want > vh) want = R.cy[i] + R.ch[i] - vh; if (R.cy[i] - want < 0) want = R.cy[i]; if (want > R.listH - vh) want = fmaxf(0, R.listH - vh); qt_to(&R.listY, want, 0.3f); }

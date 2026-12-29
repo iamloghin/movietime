@@ -32,12 +32,22 @@ unsigned net_get(const char *url, void (*cb)(int, const unsigned char *, size_t,
   else if (cb && url && strstr(url, "/in-cinema/tt21357150")) { const char *e = "{\"id\":\"tt21357150\",\"digital_status\":\"unknown\",\"digital_release_date\":null}"; cb(200, (const unsigned char *)e, strlen(e), ud); }
   return 1;
 }
+static char lastHdr[80];
+unsigned net_get_hdr(const char *url, const char *hdr, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  snprintf(lastHdr, sizeof lastHdr, "%s", hdr ? hdr : "");
+  return net_get(url, cb, ud);
+}
 unsigned net_post_json(const char *url, const char *json, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) { (void)url; (void)json; (void)cb; (void)ud; return 1; }
+unsigned net_post_hdr_t(const char *url, const char *body, const char *ct, const char *headers, int timeoutMs, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
+  (void)url; (void)body; (void)ct; (void)timeoutMs; snprintf(lastHdr, sizeof lastHdr, "%s", headers ? headers : "");
+  if (cb) cb(200, (const unsigned char *)"{}", 2, ud); return 1;
+}
 unsigned net_send(const char *method, const char *url, const char *headers, const void *body, size_t len, int timeoutMs, void (*cb)(int, const unsigned char *, size_t, void *), void *ud) {
   (void)headers; (void)len; (void)timeoutMs;
   if (method && !strcmp(method, "PATCH")) {
     snprintf(lastPatchUrl, sizeof lastPatchUrl, "%s", url ? url : "");
     snprintf(lastPatchBody, sizeof lastPatchBody, "%s", body ? (const char *)body : "");
+    snprintf(lastHdr, sizeof lastHdr, "%s", headers ? headers : "");
     if (cb) {
       const char *ok = strstr(lastPatchBody, "display_name")
         ? "{\"display_name\":\"Alex Pop\",\"avatar\":{\"kind\":\"preset\",\"id\":\"fox\"},\"updated_at\":\"2026-12-29T00:00:00Z\"}"
@@ -120,6 +130,7 @@ int main(void) {
   CHECK(!mt_name_ok("123456789012345678901234567890123", nm, sizeof nm), "display name over 32 rejected");
   CHECK(mt_name_ok("12345678901234567890123456789012", nm, sizeof nm) && !strcmp(nm, "12345678901234567890123456789012"), "display name of 32 kept");
   CHECK(mt_preset_count() == 12 && mt_preset_kind("fox") == 4 && mt_preset_kind("robot") == 15, "twelve drawn presets");
+  CHECK(mt_preset_kind("origin-new") < 0 && !mt_preset_known("origin-new"), "unknown preset id accepted as unknown");
 
   const char *bootAv =
     "{\"profile\":{\"user_profile_id\":\"demo1\",\"display_name\":\"Demo\",\"avatar\":{\"kind\":\"preset\",\"id\":\"fox\"}}}";
@@ -134,6 +145,9 @@ int main(void) {
 
   patchOk = 0; mt_patch_name("  Alex Pop  ", on_patch_test, NULL);
   CHECK(patchOk && strstr(lastPatchUrl, "/api/v1/profiles/DEMO1") && strstr(lastPatchBody, "\"display_name\":\"Alex Pop\""), "PATCH display_name");
+  CHECK(strstr(lastHdr, "X-MovieTime-Profile: DEMO1"), "PATCH sends profile header");
+  patchOk = 0; mt_patch_rating_sources("imdb,letterboxd", on_patch_test, NULL);
+  CHECK(patchOk && strstr(lastPatchBody, "\"rating_sources\"") && strstr(lastPatchBody, "letterboxd"), "PATCH rating_sources");
   CHECK(!strcmp(mt_display_name(), "Alex Pop"), "PATCH updates display name");
   patchOk = 0; mt_patch_avatar_preset("owl", on_patch_test, NULL);
   CHECK(patchOk && strstr(lastPatchBody, "\"kind\":\"preset\"") && strstr(lastPatchBody, "\"id\":\"owl\""), "PATCH preset avatar");

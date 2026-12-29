@@ -5,6 +5,8 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "core/json.h"
+#include "core/movietime.h"
+#include "core/reviews_parse.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,7 +15,7 @@
 #include <time.h>
 
 #define KEEP 12
-enum { SRC_META, SRC_WIKI, SRC_TRATE, SRC_TCOMM, SRC_FIND, SRC_MVOTE, SRC_MREV };
+enum { SRC_META, SRC_WIKI, SRC_TRATE, SRC_TCOMM, SRC_FIND, SRC_MVOTE, SRC_MREV, SRC_MT };
 enum { RK_TRAKT = 0, RK_TMDB, RK_IMDB, RK_RT, RK_MC }; /* the sources' order in the tiles, and who gives the main score */
 static Reviews kept[KEEP]; static int keptNext; static unsigned gen;
 typedef struct { char key[192]; int src; } Ask; /* a request on its way: which entry it is for (the entry may be gone by then) */
@@ -58,85 +60,38 @@ static void comment(Reviews *r, const char *from, const char *user, const char *
   snprintf(c->from, sizeof c->from, "%s", from); snprintf(c->user, sizeof c->user, "%s", user && *user ? user : "\xe2\x80\x94");
   c->score = score < 0 ? 0 : score > 10 ? 10 : score; c->likes = likes; c->replies = replies; c->spoiler = spoiler; c->days = days_ago(created); r->nc++;
 }
-static void trakt_ratings(Reviews *r, const cJSON *j) {
-  float v = (float)js_num(j, "rating", 0); int votes = (int)js_num(j, "votes", 0); if (v <= 0) return;
-  const cJSON *d = js_obj(j, "distribution"); int any = 0;
-  if (d) for (int i = 0; i < 10; i++) { char k[4]; snprintf(k, sizeof k, "%d", i + 1); r->dist[i] = (int)js_num(d, k, 0); any |= r->dist[i] > 0; }
-  r->hasDist = any; char s[12]; snprintf(s, sizeof s, "%d%%", (int)(v * 10 + 0.5f)); tile(r, RK_TRAKT, "Trakt", s); score(r, RK_TRAKT, v, votes, "Trakt");
-}
-static void trakt_comments(Reviews *r, const cJSON *j) {
-  const cJSON *c; cJSON_ArrayForEach(c, j) { const cJSON *u = js_obj(c, "user"); const char *nm = js_str(u, "username", js_str(u, "name", ""));
-    comment(r, "Trakt", nm, js_str(c, "comment", ""), (int)js_num(js_obj(c, "user_stats"), "rating", 0), (int)js_num(c, "likes", 0), (int)js_num(c, "replies", 0), js_bool(c, "spoiler", 0), js_str(c, "created_at", NULL)); }
-}
-static void tmdb_vote(Reviews *r, const cJSON *j) {
-  { const char *ov = js_str(j, "overview", ""), *pp = js_str(j, "poster_path", ""); /* a season's own words and poster (its answer carries them) */
-    if (*ov) snprintf(r->overview, sizeof r->overview, "%s", ov); if (*pp == '/' && strlen(pp) < 100) snprintf(r->poster, sizeof r->poster, "https://image.tmdb.org/t/p/w342%s", pp); }
-  float v = (float)js_num(j, "vote_average", 0); if (v <= 0) return; char s[12]; snprintf(s, sizeof s, "%.1f", v); tile(r, RK_TMDB, "TMDB", s); score(r, RK_TMDB, v, (int)js_num(j, "vote_count", 0), "TMDB");
-}
-static void tmdb_reviews(Reviews *r, const cJSON *j) {
-  const cJSON *c; cJSON_ArrayForEach(c, js_arr(j, "results")) { const cJSON *d = js_obj(c, "author_details"); const char *nm = js_str(d, "username", js_str(c, "author", ""));
-    comment(r, "TMDB", nm, js_str(c, "content", ""), (int)(js_num(d, "rating", 0) + 0.5), 0, 0, 0, js_str(c, "created_at", NULL)); }
-}
-/* Wikidata's review scores: Rotten Tomatoes' tomatometer ("85%"), Metacritic's ("78/100") */
-static void wiki(Reviews *r, const cJSON *j) {
-  const cJSON *b; cJSON_ArrayForEach(b, js_arr(js_obj(j, "results"), "bindings")) { const char *by = js_str(js_obj(b, "by"), "value", ""), *v = js_str(js_obj(b, "s"), "value", ""); size_t n = strlen(v);
-    const char *q = strrchr(by, '/'); q = q ? q + 1 : by;
-    if (!strcmp(q, "Q105584") && n && v[n - 1] == '%') tile(r, RK_RT, "Rotten Tomatoes", v);
-    else if (!strcmp(q, "Q150248") && n > 4 && !strcmp(v + n - 4, "/100")) { char s[12]; snprintf(s, sizeof s, "%.*s", (int)(n - 4), v); tile(r, RK_MC, "Metacritic", s); } }
-}
-/* ---- the sources, asked ---- */
-static void on_net(int st, const unsigned char *body, size_t len, void *ud) {
-  Ask *a = ud; Reviews *r = find(a->key); (void)len;
-  { static const char *SN[] = { "details", "wikidata", "trakt ratings", "trakt comments", "tmdb find", "tmdb vote", "tmdb reviews" }; /* (each source's answer in the log: one that never shows says why there) */
-    fprintf(stderr, "[reviews] %s for %s: status %d, %u bytes\n", a->src >= 0 && a->src < 7 ? SN[a->src] : "?", a->key, st, (unsigned)len); }
-  if (r && st != -1) { cJSON *j = st == 200 ? net_json(body) : NULL;
-    if (j) switch (a->src) { case SRC_WIKI: wiki(r, j); break; case SRC_TRATE: trakt_ratings(r, j); break; case SRC_TCOMM: trakt_comments(r, j); break;
-      case SRC_MVOTE: tmdb_vote(r, j); break; case SRC_MREV: tmdb_reviews(r, j); break; default: break; }
-    net_json_free(j); r->pending--; touched(r); }
-  free(a);
-}
-static void ask_tmdb(Reviews *r, int tid) {
-  Who w; who_of(r, &w); char p[160]; int tv = !strcmp(w.type, "series"); Ask *a;
-  if (w.e) snprintf(p, sizeof p, "/tv/%d/season/%d/episode/%d", tid, w.s, w.e); else if (w.s) snprintf(p, sizeof p, "/tv/%d/season/%d?language=%s", tid, w.s, i18n_lang()); /* (in the app's language: its words show) */ else snprintf(p, sizeof p, "/%s/%d", tv ? "tv" : "movie", tid);
-  a = ask_new(r, SRC_MVOTE); sent(r, tmdb_request(p, on_net, a), a);
-  if (!w.s) { snprintf(p, sizeof p, "/%s/%d/reviews", tv ? "tv" : "movie", tid); a = ask_new(r, SRC_MREV); sent(r, tmdb_request(p, on_net, a), a); /* TMDB reviews are the title's */ }
-}
-static void on_find(int st, const unsigned char *body, size_t len, void *ud) {
-  Ask *a = ud; Reviews *r = find(a->key); (void)len;
-  if (r && st != -1) { cJSON *j = st == 200 ? net_json(body) : NULL; r->pending--;
-    const cJSON *mv = cJSON_GetArrayItem(js_arr(j, "movie_results"), 0), *tv = cJSON_GetArrayItem(js_arr(j, "tv_results"), 0); int tid = (int)js_num(tv ? tv : mv, "id", 0);
-    net_json_free(j); if (tid) ask_tmdb(r, tid); touched(r); }
-  free(a);
-}
-static void ask_trakt(Reviews *r) {
-  Who w; who_of(r, &w); char base[160], p[200]; int tv = !strcmp(w.type, "series"); Ask *a;
-  if (w.e) snprintf(base, sizeof base, "/shows/%s/seasons/%d/episodes/%d", w.id, w.s, w.e); else if (w.s) snprintf(base, sizeof base, "/shows/%s/seasons/%d", w.id, w.s); else snprintf(base, sizeof base, "/%s/%s", tv ? "shows" : "movies", w.id);
-  snprintf(p, sizeof p, "%s/ratings", base); a = ask_new(r, SRC_TRATE); sent(r, trakt_request(p, on_net, a), a);
-  snprintf(p, sizeof p, "%s/comments/likes?limit=%d", base, REV_MAXC); a = ask_new(r, SRC_TCOMM); sent(r, trakt_request(p, on_net, a), a);
-}
-static void ask_wiki(Reviews *r) {
-  Who w; who_of(r, &w); char sp[400], enc[1300], url[1500]; static const char *H = "0123456789ABCDEF";
-  snprintf(sp, sizeof sp, "SELECT ?by ?s WHERE { ?f wdt:P345 \"%s\" . ?f p:P444 ?st . ?st ps:P444 ?s . ?st pq:P447 ?by . } LIMIT 12", w.id);
-  size_t o = 0; for (const unsigned char *s = (const unsigned char *)sp; *s && o + 4 < sizeof enc; s++) { if (isalnum(*s) || *s == '-' || *s == '_' || *s == '.' || *s == '~') enc[o++] = (char)*s; else { enc[o++] = '%'; enc[o++] = H[*s >> 4]; enc[o++] = H[*s & 15]; } }
-  enc[o] = 0; snprintf(url, sizeof url, "https://query.wikidata.org/sparql?format=json&query=%s", enc);
-  Ask *a = ask_new(r, SRC_WIKI); sent(r, net_get(url, on_net, a), a);
-}
-/* the title's details: the IMDb rating (an episode's own when its entry carries one), TMDB's id for the TMDB calls */
-static void meta_in(Reviews *r, const cJSON *m) {
+/* the title's details: the IMDb rating (an episode's own when its entry carries one) */
+static void meta_in_imdb(Reviews *r, const cJSON *m) {
   Who w; who_of(r, &w); float ir = 0;
   if (w.e) { char vid[SB_VID]; snprintf(vid, sizeof vid, "%s:%d:%d", w.id, w.s, w.e); const cJSON *v; cJSON_ArrayForEach(v, js_arr(m, "videos")) if (!strcmp(js_str(v, "id", ""), vid)) { ir = (float)js_numstr(v, "rating", js_numstr(v, "imdbRating", 0)); break; } }
   else if (!w.s) ir = (float)js_numstr(m, "imdbRating", 0);
   if (ir > 0) { char s[12]; snprintf(s, sizeof s, "%.1f", ir); tile(r, RK_IMDB, "IMDb", s); score(r, RK_IMDB, ir, 0, "IMDb"); }
-  int tid = (int)js_num(m, "moviedb_id", 0);
-  if (tid) ask_tmdb(r, tid);
-  else if (tmdb_has_key()) { char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id); Ask *a = ask_new(r, SRC_FIND); sent(r, tmdb_request(p, on_find, a), a); }
 }
-static void on_meta(cJSON *m, void *ud) { Ask *a = ud; Reviews *r = find(a->key); if (r) { r->pending--; if (m) meta_in(r, m); touched(r); } free(a); }
+static void on_meta(cJSON *m, void *ud) { Ask *a = ud; Reviews *r = find(a->key); if (r) { r->pending--; if (m) meta_in_imdb(r, m); touched(r); } free(a); }
+static void on_mt_reviews(int st, const unsigned char *body, size_t len, void *ud) {
+  Ask *a = ud; Reviews *r = find(a->key);
+  fprintf(stderr, "[reviews] movietime for %s: status %d, %u bytes\n", a->key, st, (unsigned)len);
+  if (r && st != -1) {
+    if (st == 200 && body && len) {
+      RpPack p; if (reviews_parse_backend((const char *)body, len, &p)) {
+        if (p.trakt) { char s[12]; snprintf(s, sizeof s, "%d%%", (int)(p.rating * 10 + 0.5f)); tile(r, RK_TRAKT, "Trakt", s); score(r, RK_TRAKT, p.rating, p.votes, "Trakt");
+          if (p.hasDist) { memcpy(r->dist, p.dist, sizeof r->dist); r->hasDist = 1; } }
+        for (int i = 0; i < p.nc; i++) comment(r, p.c[i].from, p.c[i].user, p.c[i].text, p.c[i].score, p.c[i].likes, 0, p.c[i].spoiler, p.c[i].date);
+      }
+    }
+    r->pending--; touched(r);
+  }
+  free(a);
+}
 static void start(Reviews *r) {
   Who w; who_of(r, &w); r->asked = 1;
-  if (sb_is_imdb(w.id)) { if (!w.s) ask_wiki(r); ask_trakt(r); }
+  if (sb_is_imdb(w.id) && !w.s && (!strcmp(w.type, "movie") || !strcmp(w.type, "series"))) {
+    char url[256], hdr[80]; snprintf(url, sizeof url, "%s/api/v1/reviews/%s/%s", MT_BASE, w.type, w.id);
+    mt_profile_hdr(hdr, sizeof hdr); Ask *a = ask_new(r, SRC_MT);
+    sent(r, hdr[0] ? net_get_hdr(url, hdr, on_mt_reviews, a) : 0, a);
+  }
   cJSON *m = sb_meta_cached(w.type, w.id);
-  if (m) meta_in(r, m); else { Ask *a = ask_new(r, SRC_META); r->pending++; sb_meta(w.type, w.id, on_meta, a); }
+  if (m) meta_in_imdb(r, m); else { Ask *a = ask_new(r, SRC_META); r->pending++; sb_meta(w.type, w.id, on_meta, a); }
   touched(r);
 }
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode) {

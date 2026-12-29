@@ -34,10 +34,12 @@ static int avKind, avLoaded;
 static char avId[32];
 static char *avData;
 static unsigned avSerial = 1;
-static const struct { const char *id, *lb; int kind; } PRESETS[] = {
-  { "fox", "Fox", 4 }, { "owl", "Owl", 7 }, { "cat", "Cat", 0 }, { "robot", "Robot", 15 },
-  { "dog", "Dog", 1 }, { "bear", "Bear", 2 }, { "rabbit", "Rabbit", 3 }, { "panda", "Panda", 5 },
-  { "frog", "Frog", 6 }, { "penguin", "Penguin", 8 }, { "mouse", "Mouse", 9 }, { "koala", "Koala", 11 }
+/* Preset list: id, label, drawn-face kind (-1 when a picture URL is used), optional URL.
+   A later Origin set drops in here; the picker reads count/id/label/url and does not assume 12 faces. */
+static const struct { const char *id, *lb, *url; int kind; } PRESETS[] = {
+  { "fox", "Fox", "", 4 }, { "owl", "Owl", "", 7 }, { "cat", "Cat", "", 0 }, { "robot", "Robot", "", 15 },
+  { "dog", "Dog", "", 1 }, { "bear", "Bear", "", 2 }, { "rabbit", "Rabbit", "", 3 }, { "panda", "Panda", "", 5 },
+  { "frog", "Frog", "", 6 }, { "penguin", "Penguin", "", 8 }, { "mouse", "Mouse", "", 9 }, { "koala", "Koala", "", 11 }
 };
 #define NPRESET ((int)(sizeof PRESETS / sizeof PRESETS[0]))
 typedef struct { char id[SB_ID], status[16], date[16]; int hide, have; } CinNote;
@@ -102,7 +104,9 @@ int mt_name_ok(const char *in, char *out, size_t cap) {
 int mt_preset_count(void) { return NPRESET; }
 const char *mt_preset_id(int i) { return i >= 0 && i < NPRESET ? PRESETS[i].id : ""; }
 const char *mt_preset_label(int i) { return i >= 0 && i < NPRESET ? PRESETS[i].lb : ""; }
+const char *mt_preset_url(int i) { return i >= 0 && i < NPRESET ? PRESETS[i].url : ""; }
 int mt_preset_kind(const char *id) { if (!id) return -1; for (int i = 0; i < NPRESET; i++) if (!strcmp(PRESETS[i].id, id)) return PRESETS[i].kind; return -1; }
+int mt_preset_known(const char *id) { if (!id || !id[0]) return 0; for (int i = 0; i < NPRESET; i++) if (!strcmp(PRESETS[i].id, id)) return 1; return 0; }
 
 static void av_persist(void) {
   store_set("mtAvatarKind", avKind == MT_AV_PRESET ? "preset" : avKind == MT_AV_IMAGE ? "image" : "");
@@ -116,14 +120,14 @@ static void av_clear(int persist) {
 static void av_load(void) {
   if (avLoaded) return; avLoaded = 1;
   const char *k = store_get("mtAvatarKind", "");
-  if (!strcmp(k, "preset")) { const char *id = store_get("mtAvatarId", ""); if (mt_preset_kind(id) >= 0) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
+  if (!strcmp(k, "preset")) { const char *id = store_get("mtAvatarId", ""); if (id && id[0]) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
   else if (!strcmp(k, "image")) { const char *d = store_get("mtAvatarData", ""); if (d && !strncmp(d, "data:", 5)) { avKind = MT_AV_IMAGE; avData = strdup(d); } }
 }
 static void apply_avatar(const cJSON *av) {
   avLoaded = 1; av_clear(0);
   if (av && !cJSON_IsNull(av) && cJSON_IsObject(av)) {
     const char *kind = js_either(av, "kind", "type", "");
-    if (!strcmp(kind, "preset")) { const char *id = js_str(av, "id", ""); if (mt_preset_kind(id) >= 0) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
+    if (!strcmp(kind, "preset")) { const char *id = js_str(av, "id", ""); if (id && id[0]) { avKind = MT_AV_PRESET; copy(avId, sizeof avId, id); } }
     else if (!strcmp(kind, "image")) { const char *d = js_either(av, "data_url", "dataUrl", ""); if (d && !strncmp(d, "data:", 5)) { avKind = MT_AV_IMAGE; avData = strdup(d); } }
   }
   av_persist();
@@ -251,6 +255,7 @@ static void apply_plugins(const cJSON *arr) {
   }
   free(ord); free(ps);
   store_set_node("addons", out);
+  { extern void sb_meta_system_sync(void) __attribute__((weak)); if (sb_meta_system_sync) sb_meta_system_sync(); }
 }
 
 static void lib_put_hist(const cJSON *h) {
@@ -306,6 +311,10 @@ int mt_apply_bootstrap(const cJSON *j) {
   apply_settings(js_obj(j, "settings"));
   apply_plugins(js_arr(j, "plugins"));
   apply_history(js_arr(j, "history"));
+  { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) {
+      extern void ratings_pref_apply(const char *) __attribute__((weak));
+      if (ratings_pref_apply) ratings_pref_apply(csv); else store_set("ratingSources", csv); } }
+  { extern void sb_meta_system_sync(void) __attribute__((weak)); if (sb_meta_system_sync) sb_meta_system_sync(); }
   store_flush();
   boards_changed();
   return 1;
@@ -389,10 +398,11 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
 void mt_connect(const char *id, MtCb cb, void *ud) {
   char n[32]; if (!mt_norm_id(id, n, sizeof n)) { if (cb) cb(0, "Enter a profile ID", ud); return; }
   copy(profileId, sizeof profileId, n);
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/bootstrap", n);
+  char url[256], hdr[80]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/bootstrap", n);
+  snprintf(hdr, sizeof hdr, "X-MovieTime-Profile: %s", n);
   MtCb *box = malloc(2 * sizeof(void *)); if (!box) { if (cb) cb(0, "No memory", ud); return; }
   box[0] = cb; box[1] = (MtCb)ud;
-  net_get(url, on_boot, box);
+  net_get_hdr(url, hdr, on_boot, box);
 }
 void mt_bootstrap(MtCb cb, void *ud) {
   if (!mt_connected()) { if (cb) cb(0, "Not connected", ud); return; }
@@ -403,6 +413,7 @@ void mt_disconnect(void) {
   av_clear(0); avLoaded = 1;
   store_remove("userProfileId"); store_remove("mtDisplayName"); store_remove("mtAllowPluginEdits");
   store_remove("mtAvatarKind"); store_remove("mtAvatarId"); store_remove("mtAvatarData");
+  store_remove("ratingSources");
   store_remove("addons"); store_remove("lib"); store_flush();
 }
 
@@ -434,8 +445,9 @@ static void patch_profile(cJSON *o, MtCb cb, void *ud) {
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
   PatchBox *box = malloc(sizeof *box); if (!box) { free(body); if (cb) cb(0, "No memory", ud); return; }
   box->cb = cb; box->ud = ud;
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s", mt_profile_id());
-  net_send("PATCH", url, "Content-Type: application/json", body, body ? strlen(body) : 0, 15000, on_patch, box);
+  char url[256], hdr[120]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s", mt_profile_id());
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("PATCH", url, hdr, body, body ? strlen(body) : 0, 15000, on_patch, box);
   free(body);
 }
 void mt_patch_name(const char *name, MtCb cb, void *ud) {
@@ -443,13 +455,37 @@ void mt_patch_name(const char *name, MtCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "display_name", n); patch_profile(o, cb, ud);
 }
 void mt_patch_avatar_preset(const char *id, MtCb cb, void *ud) {
-  if (mt_preset_kind(id) < 0) { if (cb) cb(0, "Unknown avatar", ud); return; }
+  if (!id || !id[0]) { if (cb) cb(0, "Unknown avatar", ud); return; }
   cJSON *o = cJSON_CreateObject(), *a = cJSON_CreateObject();
   cJSON_AddStringToObject(a, "kind", "preset"); cJSON_AddStringToObject(a, "id", id); cJSON_AddItemToObject(o, "avatar", a);
   patch_profile(o, cb, ud);
 }
 void mt_patch_avatar_clear(MtCb cb, void *ud) {
   cJSON *o = cJSON_CreateObject(); cJSON_AddNullToObject(o, "avatar"); patch_profile(o, cb, ud);
+}
+void mt_profile_hdr(char *out, size_t cap) {
+  if (!out || !cap) return; out[0] = 0;
+  if (mt_connected()) snprintf(out, cap, "X-MovieTime-Profile: %s", mt_profile_id());
+}
+int mt_rating_sources_csv(const cJSON *body, char *out, size_t cap) {
+  if (!out || !cap) return 0; out[0] = 0; if (!body) return 0;
+  const cJSON *pr = js_obj(body, "profile"); if (!pr) pr = body;
+  const cJSON *arr = js_arr(pr, "rating_sources"); if (!arr) arr = js_arr(pr, "ratingSources");
+  if (!arr) { const cJSON *st = js_obj(body, "settings"); if (st) { arr = js_arr(st, "rating_sources"); if (!arr) arr = js_arr(st, "ratingSources"); } }
+  if (!arr) return 0;
+  const cJSON *e; int n = 0;
+  cJSON_ArrayForEach(e, arr) {
+    if (!cJSON_IsString(e) || !e->valuestring || !e->valuestring[0]) continue;
+    size_t u = strlen(out); if (u + strlen(e->valuestring) + 2 >= cap) break;
+    snprintf(out + u, cap - u, "%s%s", n ? "," : "", e->valuestring); n++;
+  }
+  return n > 0;
+}
+void mt_patch_rating_sources(const char *csv, MtCb cb, void *ud) {
+  cJSON *o = cJSON_CreateObject(), *a = cJSON_CreateArray();
+  char buf[200]; snprintf(buf, sizeof buf, "%s", csv ? csv : "");
+  for (char *p = buf; *p; ) { char *c = strchr(p, ','); if (c) *c = 0; if (*p) cJSON_AddItemToArray(a, cJSON_CreateString(p)); if (!c) break; p = c + 1; }
+  cJSON_AddItemToObject(o, "rating_sources", a); patch_profile(o, cb, ud);
 }
 
 int mt_settings_key(const char *key) {
@@ -501,8 +537,9 @@ static void put_settings(void) {
   cJSON_AddBoolToObject(o, "autoplay_next", !strcmp(store_get("enableNextVideo", "true"), "true"));
   cJSON_AddBoolToObject(o, "binge_watching", !strcmp(store_get("bingeWatch", "true"), "true"));
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/settings", mt_profile_id());
-  net_send("PUT", url, "Content-Type: application/json", body, body ? strlen(body) : 0, 15000, NULL, NULL);
+  char url[256], hdr[120]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/settings", mt_profile_id());
+  snprintf(hdr, sizeof hdr, "Content-Type: application/json\nX-MovieTime-Profile: %s", mt_profile_id());
+  net_send("PUT", url, hdr, body, body ? strlen(body) : 0, 15000, NULL, NULL);
   free(body); settingsDirty = 0;
 }
 
@@ -554,8 +591,9 @@ void mt_history_flush(void) {
   if (telQuality[0]) { cJSON_AddStringToObject(o, "source_quality", telQuality); cJSON_AddStringToObject(o, "sourceQuality", telQuality); }
   cJSON_AddStringToObject(o, "device_platform", MT_PLATFORM); cJSON_AddStringToObject(o, "devicePlatform", MT_PLATFORM);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/history/sync", mt_profile_id());
-  net_post_json(url, body, on_hist, NULL); free(body);
+  char url[256], hdr[80]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/history/sync", mt_profile_id());
+  mt_profile_hdr(hdr, sizeof hdr);
+  net_post_hdr_t(url, body, "application/json", hdr, 15000, on_hist, NULL); free(body);
   histPending = 0;
 }
 
@@ -593,8 +631,9 @@ void mt_subtitle_missing(const char *itemId, const char *videoId, const char *it
   char san[160]; mt_sanitize_source(sourceName, san, sizeof san); if (san[0]) cJSON_AddStringToObject(o, "source_name", san);
   cJSON_AddStringToObject(o, "device_platform", MT_PLATFORM); cJSON_AddStringToObject(o, "devicePlatform", MT_PLATFORM);
   char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/subtitle-missing", mt_profile_id());
-  net_post_json(url, body, NULL, NULL); free(body);
+  char url[256], hdr[80]; snprintf(url, sizeof url, MT_BASE "/api/v1/profiles/%s/subtitle-missing", mt_profile_id());
+  mt_profile_hdr(hdr, sizeof hdr);
+  net_post_hdr_t(url, body, "application/json", hdr, 15000, NULL, NULL); free(body);
 }
 
 static void on_cinema(int st, const unsigned char *b, size_t n, void *ud) {
@@ -606,7 +645,7 @@ static void on_cinema(int st, const unsigned char *b, size_t n, void *ud) {
   free(cinema.items); cinema = next;
   { extern void app_refresh_boards(void) __attribute__((weak)); if (app_refresh_boards) app_refresh_boards(); }
 }
-void mt_cinema_refresh(void) { cinemaAt = 0; net_get(MT_BASE "/api/v1/catalog/in-cinema", on_cinema, NULL); }
+void mt_cinema_refresh(void) { cinemaAt = 0; char hdr[80]; mt_profile_hdr(hdr, sizeof hdr); if (hdr[0]) net_get_hdr(MT_BASE "/api/v1/catalog/in-cinema", hdr, on_cinema, NULL); else net_get(MT_BASE "/api/v1/catalog/in-cinema", on_cinema, NULL); }
 static void on_cinema_one(int st, const unsigned char *b, size_t n, void *ud) {
   (void)n; (void)ud; looking = 0;
   if (st == 404) { mt_cinema_mark_missing(lookId); return; }
@@ -619,8 +658,9 @@ void mt_cinema_lookup(const char *id) {
   CinNote *s = cin_slot(id, 0); if (s && (s->have || s->hide)) return;
   if (looking && !strcmp(lookId, id)) return;
   copy(lookId, sizeof lookId, id); looking = 1;
-  char url[256]; snprintf(url, sizeof url, MT_BASE "/api/v1/catalog/in-cinema/%s", id);
-  net_get(url, on_cinema_one, NULL);
+  char url[256], hdr[80]; snprintf(url, sizeof url, MT_BASE "/api/v1/catalog/in-cinema/%s", id);
+  mt_profile_hdr(hdr, sizeof hdr);
+  if (hdr[0]) net_get_hdr(url, hdr, on_cinema_one, NULL); else net_get(url, on_cinema_one, NULL);
 }
 int mt_cinema_items(ItemList *out) {
   memset(out, 0, sizeof *out);

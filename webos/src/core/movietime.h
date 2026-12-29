@@ -26,11 +26,16 @@ unsigned mt_avatar_serial(void);
 int  mt_preset_count(void);
 const char *mt_preset_id(int i);
 const char *mt_preset_label(int i);                    /* English key: Fox, Owl, … */
-int  mt_preset_kind(const char *id);                   /* face kind, or -1 */
+const char *mt_preset_url(int i);                      /* optional picture; empty while the drawn face is used */
+int  mt_preset_kind(const char *id);                   /* face kind, or -1 when the id is unknown */
+int  mt_preset_known(const char *id);                  /* 1 when the id is in the current preset list */
 int  mt_apply_public_profile(const cJSON *j);           /* PATCH 200: display_name, avatar */
 void mt_patch_name(const char *name, MtCb cb, void *ud);
 void mt_patch_avatar_preset(const char *id, MtCb cb, void *ud);
 void mt_patch_avatar_clear(MtCb cb, void *ud);
+void mt_patch_rating_sources(const char *csv, MtCb cb, void *ud);
+int  mt_rating_sources_csv(const cJSON *body, char *out, size_t cap);
+void mt_profile_hdr(char *out, size_t cap);
 
 void mt_connect(const char *id, MtCb cb, void *ud);     /* bootstrap, apply, remember the id */
 void mt_bootstrap(MtCb cb, void *ud);                   /* refresh from the stored id */

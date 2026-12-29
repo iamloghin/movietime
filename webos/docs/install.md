@@ -12,7 +12,7 @@ The Homebrew Channel is installed on TVs set up with the [webOS Homebrew](https:
 3. **Install it**, then open MovieTime and connect with your profile ID.
 
 ## With a computer (Developer Mode)
-**You need:** a computer on the same network as the TV, and `tv.movietime.app_1.2.1_arm.ipk`.
+**You need:** a computer on the same network as the TV, and `tv.movietime.app_1.2.2_arm.ipk`.
 
 1. **On the TV, open the LG Content Store**, search for **Developer Mode**, and install it.
 2. **Open Developer Mode** and sign in with an LG developer account. It is free: you can make one on the [webOS TV developer site](https://webostv.developer.lge.com/).
