@@ -28,7 +28,7 @@
 #endif
 
 #ifndef MOVIETIME_RELEASE
-#define MOVIETIME_RELEASE "v2026.12.29-3"
+#define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
 #define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 typedef struct { char ver[32], url[512], html[512], sha[72]; char notes[5][256]; int nnotes; } Rel;

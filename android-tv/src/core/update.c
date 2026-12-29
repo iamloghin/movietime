@@ -28,7 +28,7 @@
 #endif
 
 #ifndef MOVIETIME_RELEASE
-#define MOVIETIME_RELEASE "v2026.12.29-3" /* embedded at build time: vYYYY.MM.DD-N */
+#define MOVIETIME_RELEASE "v2026.12.30-1" /* embedded at build time: vYYYY.MM.DD-N */
 #endif
 #define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_APK "movietime-androidtv.apk"

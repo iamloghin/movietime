@@ -38,7 +38,7 @@
 #define SB_PKG_PREFIX SB_APP_ID "_" /* a release file's name before its version (tools/build.sh may set another per target) */
 #endif
 #ifndef MOVIETIME_RELEASE
-#define MOVIETIME_RELEASE "v2026.12.29-3"
+#define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
 #define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
 #define UPD_MT "https://api.github.com/repos/iamloghin/movietime/releases/latest"

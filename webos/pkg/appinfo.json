@@ -1,6 +1,6 @@
 {
   "id": "tv.movietime.app",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "vendor": "MovieTime",
   "type": "native",
   "main": "stremioorigin",

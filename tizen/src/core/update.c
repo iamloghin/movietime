@@ -41,7 +41,7 @@
 #define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
 #ifndef MOVIETIME_RELEASE
-#define MOVIETIME_RELEASE "v2026.12.29-3"
+#define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
 typedef struct { char ver[32], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {

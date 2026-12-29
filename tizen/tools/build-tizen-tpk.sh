@@ -25,7 +25,7 @@ APPID="${APPID:-MovTime01.MovieTime}"
 TFLAGS="${SB_NETLOG:+-DSB_TPK_NETLOG=\"$SB_NETLOG\"} ${SB_RELEASE:+-DSB_RELEASE=1} -DSB_REPO=\"tizen\" -DSB_PKG_PREFIX=\"stremio-origin-tizen-\" -DSB_PKG_SUFFIX=\".tpk\" -DSB_TPK=1 -DSB_TIZEN=1 -DSTBI_NO_THREAD_LOCALS -DSTBI_NO_THREAD_LOCAL -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 -I$ROOT/build/tizen/deps/include -idirafter $SDK/usr/include" # (SDL and zlib: our own builds, linked in; tools/build-tizen-deps.sh. SB_RELEASE=1: a build for people, development switches such as the launch params devPlay left out)
 CFLAGS="$OPT -std=c11 -DSB_APP_ID=\"$APPID\" -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers $TFLAGS -I$ROOT/src -I$TP/freetype/include -I$TP/harfbuzz/src -I$TP/fribidi/lib -I$TP/config/fribidi -I$TP/cjson -I$TP/stb -I$TP/qrcodegen -I$TP/webp -I$TP/crypto -I$TP/libass -include $ROOT/src/platform/tizen/host_bridge.h"
 CFLAGS="$CFLAGS ${SB_EXTRA_CFLAGS:-}" # (as tools/build.sh: e.g. -DSB_SUMMARIES=1, device reports on)
-CFLAGS="$CFLAGS -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.29-3}\""
+CFLAGS="$CFLAGS -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.30-1}\""
 
 "$ROOT/tools/build-tizen-deps.sh" # SDL and zlib for the TV, built once
 
