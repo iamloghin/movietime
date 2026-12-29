@@ -2,12 +2,22 @@
 
 MovieTime is a private fork of Stremio Origin for Android Phone, Android TV, Samsung Tizen, and LG webOS, with a self-hosted sync backend.
 
+## Platforms
+
+| Folder | Platform | Package ID |
+| --- | --- | --- |
+| [android-phone/](android-phone/) | Android Phone | `app.movietime.phone` |
+| [android-tv/](android-tv/) | Android TV | `app.movietime.tv` |
+| [tizen/](tizen/) | Samsung Tizen | `MovTime01.MovieTime` |
+| [webos/](webos/) | LG webOS | `tv.movietime.app` |
+| [backend/](backend/) | Sync backend and admin dashboard | — |
+
 ## Folder map
 
 ```
 backend/        Next.js sync backend and admin dashboard
 android-phone/  Android Phone app
-android-tv/     Android TV app (placeholder)
+android-tv/     Android TV app
 tizen/          Samsung TV app
 webos/          LG TV app
 ```
