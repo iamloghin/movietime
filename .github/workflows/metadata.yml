@@ -1,0 +1,52 @@
+name: Compare published and candidate packages
+on:
+  push:
+    branches: [ci/verify-movietime-packages]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Read release metadata and packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view --json tagName,isPrerelease
+          gh release view v2026.12.29-3 --json tagName,assets --jq '.assets[]|[.name,.size]|@tsv'
+          gh release download v2026.12.29-3 -p '*.apk' -p '*.tpk' -p '*.ipk' -D stable
+          python3 ci/metadata.py
+      - name: Verify all builds completed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in {1..40}; do
+            state=$(gh api repos/iamloghin/movietime/actions/runs/52634091393 --jq '.conclusion // .status')
+            if [[ $state = success ]]; then exit 0; fi
+            if [[ $state = failure ]]; then exit 1; fi
+            sleep 15
+          done
+          exit 1
+      - uses: actions/download-artifact@v6
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52634091393
+          path: candidate
+          merge-multiple: true
+      - name: Inspect public certificates and versions without installing packages
+        run: |
+          python3 ci/metadata.py
+          cd candidate
+          for f in movietime-android-test.apk movietime-androidtv-test.apk movietime-tizen-test.tpk movietime-webos-test.ipk; do test -s "$f"; done
+          sha256sum *.apk *.tpk *.ipk >SHA256SUMS
+          cat SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v6
+        with:
+          name: MovieTime-3d0e871-candidate
+          path: candidate/*
+          retention-days: 14
