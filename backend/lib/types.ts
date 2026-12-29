@@ -15,6 +15,7 @@ export type Profile = {
   /** Opaque per-profile token used in the torbox-fallback addon URL (not the API key). */
   torbox_library_enabled?: boolean;
   /** Admin opt-in only. Rotated on save, never included in public profile data. */
+  torbox_sessions?: Array<{ hash: string; until: number }>;
   torbox_redirect_secret?: string | null;
   torbox_addon_token?: string | null;
   /** Refract auto-sync toggle. Undefined/null = default (on when a Refract key is saved). */

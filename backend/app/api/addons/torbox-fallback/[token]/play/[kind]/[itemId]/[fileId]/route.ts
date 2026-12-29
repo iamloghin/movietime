@@ -1,7 +1,7 @@
-import { allowedDelivery, redeemPlayback } from "@/lib/torbox-permit";
+import { activatePlayback, allowedDelivery, redeemPlayback, sessionActive } from "@/lib/torbox-permit";
 import { libraryVideos } from "@/lib/torbox-library";
 import { listAllTorboxItems } from "@/lib/torbox-fallback";
-import { readDb } from "@/lib/db";
+import { readDb, updateDb } from "@/lib/db";
 import {
   addonCorsHeaders,
   addonJson,
@@ -46,6 +46,11 @@ async function handle(req: Request, ctx: { params: Promise<{ token: string; kind
     const destination = await requestTorboxLink(kind,apiKey,item,file,clientIp(req),"discover");
     if (!destination || !allowedDelivery(destination,apiKey))
       return new Response(null,{status:502,headers:{"Cache-Control":"private, no-store"}});
+    // A HEAD probe cannot convert an unused startup permit into a session.
+    if (req.method==="GET" && !sessionActive(profile,token)) {
+      const started=await updateDb(current=>activatePlayback(current,token,id,req));
+      if (!started) return new Response(null,{status:404,headers:{"Cache-Control":"private, no-store"}});
+    }
     return new Response(null,{status:302,headers:{
       Location:new URL(destination).href,"Cache-Control":"private, no-store",
       "Referrer-Policy":"no-referrer","X-Content-Type-Options":"nosniff",

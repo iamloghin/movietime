@@ -38,7 +38,7 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   assert.equal(links,0);
 
 
-  const {GET}=await import("../app/api/addons/torbox-fallback/[token]/play/[kind]/[itemId]/[fileId]/route");
+  const {GET,HEAD}=await import("../app/api/addons/torbox-fallback/[token]/play/[kind]/[itemId]/[fileId]/route");
   const legacy=(selected=token)=>GET(new Request("https://example.invalid/"),{params:Promise.resolve({
     token:selected,kind:"torrent",itemId:"9",fileId:"0"
   })});
@@ -70,6 +70,17 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
   assert.equal((await post({play:"torrent:9:0"},"TEST",permit)).status,401);
   assert.equal((await post({play:"torrent:9:99"})).status,404);
   assert.equal(links,2);
+  const {readDb}=await import("../lib/db");
+  const {issuePlayback}=await import("../lib/torbox-permit");
+  const initial=await readDb();
+  const start=(Number(permit.split(".")[2])-120)*1000;
+  const timed=(method:string,credential:string)=> (method==="HEAD"?HEAD:GET)(
+    new Request(ticket,{method,headers:{Range:"bytes=123456-"}}),
+    {params:Promise.resolve({token:credential,kind:"torrent",itemId:"9",fileId:"0"})});
+  const unused=issuePlayback(initial,initial.profiles[0],"torrent:9:0",new Request(ticket),start+1000)!.split("/")[5];
+  const clock=t.mock.method(Date,"now",()=>start+10000);
+  assert.equal((await timed("HEAD",unused)).status,302);
+  assert.equal((await readDb()).profiles[0].torbox_sessions?.length ?? 0,0);
   const response=await follow();
   assert.equal(response.status,302);
   assert.ok(response.headers.get("location")?.startsWith("https://fixture.tb-cdn.io/clip?"));
@@ -82,6 +93,22 @@ test("Trusted Discover: scoped redirect and unchanged legacy fallback", async t 
     assert.equal(u.searchParams.get("file_id"),"0");
   }
   assert.equal(requests.at(-1)?.[1].redirect,"manual");
+  const state=(await readDb()).profiles[0].torbox_sessions!;
+  assert.equal(state.length,1);
+  assert.deepEqual(Object.keys(state[0]).sort(),["hash","until"]);
+  assert.equal(state[0].until,start+18000000);
+  for(const elapsed of [122000,3600000,14400000,17999000]){
+    clock.mock.mockImplementation(()=>start+elapsed);
+    assert.equal((await timed("GET",unused)).status,404);
+    assert.equal((await timed("HEAD",permit)).status,302);
+    assert.equal((await timed("GET",permit)).status,302);
+    assert.equal((await follow("7")).status,404);
+    assert.equal((await follow("0","torrent","9",permit,"192.0.2.1")).status,404);
+    assert.deepEqual((await readDb()).profiles[0].torbox_sessions,state);
+  }
+  clock.mock.mockImplementation(()=>start+18000000);
+  assert.equal((await timed("GET",permit)).status,404);
+  clock.mock.restore();
   for(const target of ["http://fixture.tb-cdn.io/file","https://api.torbox.app/file","https://fixture.tb-cdn.io.example.invalid/file",
     "https://fixture.tb-cdn.io:8443/file","https://user@fixture.tb-cdn.io/file","https://fixture.tb-cdn.io/file?x=test-only"]) {
     answer=()=>new Response(null,{status:307,headers:{location:target}});
