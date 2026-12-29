@@ -10,7 +10,7 @@
 #include "ui/img.h"
 #include "ui/icon.h"
 #include "ui/widgets.h"
-#include "core/cinema.h"
+#include "core/ratings.h"
 #include "core/anim.h"
 #include "core/subpref.h"
 #include "core/json.h"
@@ -50,13 +50,54 @@ void ph_leave(const Item *it, int scope, int act) { int f = 0; for (int i = 0; i
 static float leave_k(const Item *it, int scope) { for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].scope == scope && !strcmp(LV[i].id, it->id)) { float k = (float)((app_now() - LV[i].at) / leave_s()); k = k < 0 ? 0 : k > 1 ? 1 : k; return k * k * (3 - 2 * k); } return 0; }
 void ph_leave_tick(void) { extern void ph_leave_done(const Item *it, int act); for (int i = 0; i < 8; i++) if (LV[i].id[0] && LV[i].act && app_now() - LV[i].at >= leave_s()) { int a = LV[i].act; LV[i].act = 0; ph_leave_done(&LV[i].it, a); }
   for (int i = 0; i < 8; i++) if (LV[i].id[0] && app_now() - LV[i].at > 1.5) LV[i].id[0] = 0; } /* (kept a moment after: the list rebuilt without it, no jump back) */
+static float rt_mark(const char *src, float x, float cy, float h) {
+  float y = cy - h / 2;
+  if (!strcmp(src, "imdb")) { float w = h * 1.55f; gfx_rrect(x, y, w, h, 3, RGB(0xf5, 0xc5, 0x18)); text_draw("IMDb", x + w / 2, cy - text_line_height((int)(h * 0.72f)) / 2.0f, (int)(h * 0.62f), 900, RGB(0, 0, 0), -0.4f, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "tomatoes") || !strcmp(src, "tomatoesAudience")) { gfx_circle(x + h / 2, cy + 0.5f, h * 0.46f, !strcmp(src, "tomatoes") ? RGB(0xfa, 0x32, 0x0a) : RGB(0xf5, 0xc5, 0x18)); return h; }
+  if (!strcmp(src, "metacritic") || !strcmp(src, "metacriticUser")) { gfx_rrect(x, y, h, h, 3, !strcmp(src, "metacritic") ? RGB(0x66, 0xcc, 0x33) : RGB(0x2a, 0x2a, 0x2a)); text_draw("M", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.7f), 900, !strcmp(src, "metacritic") ? RGB(0, 0, 0) : RGB(0xff, 0xcc, 0x34), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "letterboxd")) { gfx_circle(x + h * 0.28f, cy, h * 0.22f, RGB(0xff, 0x80, 0x00)); gfx_circle(x + h * 0.55f, cy, h * 0.22f, RGB(0x00, 0xe0, 0x54)); gfx_circle(x + h * 0.82f, cy, h * 0.22f, RGB(0x40, 0xbc, 0xf4)); return h; }
+  if (!strcmp(src, "tmdb")) { float w = h * 1.7f; gfx_rrect(x, y, w, h, h / 2, RGB(0x01, 0xb4, 0xe4)); text_draw("TM", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.58f), 900, RGB(0x0d, 0x25, 0x3f), 0, 0, ALIGN_CENTER); return w; }
+  if (!strcmp(src, "trakt")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xed, 0x1c, 0x24)); return h; }
+  if (!strcmp(src, "rogerebert")) { gfx_circle(x + h / 2, cy, h * 0.46f, RGB(0xc4, 0xa3, 0x5a)); text_draw("E", x + h / 2, cy - text_line_height((int)(h * 0.7f)) / 2.0f, (int)(h * 0.66f), 800, RGB(20, 16, 10), 0, 0, ALIGN_CENTER); return h; }
+  if (!strcmp(src, "myanimelist")) { float w = h * 1.45f; gfx_rrect(x, y, w, h, 3, RGB(0x2e, 0x51, 0xa2)); text_draw("MAL", x + w / 2, cy - text_line_height((int)(h * 0.62f)) / 2.0f, (int)(h * 0.52f), 800, WHITE_A(255), 0, 0, ALIGN_CENTER); return w; }
+  gfx_circle(x + h / 2, cy, h * 0.4f, ACC2); return h;
+}
+/* Native ratings on a poster. Hidden when none of the chosen sources have a score. Returns the bar height. */
+static float ratings_bar(const Item *it, float x, float y, float w, float h) {
+  if (!it || !sb_is_imdb(it->id)) return 0;
+  ratings_want(it->id);
+  const RtItem *R = ratings_get(it->id);
+  if (!R) return 0;
+  const RtScore *show[4]; int n = 0;
+  int maxN = w < 170 ? 2 : w < 230 ? 3 : 4;
+  for (int i = 0; i < ratings_pref_count() && n < maxN; i++) {
+    const RtScore *s = ratings_score(R, ratings_pref_at(i));
+    if (s) show[n++] = s;
+  }
+  if (!n) return 0;
+  float bh = w < 180 ? 26 : 30, by = y + h - bh;
+  gfx_rrect_v(x, by - 10, w, bh + 10, 0, BLACK_A(0), BLACK_A(210));
+  gfx_rect(x, by, w, bh, RGBA(10, 12, 16, 200));
+  float slot = w / n, mh = bh - 10;
+  for (int i = 0; i < n; i++) {
+    char val[12]; ratings_format(show[i], val, sizeof val);
+    float cx = x + slot * i + 6;
+    float used = rt_mark(show[i]->source, cx, by + bh / 2, mh);
+    int fs = w < 180 ? 13 : 15;
+    text_draw(val, cx + used + 4, by + bh / 2 - text_line_height(fs) / 2.0f, fs, 800, WHITE_A(245), 0, slot - used - 10, ALIGN_START);
+  }
+  gfx_rect(x, by, w, 2, col_alpha(ACC, 0.85f));
+  return bh;
+}
+static int cinemaPillRow; /* the Cinema pill belongs to the În cinema row alone, not to every card of a title that is in cinemas */
 void card_at(const Item *it, float x, float y, float w, float h, int wide, int label, unsigned long long key, int pressed) {
   if (x > SB_W || x + w < 0 || y > SB_H || y + h < 0) return;
   int coll = !strcmp(it->type, "collection"); float hold = pressed && !coll ? app_hold_progress() : 0, r = wide ? 12 : 14; if (!pressed && press_k(x, y, w, h) > 0.2f) pressed = 1; /* (a collection: no hold's glow, it has no menu) */
   if (coll && pressed) x += app_card_shake_dx(); /* (held anyway: a short soft shake) */
   lift_begin_z(key, pressed, hold, x, y, w, h, r, 0.04f);
   card_draw_wh(it, x, y, w, h, wide, label, 1);
-  if (!strcmp(it->type, "movie") && cinema_in_cinemas(it->id)) { const char *lb = T("Cinema"); float pw = text_width(lb, 16, 800, 0) + 16; gfx_rrect(x + 10, y + h - (label && !wide ? 78 : 32), pw, 24, 12, RGBA(180, 70, 40, 230)); text_draw(lb, x + 18, y + h - (label && !wide ? 78 : 32) + 3, 16, 800, WHITE_A(255), 0, 0, ALIGN_LEFT); }
+  float bar = !wide ? ratings_bar(it, x, y, w, h) : 0;
+  if (cinemaPillRow && !strcmp(it->type, "movie")) { const char *lb = T("Cinema"); float pw = text_width(lb, 16, 800, 0) + 16; float cy = y + h - (label && !wide ? 78 : 32) - bar; gfx_rrect(x + 10, cy, pw, 24, 12, RGBA(180, 70, 40, 230)); text_draw(lb, x + 18, cy + 3, 16, 800, WHITE_A(255), 0, 0, ALIGN_LEFT); }
   lift_end(key, x, y, w, h, r);
   if (hold > 0) hold_trace_draw(x, y, w, h, r, hold);
 }
@@ -87,12 +128,16 @@ float row_draw(const char *title, const ItemList *l, int wide, float y, Scroll *
   if (y + top + ch < -10 || y > SB_H + 10) { scroll_tick(s); return top + ch + 36; }
   ph_row_name(title, y, F_H2 - 2, top);
   s->max = l->n * (cw + gap) - gap + 2 * PAD - SB_W; scroll_tick(s); ph_drag(0, y + top, SB_W, ch + 8, s, 0);
+  if (s->drag || fabsf(s->vel) > 30) ratings_scroll();
+  { int ahead = (int)(SB_W / (cw + gap)) + 2; float acc0 = 0; for (int i = 0; i < l->n; i++) { float x = PAD + acc0 - s->pos; acc0 += cw + gap; if (x > SB_W + ahead * (cw + gap) || x + cw < -ahead * (cw + gap)) continue; ratings_want(l->items[i].id); } }
   int rtl = app_rtl();
+  cinemaPillRow = rowIdx == -7; /* În cinema */
   float acc = 0; for (int i = 0; i < l->n; i++) { float lk = l->items[i].cw || l->items[i].airAt > 0 ? leave_k(&l->items[i], 2) : 0, x = PAD + acc - s->pos; acc += (cw + gap) * (1 - lk); if (rtl) x = SB_W - x - cw; if (x > SB_W || x + cw < 0) continue;
     if (lk >= 0.999f) continue; if (lk > 0) { float k2 = 1 - 0.25f * lk; gfx_opacity_push(1 - lk); gfx_scale_push(k2, k2, x + cw / 2, y + top + ch / 2); } /* going: smaller and fainter, the next ones closing in */
     int pr = ph_pressed(x, y + top, cw, ch) || (focusedIdx == i && app_hold_progress() > 0);
     card_at(&l->items[i], x, y + top, cw, ch, wide, wide, lift_key(l, i), pr);
     if (lk > 0) { gfx_scale_pop(); gfx_opacity_pop(); } else hit_add(x, y + top, cw, ch, focus, NULL, rowIdx, i); }
+  cinemaPillRow = 0;
   return top + ch + 36;
 }
 
@@ -101,6 +146,7 @@ float poster_grid(const ItemList *l, float y, HitFn focus, int tag, int focusedI
   float shift = 0; int lib = SCR == SCR_LIB; for (int i = 0; i < l->n; i++) { float lk = lib ? leave_k(&l->items[i], 1) : 0, f = i - shift; shift += lk; /* (a card going: the ones after slide back a place, along the grid) */
     int c0 = (int)floorf(f); float fr = f - c0; float x0 = PAD + (c0 % cols) * (w + gap), y0 = y + (c0 / cols) * (h + gap), x1 = PAD + ((c0 + 1) % cols) * (w + gap), y1 = y + ((c0 + 1) / cols) * (h + gap);
     float x = x0 + (x1 - x0) * fr, yy = y0 + (y1 - y0) * fr;
+    if (yy + h > -SB_H && yy < SB_H * 2) ratings_want(l->items[i].id); /* on screen and one screen ahead */
     if (yy + h < 0 || yy > SB_H || lk >= 0.999f) continue;
     if (lk > 0) { float k2 = 1 - 0.25f * lk; gfx_opacity_push(1 - lk); gfx_scale_push(k2, k2, x + w / 2, yy + h / 2); }
     int pr = ph_pressed(x, yy, w, h) || (focusedIdx == i && app_hold_progress() > 0);

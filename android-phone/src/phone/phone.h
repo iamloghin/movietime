@@ -12,7 +12,7 @@
 #include "core/stremio.h"
 #include "ui/gfx.h"
 
-extern float INS_T, INS_B, INS_L, phDt;  /* the status bar, the gesture bar and the left cutout, in units; this frame's step */
+extern float INS_T, INS_B, INS_L, INS_R, phDt;  /* the status bar, the gesture bar and the cutouts, in units; this frame's step */
 extern float phMiniH; /* the cast mini player's room over the bar (0 when none) */
 #define BAR_H (124.0f + phMiniH)   /* the floating bar and its margin, above INS_B (and the cast mini player's room when it is there) */
 #define PAD 28.0f

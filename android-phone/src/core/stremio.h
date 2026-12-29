@@ -54,7 +54,8 @@ cJSON *sb_addons(void);                /* the installed addon list (array), incl
 int  sb_addon_on(const cJSON *addon);  /* not switched off on this TV ("adOn_<key>") */
 unsigned sb_addons_sig(void);                /* the addons on now for the profile in use, as one number (a switch: the rows that depend on them made again) */
 void sb_addon_key(const cJSON *addon, char *out, size_t cap);  /* its manifest id, or its URL */
-int  sb_addon_protected(const cJSON *addon);   /* Stremio's own (Cinemeta): not removed */
+int  sb_addon_protected(const cJSON *addon);   /* Stremio's own (Cinemeta) and MovieTime Meta: not removed */
+void sb_meta_system_sync(void);               /* MovieTime Meta for the active profile: installed, first, and kept */
 void sb_addon_remove(int i, void (*cb)(int ok, void *ud), void *ud);           /* from the account's list (kept at once, sent after) */
 void sb_addon_move(int i, int to, void (*cb)(int ok, void *ud), void *ud);
 void sb_addon_install(const char *link, void (*cb)(int ok, void *ud), void *ud); /* by its manifest link (https:// or stremio://) */

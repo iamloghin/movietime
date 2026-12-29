@@ -12,3 +12,6 @@ cc -std=c11 -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g \
   "$ROOT/tests/movietime/test_profile.c" "$ROOT/src/core/movietime_json.c" "$ROOT/src/core/movietime_avatar.c" "$ROOT/third_party/cjson/cJSON.c" \
   -lm -lz -o "$ROOT/build/movietime_profile_test"
 "$ROOT/build/movietime_profile_test"
+"$ROOT/tests/ratings/run.sh"
+bash "$ROOT/tests/nosub/run.sh"
+bash "$ROOT/tests/reviews/run.sh"

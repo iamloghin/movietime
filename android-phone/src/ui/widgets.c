@@ -324,6 +324,9 @@ static int card_body(const Item *it, const CardPrep *cp, float x, float y, float
   if (!strcmp(it->id, LIVE_ALL_ID)) { allch_tile(x, y, w, h); return 1; }
   if (!cp) { card_prep(&own, it, wide, NULL); cp = &own; } /* a card without its own: resolved here, as before */
   card_art(cp->art, x, y, w, h, CARD_R, wide, loadArt, &shown);
+  if (shown < 0 && !wide && it->poster[0] && strcmp(cp->art, it->poster)) { /* a clean poster that failed: the addon's own picture */
+    card_art(it->poster, x, y, w, h, CARD_R, wide, loadArt, &shown);
+  }
   gfx_clip_push(x, y, w, h);
   if (shown < 0) { gfx_clip_pop(); card_standin(it, x, y, w, h, CARD_R, wide, 0); gfx_clip_push(x, y, w, h); } /* the art failed: its stand-in, never an empty card */
   int cat = wide && cp->cat; if (cat) wide = 0; /* (#116: a landscape catalog's card: 16:9, otherwise a poster's, its marks and no name over it) */

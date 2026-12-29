@@ -14,6 +14,7 @@
 #include "core/json.h"
 #include "core/i18n.h"
 #include "core/addons.h"
+#include "core/ratings.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,7 +120,8 @@ static unsigned addon_gen(void) {
    addon list. Off, it gives that person no rows, metadata, streams or new episodes */
 void sb_addon_key(const cJSON *a, char *out, size_t cap) { const char *id = js_str(js_obj(a, "manifest"), "id", NULL); copy_str(out, cap, id && *id ? id : js_str(a, "transportUrl", "")); }
 unsigned sb_addons_sig(void) { unsigned h = 2166136261u; cJSON *l = sb_addons(); const cJSON *a; if (l) cJSON_ArrayForEach(a, l) { if (!sb_addon_on(a)) continue; char k[300]; sb_addon_key(a, k, sizeof k); for (const char *p = k; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u; h = (h ^ 0x2c) * 16777619u; } return h; } /* the addons on now (the profile in use's), as one number */
-int sb_addon_on(const cJSON *a) { char k[300], sk[320]; sb_addon_key(a, k, sizeof k); snprintf(sk, sizeof sk, "adOn_%s", k); return strcmp(store_get(sk, "true"), "false") != 0; }
+static int mt_meta_addon(const cJSON *a);
+int sb_addon_on(const cJSON *a) { if (mt_meta_addon(a)) return 1; char k[300], sk[320]; sb_addon_key(a, k, sizeof k); snprintf(sk, sizeof sk, "adOn_%s", k); return strcmp(store_get(sk, "true"), "false") != 0; }
 typedef struct { void (*cb)(int, void *); void *ud; } ChBox;
 /* the last sync's outcome: how many addons came in and went out (by address) */
 static int addAdded, addRemoved;
@@ -152,6 +154,17 @@ extern int mt_plugins_editable(void) __attribute__((weak));
 extern void mt_note_plugins(void) __attribute__((weak));
 extern void mt_note_history(void) __attribute__((weak));
 extern void mt_sync_history_now(void) __attribute__((weak));
+extern const char *mt_profile_id(void) __attribute__((weak));
+extern const char *mt_base_url(void) __attribute__((weak));
+#define MT_META_ID "app.movietime.meta"
+static int mt_id_ok(const char *id) { if (!id || !*id || strlen(id) > 64) return 0; for (const unsigned char *p = (const unsigned char *)id; *p; p++) if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z'))) return 0; return 1; }
+/* the profile's meta addon base, without /manifest.json. The address carries the profile id: logs use sb_host_class only */
+static int mt_meta_base(char *out, size_t cap) {
+  out[0] = 0; if (!mt_profile_id || !mt_base_url || !mt_active || !mt_active()) return 0;
+  const char *id = mt_profile_id(), *base = mt_base_url(); if (!mt_id_ok(id) || !base || !base[0]) return 0;
+  snprintf(out, cap, "%s/addon/%s", base, id); return out[0] != 0;
+}
+static int mt_meta_addon(const cJSON *a) { return !strcmp(js_str(js_obj(a, "manifest"), "id", ""), MT_META_ID); }
 static int mt_addons_locked(void) { return mt_active && mt_active() && mt_plugins_editable && !mt_plugins_editable(); }
 static void addons_send(cJSON *list, void (*cb)(int, void *), void *ud) {
   store_set_node("addons", list); store_flush();
@@ -159,11 +172,49 @@ static void addons_send(cJSON *list, void (*cb)(int, void *), void *ud) {
   const char *ak = sb_auth_key(); if (!ak) { if (cb) cb(1, ud); return; } /* signed out: kept on this device only */
   cJSON *o = cJSON_CreateObject(); cJSON_AddStringToObject(o, "authKey", ak); cJSON_AddItemToObject(o, "addons", cJSON_Duplicate(sb_addons(), 1)); char *body = cJSON_PrintUnformatted(o); cJSON_Delete(o);
   ChBox *x = malloc(sizeof *x); x->cb = cb; x->ud = ud; net_post_json(STREMIO_API "/api/addonCollectionSet", body, on_set, x); free(body); }
-int sb_addon_protected(const cJSON *a) { return js_bool(js_obj(a, "flags"), "protected", 0) || !strcmp(js_str(js_obj(a, "manifest"), "id", ""), "com.linvo.cinemeta"); }
+int sb_addon_protected(const cJSON *a) { return js_bool(js_obj(a, "flags"), "protected", 0) || !strcmp(js_str(js_obj(a, "manifest"), "id", ""), "com.linvo.cinemeta") || mt_meta_addon(a); }
 void sb_addon_remove(int i, void (*cb)(int ok, void *ud), void *ud) {
   if (mt_addons_locked()) { if (cb) cb(0, ud); return; }
   cJSON *cur = sb_addons(); if (!cur || i < 0 || i >= cJSON_GetArraySize(cur)) { if (cb) cb(0, ud); return; }
+  if (sb_addon_protected(cJSON_GetArrayItem(cur, i))) { if (cb) cb(0, ud); return; }
   cJSON *list = cJSON_Duplicate(cur, 1); cJSON_DeleteItemFromArray(list, i); addons_send(list, cb, ud); }
+/* MovieTime Meta is this profile's own title pages. It stays first, named MovieTime Meta, and is not part of the synced plugin list. */
+static cJSON *mt_meta_manifest(void) {
+  cJSON *m = cJSON_CreateObject(); cJSON_AddStringToObject(m, "id", MT_META_ID); cJSON_AddStringToObject(m, "version", "1.0.0");
+  cJSON_AddStringToObject(m, "name", "MovieTime Meta"); cJSON_AddStringToObject(m, "description", "Title details for this profile");
+  cJSON *res = cJSON_AddArrayToObject(m, "resources"); cJSON_AddItemToArray(res, cJSON_CreateString("meta"));
+  cJSON *ty = cJSON_AddArrayToObject(m, "types"); cJSON_AddItemToArray(ty, cJSON_CreateString("movie")); cJSON_AddItemToArray(ty, cJSON_CreateString("series"));
+  cJSON *px = cJSON_AddArrayToObject(m, "idPrefixes"); cJSON_AddItemToArray(px, cJSON_CreateString("tt")); return m;
+}
+static void on_mt_manifest(int st, const unsigned char *b, size_t n, void *ud) {
+  (void)n; (void)ud; if (st != 200) return; cJSON *got = net_json(b); if (!got || strcmp(js_str(got, "id", ""), MT_META_ID)) { net_json_free(got); return; }
+  cJSON *cur = sb_addons(); if (!cur) { net_json_free(got); return; }
+  cJSON *list = cJSON_Duplicate(cur, 1), *ad = cJSON_GetArrayItem(list, 0);
+  if (!ad || !mt_meta_addon(ad)) { cJSON_Delete(list); net_json_free(got); return; }
+  cJSON_ReplaceItemInObjectCaseSensitive(got, "name", cJSON_CreateString("MovieTime Meta"));
+  cJSON_DeleteItemFromObjectCaseSensitive(ad, "manifest"); cJSON_AddItemToObject(ad, "manifest", got);
+  store_set_node("addons", list); store_flush(); adGenOk = 0;
+}
+void sb_meta_system_sync(void) {
+  char base[SB_ADDON_BASE], url[SB_ADDON_BASE + 16]; int want = mt_meta_base(base, sizeof base);
+  if (want) snprintf(url, sizeof url, "%s/manifest.json", base);
+  cJSON *cur = sb_addons(); cJSON *list = cJSON_CreateArray(); int changed = 0, had = 0;
+  if (want) {
+    cJSON *first = cur ? cJSON_GetArrayItem(cur, 0) : NULL;
+    if (!first || !mt_meta_addon(first) || strcmp(js_str(first, "transportUrl", ""), url) || strcmp(js_str(js_obj(first, "manifest"), "name", ""), "MovieTime Meta")) changed = 1;
+    cJSON *e = cJSON_CreateObject(); cJSON_AddStringToObject(e, "transportUrl", url); cJSON_AddStringToObject(e, "transportName", "MovieTime Meta");
+    cJSON *flags = cJSON_AddObjectToObject(e, "flags"); cJSON_AddBoolToObject(flags, "protected", 1);
+    cJSON_AddItemToObject(e, "manifest", first && mt_meta_addon(first) && js_obj(first, "manifest") ? cJSON_Duplicate(js_obj(first, "manifest"), 1) : mt_meta_manifest());
+    cJSON_ReplaceItemInObjectCaseSensitive(cJSON_GetObjectItemCaseSensitive(e, "manifest"), "name", cJSON_CreateString("MovieTime Meta"));
+    cJSON_AddItemToArray(list, e);
+  }
+  const cJSON *ad; if (cur) cJSON_ArrayForEach(ad, cur) { if (mt_meta_addon(ad)) { had = 1; continue; } cJSON_AddItemToArray(list, cJSON_Duplicate(ad, 1)); }
+  if (!want && had) changed = 1;
+  if (!want && !had) { cJSON_Delete(list); return; }
+  if (changed) { store_set_node("addons", list); store_flush(); adGenOk = 0; }
+  else cJSON_Delete(list);
+  if (want) net_get(url, on_mt_manifest, NULL);
+}
 void sb_addon_move(int i, int to, void (*cb)(int ok, void *ud), void *ud) {
   if (mt_addons_locked()) { if (cb) cb(0, ud); return; }
   cJSON *cur = sb_addons(); int n = cur ? cJSON_GetArraySize(cur) : 0; if (i < 0 || i >= n || to < 0 || to >= n || i == to) { if (cb) cb(0, ud); return; }
@@ -484,7 +535,9 @@ int sb_search_defs(const char *q, CatalogDef *out, int max) {
 
 /* ---- pictures ------------------------------------------------------------------------------ */
 const char *sb_poster_of(const Item *it, char *buf, size_t cap) { if (getenv("SB_POSTER_FAIL")) { snprintf(buf, cap, "https://invalid.invalid/poster/%s.jpg", it->id); return buf; } /* (development: every poster fails, to see the stand-ins) */
-  if (it->poster[0]) { copy_str(buf, cap, it->poster);
+  if (it->poster[0]) {
+    if (ratings_rated_poster(it->poster) && sb_is_imdb(it->id)) { snprintf(buf, cap, "https://images.metahub.space/poster/small/%s/img", it->id); return buf; }
+    copy_str(buf, cap, it->poster);
     if (find_in(buf, "images.metahub.space/poster/")) { replace_in(buf, cap, "/poster/small/", "/poster/medium/"); replace_in(buf, cap, "/poster/large/", "/poster/medium/"); /* small is WebP; medium is JPEG */ }
     else if (find_in(buf, "image.tmdb.org/t/p/")) { const char *k[] = { "/t/p/w500/", "/t/p/w780/", "/t/p/w1280/", "/t/p/original/" }; for (int i = 0; i < 4; i++) replace_in(buf, cap, k[i], "/t/p/w342/"); }
     return buf; }
@@ -545,11 +598,11 @@ static void meta_ck(char *out, size_t cap, const char *key) { snprintf(out, cap,
    worker took it, not from the queue). An addon that answers in time keeps its page as it was. Each request still
    out holds a reference (refs); the last one out ends it. */
 typedef struct { char type[16], id[SB_ID], key[SB_ID + 32]; void (*cb)(cJSON *, void *); void *ud; int fresh; char bases[META_BASES][SB_ADDON_BASE], qs[META_BASES][SB_ADDON_Q]; int nb, bi; /* qs: each one's query (#107) */
-  int refs, won, rescued, askedCine, hasCine, addonGot; unsigned cur; char *cineBody; size_t cineLen; Uint32 at; char who[24]; } MetaReq; /* (at, who: the addon asked now and since when, its kind only: the log line) */
+  int refs, won, rescued, askedCine, hasCine, addonGot, mtWait; unsigned cur; char *cineBody; size_t cineLen; Uint32 at; char who[24]; } MetaReq; /* (at, who: the addon asked now and since when, its kind only: the log line) mtWait: MovieTime Meta is still being asked, so Cinemeta waits for an error */
 static MetaReq *metaWatch[16]; /* the ones whose addon request is out: sb_meta_tick looks at how long */
 static void watch_set(MetaReq *r, int on) { int f = -1; for (int i = 0; i < 16; i++) { if (metaWatch[i] == r) { if (!on) metaWatch[i] = NULL; return; } if (!metaWatch[i] && f < 0) f = i; } if (on && f >= 0) metaWatch[f] = r; }
 static int meta_imdb_ok(const char *id) { size_t n = strlen(id); if (n < 3 || n > 20 || id[0] != 't' || id[1] != 't') return 0; for (size_t i = 2; i < n; i++) if (id[i] < '0' || id[i] > '9') return 0; return 1; }
-static int meta_can_rescue(const MetaReq *r) { return !r->rescued && !r->won && !r->fresh && !r->askedCine && r->hasCine && (!strcmp(r->type, "movie") || !strcmp(r->type, "series")) && meta_imdb_ok(r->id); }
+static int meta_can_rescue(const MetaReq *r) { return !r->mtWait && !r->rescued && !r->won && !r->fresh && !r->askedCine && r->hasCine && (!strcmp(r->type, "movie") || !strcmp(r->type, "series")) && meta_imdb_ok(r->id); }
 static void meta_publish(MetaReq *r, cJSON *m, const unsigned char *b, size_t n) { /* b: an addon's answer as it came, kept on disk */
   r->won = 1; watch_set(r, 0);
   if (b) { char ck[SB_ID + 48]; meta_ck(ck, sizeof ck, r->key); cache_write(ck, b, n); } /* ({"meta":...}: printing a series' tree again took a frame) */
@@ -597,10 +650,11 @@ static void meta_try(MetaReq *r) {
   while (r->rescued && r->bi < r->nb && !strcmp(r->bases[r->bi], CINEMETA)) r->bi++; /* asked already, as the rescue */
   if (r->won || r->bi >= r->nb) { meta_release(r); return; }
   int cine = !strcmp(r->bases[r->bi], CINEMETA); if (cine) r->askedCine = 1;
-  snprintf(r->who, sizeof r->who, "%s", sb_host_class(r->bases[r->bi])); r->at = SDL_GetTicks();
+  char mtb[SB_ADDON_BASE]; r->mtWait = mt_meta_base(mtb, sizeof mtb) && !strcmp(r->bases[r->bi], mtb);
+  snprintf(r->who, sizeof r->who, "%s", r->mtWait ? "movietime" : sb_host_class(r->bases[r->bi])); r->at = SDL_GetTicks();
   int bi = r->bi++; char url[SB_ADDON_REQ]; addon_url(url, sizeof url, r->bases[bi], "meta", r->type, r->id, NULL); addon_q_add(url, sizeof url, r->qs[bi]);
   r->cur = net_get(url, on_meta, r);
-  watch_set(r, !cine && meta_can_rescue(r));
+  watch_set(r, !cine && !r->mtWait && meta_can_rescue(r));
 }
 /* every frame: an addon stuck on a title's page */
 void sb_meta_tick(void) {
@@ -622,8 +676,9 @@ static void on_meta_disk(int st, const unsigned char *b, size_t n, void *ud) {
 void sb_meta(const char *type, const char *id, void (*cb)(cJSON *, void *), void *ud) {
   cJSON *m = sb_meta_cached(type, id); if (m) { cb(m, ud); return; }
   MetaReq *r = calloc(1, sizeof *r); copy_str(r->type, sizeof r->type, type); copy_str(r->id, sizeof r->id, id); snprintf(r->key, sizeof r->key, "%s_%s", type, id); r->cb = cb; r->ud = ud; r->refs = 1;
-  cJSON *a = sb_addons(); const cJSON *ad; int cine = 0;
-  if (a) cJSON_ArrayForEach(ad, a) { if (r->nb >= META_BASES || !addon_serves(ad, "meta", type, id)) continue; addon_base(ad, r->bases[r->nb], SB_ADDON_BASE); addon_query(ad, r->qs[r->nb], SB_ADDON_Q); if (!strcmp(r->bases[r->nb], CINEMETA)) cine = 1; r->nb++; }
+  cJSON *a = sb_addons(); const cJSON *ad; int cine = 0; char mtb[SB_ADDON_BASE]; int mt = sb_is_imdb(id) && (!strcmp(type, "movie") || !strcmp(type, "series")) && mt_meta_base(mtb, sizeof mtb);
+  if (mt) copy_str(r->bases[r->nb++], SB_ADDON_BASE, mtb); /* this profile's MovieTime Meta first: Romanian text, cast, backdrop */
+  if (a) cJSON_ArrayForEach(ad, a) { if (r->nb >= META_BASES || !sb_addon_on(ad) || !addon_serves(ad, "meta", type, id)) continue; char base[SB_ADDON_BASE]; addon_base(ad, base, sizeof base); if (mt && !strcmp(base, mtb)) continue; addon_base(ad, r->bases[r->nb], SB_ADDON_BASE); addon_query(ad, r->qs[r->nb], SB_ADDON_Q); if (!strcmp(r->bases[r->nb], CINEMETA)) cine = 1; r->nb++; }
   if (sb_is_imdb(id) && !cine && r->nb < META_BASES && (!strcmp(type, "movie") || !strcmp(type, "series"))) copy_str(r->bases[r->nb++], SB_ADDON_BASE, CINEMETA);
   for (int i = 0; i < r->nb; i++) if (!strcmp(r->bases[i], CINEMETA)) r->hasCine = 1; /* (a rescue only asks Cinemeta sooner, never in addition) */
   /* a disk copy under 12 h old shows first (read and parsed on the file thread: a series' copy is a tree of hundreds of

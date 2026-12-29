@@ -5,6 +5,8 @@
 #include "core/net.h"
 #include "core/stremio.h"
 #include "core/json.h"
+#include "core/movietime.h"
+#include "core/reviews_parse.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,12 +134,39 @@ static void meta_in(Reviews *r, const cJSON *m) {
   else if (tmdb_has_key()) { char p[64]; snprintf(p, sizeof p, "/find/%s?external_source=imdb_id", w.id); Ask *a = ask_new(r, SRC_FIND); sent(r, tmdb_request(p, on_find, a), a); }
 }
 static void on_meta(cJSON *m, void *ud) { Ask *a = ud; Reviews *r = find(a->key); if (r) { r->pending--; if (m) meta_in(r, m); touched(r); } free(a); }
-static void start(Reviews *r) {
-  Who w; who_of(r, &w); r->asked = 1;
+static void start_sources(Reviews *r) {
+  Who w; who_of(r, &w);
   if (sb_is_imdb(w.id)) { if (!w.s) ask_wiki(r); ask_trakt(r); }
   cJSON *m = sb_meta_cached(w.type, w.id);
   if (m) meta_in(r, m); else { Ask *a = ask_new(r, SRC_META); r->pending++; sb_meta(w.type, w.id, on_meta, a); }
-  touched(r);
+}
+static void apply_backend(Reviews *r, const RpPack *p) {
+  if (p->trakt) { char s[12]; snprintf(s, sizeof s, "%d%%", (int)(p->rating * 10 + 0.5f)); tile(r, RK_TRAKT, "Trakt", s); score(r, RK_TRAKT, p->rating, p->votes, "Trakt");
+    if (p->hasDist) { memcpy(r->dist, p->dist, sizeof r->dist); r->hasDist = 1; } }
+  for (int i = 0; i < p->nc; i++) comment(r, p->c[i].from, p->c[i].user, p->c[i].text, p->c[i].score, p->c[i].likes, 0, p->c[i].spoiler, p->c[i].date);
+}
+static void on_backend(int st, const unsigned char *body, size_t len, void *ud) {
+  Ask *a = ud; Reviews *r = find(a->key);
+  fprintf(stderr, "[reviews] movietime for %s: status %d, %u bytes\n", a->key, st, (unsigned)len);
+  if (r && st != -1) { RpPack p; int ok = st == 200 && body && reviews_parse_backend((const char *)body, len, &p);
+    r->pending--;
+    if (ok && (p.trakt || p.nc)) apply_backend(r, &p);
+    else start_sources(r); /* the older per-source calls, only when this profile answer is missing */
+    touched(r); }
+  free(a);
+}
+static void start(Reviews *r) {
+  Who w; who_of(r, &w); r->asked = 1;
+  const char *pid = mt_profile_id();
+  if (sb_is_imdb(w.id) && !w.s && pid && pid[0] && (!strcmp(w.type, "movie") || !strcmp(w.type, "series"))) {
+    char url[420], hdr[96]; snprintf(url, sizeof url, "%s/api/v1/reviews/%s/%s", mt_base_url(), w.type, w.id);
+    snprintf(hdr, sizeof hdr, "X-MovieTime-Profile: %s", pid);
+    Ask *a = ask_new(r, SRC_META); sent(r, net_get_hdr(url, hdr, on_backend, a), a);
+    cJSON *m = sb_meta_cached(w.type, w.id); /* IMDb's own score still comes from the title page; TMDB is not asked while the profile answer is used */
+    if (m) { float ir = (float)js_numstr(m, "imdbRating", 0); if (ir > 0) { char s[12]; snprintf(s, sizeof s, "%.1f", ir); tile(r, RK_IMDB, "IMDb", s); score(r, RK_IMDB, ir, 0, "IMDb"); } }
+    touched(r); return;
+  }
+  start_sources(r); touched(r);
 }
 const Reviews *reviews_get(const char *type, const char *id, int season, int episode) {
   char key[192]; snprintf(key, sizeof key, "%s|%s|%d|%d", type, id, season, episode); /* (a long addon id whole: #81) */

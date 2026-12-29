@@ -43,6 +43,9 @@ cJSON *mt_patch_name_body(const char *name);
 cJSON *mt_patch_avatar_preset_body(const char *id);
 cJSON *mt_patch_avatar_image_body(const char *data_url);
 cJSON *mt_patch_avatar_clear_body(void);
+cJSON *mt_patch_rating_sources_body(const char *csv);
+/* rating_sources from a profile or bootstrap. 1 when the key was present. out is a csv of known source ids. */
+int mt_rating_sources_csv(const cJSON *body, char *out, size_t cap);
 /* Image avatar data URL from a profile or PATCH reply, snake_case or camelCase. "" when absent. */
 const char *mt_avatar_data_url_of(const cJSON *body);
 /* Standard base64, with padding. Returns the written length, or 0. */

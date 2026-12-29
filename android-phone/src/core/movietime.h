@@ -13,6 +13,7 @@ const char *mt_avatar_file(void);   /* local JPEG path when the avatar is an ima
 const char *mt_base_url(void);
 typedef void (*MtCb)(int ok, const char *err, void *ud);
 void mt_set_display_name(const char *name, MtCb cb, void *ud);
+void mt_set_rating_sources(const char *csv, MtCb cb, void *ud);
 void mt_set_avatar_preset(const char *id, MtCb cb, void *ud);
 void mt_set_avatar_jpeg(const unsigned char *jpeg, size_t n, MtCb cb, void *ud);
 void mt_clear_avatar(MtCb cb, void *ud);

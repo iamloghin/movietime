@@ -9,6 +9,8 @@
 #include "platform/plat.h"
 #include "core/update.h"
 #include "core/subpref.h"
+#include "core/ratings.h"
+#include "core/secrets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,6 +54,7 @@ void mt_init(void) {
 #endif
   mt_history_device("android-phone", model, update_current());
 #endif
+  sb_meta_system_sync();
 }
 int mt_active(void) { const char *id = store_get("mtProfileId", ""); return id && id[0]; }
 const char *mt_profile_id(void) { return store_get("mtProfileId", ""); }
@@ -165,7 +168,10 @@ static void on_boot(int st, const unsigned char *b, size_t n, void *ud) {
   applying = 0;
   apply_settings(settings);
   apply_plugins(plugins);
+  sb_meta_system_sync();
   apply_history(history, x->connect);
+  { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
+  secrets_refresh();
   store_flush();
   net_json_free(j);
   settingsDirty = historyDirty = pluginsDirty = 0;
@@ -224,10 +230,12 @@ void mt_sign_out(void) {
   store_remove("mtProfileId");
   store_remove("mtDisplayName");
   store_remove("mtAllowPlugins");
+  secrets_forget();
   mt_avatar_forget();
   store_remove("lib");
   store_remove("addons");
   applying = 0;
+  sb_meta_system_sync();
   settingsDirty = historyDirty = pluginsDirty = 0;
   bootOkAt = 0;
   lib_invalidate();
@@ -378,6 +386,7 @@ static void on_patch(int st, const unsigned char *b, size_t n, void *ud) {
       applying = 1;
       if (p.name[0]) store_set("mtDisplayName", p.name);
       if (p.avatar_present) mt_avatar_apply_json(j);
+      { char csv[200]; if (mt_rating_sources_csv(j, csv, sizeof csv)) ratings_pref_apply(csv); }
       applying = 0;
       store_flush();
       net_json_free(j);
@@ -410,6 +419,9 @@ static void patch_profile(cJSON *body, MtCb cb, void *ud) {
   free(s);
 }
 
+void mt_set_rating_sources(const char *csv, MtCb cb, void *ud) {
+  patch_profile(mt_patch_rating_sources_body(csv), cb, ud);
+}
 void mt_set_display_name(const char *name, MtCb cb, void *ud) {
   char clean[80];
   if (!mt_display_name_ok(name, clean, sizeof clean)) { if (cb) cb(0, "Name must be 1 to 32 characters", ud); return; }
@@ -442,7 +454,10 @@ void mt_tick(void) {
   if (pluginsDirty && now - pluginsAt > 500 && mt_plugins_editable()) {
     pluginsDirty = 0;
     cJSON *wrap = cJSON_CreateObject();
-    cJSON_AddItemToObject(wrap, "plugins", mt_addons_to_plugins(sb_addons()));
+    cJSON *ads = sb_addons() ? cJSON_Duplicate(sb_addons(), 1) : cJSON_CreateArray();
+    for (int i = cJSON_GetArraySize(ads) - 1; i >= 0; i--) { const cJSON *ad = cJSON_GetArrayItem(ads, i); if (!strcmp(js_str(js_obj(ad, "manifest"), "id", ""), "app.movietime.meta")) cJSON_DeleteItemFromArray(ads, i); }
+    cJSON_AddItemToObject(wrap, "plugins", mt_addons_to_plugins(ads));
+    cJSON_Delete(ads);
     send_json("PUT", "/plugins", wrap);
   }
 }

@@ -40,6 +40,8 @@ void board_invalidate(void); /* (the phone's Home: rows built again on its next 
 #include "core/movietime_json.h"
 #include "core/movietime_avatar.h"
 #include "phone/avatar.h"
+#include "core/ratings.h"
+#include "core/secrets.h"
 
 typedef struct { const char *v, *lb; } Opt;
 const uint32_t *settings_accent_rgb(int i); /* core/app.c */
@@ -63,7 +65,7 @@ static const Opt VOL[] __attribute__((unused)) = { { "10", "10%" }, { "20", "20%
 static const Opt ACCENTS[] = { { "logo", "From the logo" }, { "adaptive", "From the artwork" }, { "purple", "Purple" }, { "violet", "Violet" }, { "fuchsia", "Fuchsia" }, { "pink", "Pink" }, { "rose", "Rose" }, { "red", "Red" }, { "orange", "Orange" }, { "amber", "Amber" }, { "gold", "Gold" }, { "lime", "Lime" }, { "green", "Green" }, { "emerald", "Emerald" }, { "teal", "Teal" }, { "cyan", "Cyan" }, { "sky", "Sky" }, { "blue", "Blue" }, { "indigo", "Indigo" }, { "lavender", "Lavender" }, { "plum", "Plum" }, { "magenta", "Magenta" }, { "coral", "Coral" }, { "peach", "Peach" }, { "sand", "Sand" }, { "olive", "Olive" }, { "mint", "Mint" }, { "ocean", "Ocean" }, { "slate", "Slate" }, { "graphite", "Graphite" } };
 #define N(a) ((int)(sizeof(a) / sizeof(a)[0]))
 
-enum { P_MAIN = 0, P_PLAY, P_SUBS, P_SUBPREF, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_ACCOUNT, P_N };
+enum { P_MAIN = 0, P_PLAY, P_SUBS, P_SUBPREF, P_AUDIO, P_LOOK, P_LANG, P_ADDONS, P_ABOUT, P_DL, P_TRAKT, P_PROF, P_ROWS, P_ACCOUNT, P_RATES, P_KEYS, P_N };
 typedef struct { int page; Scroll v[P_N]; int pickKey; const Opt *pickOpts; int pickN; char code[8]; double codeAt; int syncing; } St;
 static St S;
 static float rowY;
@@ -155,7 +157,7 @@ static void sync_act(int a, int b) { (void)a; (void)b; if (S.syncing) return; S.
    down, remove it from the account */
 static int adSel = -1;
 static void ad_done(int ok, void *ud) { (void)ud; toast(ok ? T("Addons updated") : T("Could not change the addons"), 1800, NULL); app_refresh_boards(); }
-static void ad_toggle(int a, int b) { (void)a; (void)b; cJSON *list = sb_addons(); const cJSON *ad = cJSON_GetArrayItem(list, adSel); if (!ad) return; char key[200], sk[220]; sb_addon_key(ad, key, sizeof key); snprintf(sk, sizeof sk, "adOn_%s", key); store_set(sk, sb_addon_on(ad) ? "false" : "true"); app_refresh_boards(); }
+static void ad_toggle(int a, int b) { (void)a; (void)b; cJSON *list = sb_addons(); const cJSON *ad = cJSON_GetArrayItem(list, adSel); if (!ad || !strcmp(js_str(js_obj(ad, "manifest"), "id", ""), "app.movietime.meta")) return; char key[200], sk[220]; sb_addon_key(ad, key, sizeof key); snprintf(sk, sizeof sk, "adOn_%s", key); store_set(sk, sb_addon_on(ad) ? "false" : "true"); app_refresh_boards(); }
 static void ad_conf(int a, int b) { (void)a; (void)b; const cJSON *ad = cJSON_GetArrayItem(sb_addons(), adSel); char u[1100]; if (ad && sb_addon_configure_url(ad, u, sizeof u)[0] && !pplat_open_url(u)) toast(u, 3000, NULL); }
 static void ad_remove(int a, int b) { (void)a; (void)b; int i = adSel; ph_sheet_close(); sb_addon_remove(i, ad_done, NULL); }
 static void ad_draw(float a) {
@@ -553,10 +555,11 @@ static float main_list(float y) {
       y += head(y, T("Screens")); grp(y, 2);
       nav_row(y, "st_look", TINT_PURPLE, T("Appearance"), T("Accent colour"), P_LOOK); y += RH;
       { const char *cur = store_get("uiLang", "auto"); nav_row(y, "st_lang", TINT_TEAL, T("Language"), !strcmp(cur, "auto") ? T("Auto") : i18n_lang_name(cur), P_LANG); } y = grp_end();
-      y += head(y, T("Account and system")); grp(y, 4);
+      y += head(y, T("Account and system")); grp(y, 5);
       { const char *nm = mt_display_name(); nav_row(y, "st_user", TINT_GREEN, T("Account"), nm[0] ? nm : mt_profile_id(), P_ACCOUNT); ph_avatar_draw(gx + 26, y + RH / 2 - 22, 44); y += RH; }
       { char n[16]; snprintf(n, sizeof n, "%d", sb_addon_on_count()); nav_row(y, "st_addon", TINT_PINK, T("Addons"), T1("{n} on", "n", n), P_ADDONS); y += RH; }
       { int ts = scrobble_state(); nav_row(y, "trakt", RGB(0x64, 0x38, 0xd0), "Trakt", ts == TRAKT_LINKED ? (scrobble_user()[0] ? scrobble_user() : T("Connected")) : NULL, P_TRAKT); y += RH; }
+      nav_row(y, "st_look", TINT_GOLD, T("Integrations / API keys"), T("Keys stay on your profile"), P_KEYS); y += RH;
       { const char *av = update_avail(); nav_row(y, "st_about", av ? TINT_GREEN : TINT_GREY, T("About"), av ? T1("Version {v} is available", "v", av) : T("Version, updates and logs"), P_ABOUT); if (av) gfx_circle(gx + gw - 26 - 32 - 22, y + RH / 2, 8, RGB(0x34, 0xc7, 0x59)); } /* (a newer version out: its green dot, beside the row that installs it) */
       y = grp_end();
       /* the account at the foot: the address, and on its right the way out (or in) */
@@ -566,7 +569,7 @@ static float main_list(float y) {
         icon_draw(in ? "st_out" : "ph_chev", bx - 20, by - 20, 40, in ? RGB(0xf0, 0x7a, 0x7a) : WHITE_A(240)); hit_act(bx - 44, by - 44, 88, 88, logout_act, 0, 0); y = grp_end(); }
   return y; }
 /* the first page as a picture under a sub-page being swiped away (nothing in it takes the finger) */
-static int page_parent(int p) { return p == P_SUBPREF ? P_SUBS : p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
+static int page_parent(int p) { return p == P_SUBPREF ? P_SUBS : p == P_SUBS || p == P_AUDIO ? P_PLAY : p == P_ROWS || p == P_RATES ? P_LOOK : P_MAIN; } /* Subtitles and Audio live inside Playback */
 static void s_list(void) { float y = INS_T + 150 - S.v[P_MAIN].pos; nsw = nch = 0; phone_col_push(1100); main_list(y); phone_col_pop(); s_head(T("Settings"), S.v[P_MAIN].pos); } /* (in its column, as when shown: no jump as it lands) */
 /* a page's own rows (the list, Playback, Subtitles...): drawn where it is, or under the one swiped back from */
 /* Trakt: connected once with its device code (the code shown big, Trakt's page opened with it copied), then a switch
@@ -647,6 +650,80 @@ static void prof_value_row(float y, const char *icon, const char *label, const c
   if (act) { icon_draw("ph_chev", gx + gw - 26 - 32, y + RH / 2 - 16, 32, WHITE_A(100)); hit_act(gx, y, gw, RH, act, 0, 0); } }
 static void src_act(int a, int b) { (void)a; (void)b; const char *u = welcome_github_url(); if (u && *u && !pplat_open_url(u)) toast(u, 3000, NULL); }
 
+static void rate_toggle(int i, int b) { (void)b; ratings_pref_toggle(ratings_source_id(i)); }
+static void rate_up(int i, int b) { (void)b; ratings_pref_move(ratings_source_id(i), -1); }
+static void rate_down(int i, int b) { (void)b; ratings_pref_move(ratings_source_id(i), 1); }
+static float rates_page(float y) {
+  int n = ratings_source_count();
+  text_draw_wrapped(T("Posters show these sources, in this order."), PAD, y, SB_W - 2 * PAD, 2, F_SMALL, 500, TXT2, 0, ALIGN_START, 28);
+  y += 64;
+  grp(y, n);
+  for (int pass = 0; pass < 2; pass++) for (int i = 0; i < n; i++) {
+    const char *id = ratings_source_id(i);
+    int on = ratings_pref_has(id);
+    if ((pass == 0) != on) continue;
+    rres = on ? 210 : 90;
+    row_base(y, NULL, 0, ratings_source_label(id), NULL, RH);
+    if (on) {
+      icon_draw("ph_check", gx + gw - 26 - 168, y + RH / 2 - 16, 32, ACC2);
+      text_draw(T("Up"), gx + gw - 150, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT2, 0, 0, ALIGN_START);
+      hit_act(gx + gw - 168, y, 56, RH, rate_up, i, 0);
+      text_draw(T("Down"), gx + gw - 88, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, TXT2, 0, 0, ALIGN_START);
+      hit_act(gx + gw - 100, y, 70, RH, rate_down, i, 0);
+    }
+    hit_act(gx, y, gw - (on ? 180 : 0), RH, rate_toggle, i, 0);
+    y += RH;
+  }
+  return grp_end();
+}
+
+static struct { TEd ed; char val[420]; char err[200]; int open, saving, removing, which; } SK;
+static void key_done(int ok, const char *err, void *ud) { (void)ud; int removing = SK.removing; SK.saving = 0; SK.removing = 0; secrets_wipe(SK.val, sizeof SK.val);
+  if (ok) { SK.err[0] = 0; SK.open = 0; ph_sheet_close(); toast(removing ? T("Key removed") : T("Key saved"), 1600, NULL); }
+  else if (removing) toast(err && *err ? T(err) : T("Could not save the key. Try again."), 2400, NULL);
+  else snprintf(SK.err, sizeof SK.err, "%s", err && *err ? err : "Could not save the key. Try again."); }
+static void key_save(int a, int b) { (void)a; (void)b; if (SK.saving || !SK.val[0]) return; SK.saving = 1; SK.err[0] = 0;
+  secrets_put(secrets_provider_id(SK.which), SK.val, key_done, NULL); }
+static void key_cancel(int a, int b) { (void)a; (void)b; if (!SK.saving) { secrets_wipe(SK.val, sizeof SK.val); SK.open = 0; ph_sheet_close(); } }
+static void key_gone(void) { phone_keyboard(0); secrets_wipe(SK.val, sizeof SK.val); SK.saving = 0; SK.open = 0; }
+static int key_sheet_key(int k) { if (k == K_BACK) { if (SK.val[0]) { ted_backspace(&SK.ed); return 1; } return 0; } if (k == K_OK) { key_save(0, 0); return 1; } return ted_key(&SK.ed, k); }
+static void key_draw(float a) { float h = 460 + INS_B, y = sheet_panel(h, a);
+  text_draw(secrets_provider_label(SK.which), PAD, y + 46, F_H2, 800, TXT, -0.2f, 0, ALIGN_START);
+  gfx_rrect(PAD, y + 110, SB_W - 2 * PAD, 88, 22, WHITE_A(16));
+  if (ted_field(&SK.ed, PAD + 24, y + 110, SB_W - 2 * PAD - 48, 88, F_BODY + 2, 600, TXT, T("Paste the key"), WHITE_A(110), 1, 1)) phone_keyboard(1);
+  if (SK.err[0]) text_draw_wrapped(T(SK.err), PAD, y + 214, SB_W - 2 * PAD, 3, F_SMALL, 500, RGB(0xf0, 0x7a, 0x7a), 0, ALIGN_START, 28);
+  button(PAD, y + 300, SB_W - 2 * PAD, 80, NULL, SK.saving ? T("Saving…") : T("Save"), 1, key_save, 0, 0);
+  button(PAD, y + 392, SB_W - 2 * PAD, 72, NULL, T("Cancel"), 0, key_cancel, 0, 0); }
+static const PhSheet keySheet = { key_draw, key_sheet_key, key_gone };
+static void key_open(int i, int b) { (void)b; if (i < 0 || i >= secrets_provider_count()) return;
+  memset(&SK.ed, 0, sizeof SK.ed); secrets_wipe(SK.val, sizeof SK.val); SK.err[0] = 0; SK.saving = 0; SK.which = i; SK.open = 1;
+  SK.ed.s = SK.val; SK.ed.cap = sizeof SK.val; SK.ed.kind = TED_NAME; SK.ed.maxCh = 400; SK.ed.secret = 1; ted_reset(&SK.ed);
+  ph_sheet_open(&keySheet); phone_keyboard(1); }
+static void key_remove(int i, int b) { (void)b; if (i < 0 || i >= secrets_provider_count() || SK.saving) return;
+  SK.saving = 1; SK.removing = 1; secrets_remove(secrets_provider_id(i), key_done, NULL); }
+static float keys_page(float y) {
+  if (!secrets_ready()) secrets_refresh();
+  text_draw_wrapped(T("Keys are stored on your profile. This phone only shows the last four characters."), PAD, y, SB_W - 2 * PAD, 3, F_SMALL, 500, TXT2, 0, ALIGN_START, 28);
+  y += 78;
+  if (!mt_active()) { text_draw_wrapped(T("Sign in with a profile to save a key"), PAD, y, SB_W - 2 * PAD, 2, F_BODY, 500, TXT2, 0, ALIGN_START, 32); return y + 70; }
+  if (secrets_unavailable()) { text_draw_wrapped(T("Keys are not available on this server yet"), PAD, y, SB_W - 2 * PAD, 2, F_SMALL, 500, TXT3, 0, ALIGN_START, 28); y += 56; }
+  int n = secrets_provider_count();
+  grp(y, n);
+  for (int i = 0; i < n; i++) {
+    const char *id = secrets_provider_id(i);
+    char sub[80];
+    if (secrets_present(id) && secrets_last4(id)[0]) snprintf(sub, sizeof sub, "%s %s", T("Ends in"), secrets_last4(id));
+    else if (secrets_present(id)) snprintf(sub, sizeof sub, "%s", T("Saved"));
+    else snprintf(sub, sizeof sub, "%s", T("Not set"));
+    rowSubOk = 1; rres = secrets_present(id) ? 160 : 80;
+    row_base(y, NULL, 0, secrets_provider_label(i), sub, RH);
+    if (secrets_present(id)) { text_draw(T("Remove"), gx + gw - 120, y + RH / 2 - text_line_height(F_SMALL) / 2.0f, F_SMALL, 700, RGB(0xf0, 0x7a, 0x7a), 0, 0, ALIGN_START); hit_act(gx + gw - 140, y, 120, RH, key_remove, i, 0); }
+    hit_act(gx, y, gw - (secrets_present(id) ? 140 : 0), RH, key_open, i, 0);
+    y += RH;
+  }
+  return grp_end();
+}
+
 static float page_body(int pg, float y, const char **titleOut) { const char *title = *titleOut;
   switch (pg) {
     case P_MAIN: y = main_list(y);
@@ -720,7 +797,7 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
     case P_AUDIO: title = T("Audio"); break; /* (gone: its one row is in Playback) */
     case P_PROF: title = T("Profiles"); y = prof_page(y); break;
     case P_ROWS: title = T("Arrange rows"); y = rows_page(y); break;
-    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 1); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y = grp_end(); grp(y, 3);
+    case P_LOOK: title = T("Appearance"); y = look_preview(y); grp(y, 2); nav_row(y, NULL, 0, T("Arrange rows"), NULL, P_ROWS); y += RH; nav_row(y, NULL, 0, T("Rating sources"), NULL, P_RATES); y = grp_end(); grp(y, 3);
       ch_row(y, T("Accent colour"), NULL, "accent", ACCENTS, N(ACCENTS), "logo"); y += RH;
       ch_row(y, T("Spoilers"), NULL, "spoilers", SPOILO, N(SPOILO), "off"); y += RH;
       sw_row(y, T("Reduce animations"), T("Shorter transitions and fades"), "reduceAnim", 1); y = grp_end();
@@ -763,6 +840,8 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       if (keyRow) { int on = tmdb_has_key(); act_row(y, NULL, 0, T("Titles and descriptions"), on ? T("In the app\xe2\x80\x99s language, from TMDB") : T("Only in English. Add a free TMDB key in Settings on the TV"), NULL, 0); y += RH;
         if (on) { act_row(y, NULL, 0, T("Remove the TMDB key"), T("Titles and descriptions go back to English"), tmdb_act, 0); y += RH; } }
       if (keyRow) y = gTop + gH + 30; break; }
+    case P_RATES: title = T("Rating sources"); y = rates_page(y); break;
+    case P_KEYS: title = T("Integrations / API keys"); y = keys_page(y); break;
     case P_ACCOUNT: { title = T("Account");
       grp(y, 3); prof_value_row(y, "st_user", T("User Profile ID"), mt_profile_id(), id_copy); y += RH;
       prof_value_row(y, NULL, T("Display name"), mt_display_name(), name_open); y += RH;
@@ -801,7 +880,11 @@ static float page_body(int pg, float y, const char **titleOut) { const char *tit
       break; }
   }  *titleOut = title; return y; }
 static Scroll sb; static int sbWas, sbGo, sbLanded; static float sbX; /* sb: a swipe back on a sub-page (its pos goes negative as the finger moves right); Back runs the same slide */
-static void s_text(const char *u) { if (!PF.naming || !ph_sheet_on() || !u) return;
+static void s_text(const char *u) { if (SK.open && ph_sheet_on() && u) {
+    for (const char *p = u; *p; ) { int l = 1; unsigned char c = (unsigned char)*p; if (c >= 0xf0) l = 4; else if (c >= 0xe0) l = 3; else if (c >= 0xc0) l = 2; if (c < 0x20) { p += l; continue; }
+      char one[8]; memcpy(one, p, (size_t)l); one[l] = 0; ted_insert(&SK.ed, one); p += l; }
+    return; }
+  if (!PF.naming || !ph_sheet_on() || !u) return;
   for (const char *p = u; *p; ) { int l = 1; unsigned char c = (unsigned char)*p; if (c >= 0xf0) l = 4; else if (c >= 0xe0) l = 3; else if (c >= 0xc0) l = 2; if (c < 0x20) { p += l; continue; }
     int n = 0; for (const unsigned char *q = (const unsigned char *)PF.name; *q; q++) if ((*q & 0xc0) != 0x80) n++;
     if (n >= 32) break; char one[8]; memcpy(one, p, (size_t)l); one[l] = 0; ted_insert(&PF.ed, one); p += l; } }

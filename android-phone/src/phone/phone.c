@@ -15,9 +15,10 @@
 #include "ui/widgets.h"
 #include "screens/player.h"
 #include "core/subpref.h"
+#include "phone/nosub_modal.h"
 #include "core/movietime.h"
 
-float sb_layout_w = 720, sb_layout_h = 1600, INS_T, INS_B, INS_L, KB_H, phDt = 1 / 60.0f;
+float sb_layout_w = 720, sb_layout_h = 1600, INS_T, INS_B, INS_L, INS_R, KB_H, phDt = 1 / 60.0f;
 static float pxPerUnit = 1; static double insAt;
 #include "core/video.h"
 #include "core/p2p.h"
@@ -42,7 +43,7 @@ void phone_layout(int dw, int dh) { lastDw = dw; lastDh = dh;
   else { /* upright: 1.75 units per dp, so every phone shows things at the same physical size (720 on a 411 dp phone); a
             tablet or an unfolded phone gets more room, not bigger things */
     float d = pplat_density(); float dp = d > 0 ? dw / d : 411; sb_layout_w = floorf(clampf(dp * 1.75f, 640, 1800)); pxPerUnit = dw / sb_layout_w; sb_layout_h = floorf(dh / pxPerUnit); }
-  float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; insAt = app_now();
+  float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; INS_R = r / pxPerUnit; insAt = app_now();
   video_set_surface(dw, dh); extern void player_layout_changed(void); player_layout_changed(); /* the picture placed for the new shape (the plane reads it in the new pixels) */
   fprintf(stderr, "[phone] layout %.0fx%.0f for %dx%d, bars %.0f / %.0f\n", sb_layout_w, sb_layout_h, dw, dh, INS_T, INS_B);
 }
@@ -181,7 +182,8 @@ void phone_finger(const SDL_Event *e, int w, int h) { (void)w; (void)h; { extern
 void scroll_to(Scroll *s, float to) { s->vel = 0; if (fabsf(s->pos - to) <= 0.5f) { s->pos = to; s->toTop = 0; return; } s->toTop = 1; s->from = s->pos; s->to = to; s->at = app_now(); }
 void scroll_top(Scroll *s) { scroll_to(s, 0); }
 void scroll_tick(Scroll *s) { if (phGhost) return; float dt = phDt;
-  if (s->max < 0) s->max = 0; if (s->drag) { s->toTop = 0; return; } /* (a finger takes it from there) */
+  if (s->max < 0) s->max = 0; if (s->drag || fabsf(s->vel) > 30) { extern void ratings_scroll(void); ratings_scroll(); } /* ratings wait until the list is still */
+  if (s->drag) { s->toTop = 0; return; } /* (a finger takes it from there) */
   if (s->toTop) { float k = (float)((app_now() - s->at) / 0.5); float to = s->to > s->max ? s->max : s->to < 0 ? 0 : s->to; if (k >= 1) { s->toTop = 0; s->pos = to; } else { float e = k < 0.5f ? 4 * k * k * k : 1 - powf(-2 * k + 2, 3) / 2; s->pos = s->from + (to - s->from) * e; } s->vel = 0; return; } /* a smooth glide to a place (the top, a category), 0.5 s */
   if (fabsf(s->vel) > 8) { s->pos += s->vel * dt; s->vel *= expf(-dt * 2.1f); } else s->vel = 0; /* a long, soft glide (iOS-like) */
   if (s->stopTop && s->pos < 0) { s->pos = 0; if (s->vel < 0) s->vel = 0; } /* (a fling up to the top stops there) */
@@ -660,9 +662,10 @@ void phone_tick(float dt) { phDt = dt; frameNo++; ph_native_field_frame();
   { int pplat_fullscreen_on(void); void pplat_fullscreen(int on); extern int player_open(void); static double offAt; if (pplat_fullscreen_on() && !player_open()) { if (!offAt) offAt = app_now(); else if (app_now() - offAt > 0.4) { fprintf(stderr, "[phone] sideways with no player: upright again\n"); pplat_fullscreen(0); offAt = 0; } } else offAt = 0; } /* (sideways belongs to the player alone: whatever asked for it, no player, the phone turns freely again) */
   { static int told; if (sb_session_lost() && !told && app_splash_done && !player_open() && SCR != SCR_LOGIN) { told = 1; toast(T("Signed out on this phone: sign in again"), 3200, NULL); app_go(SCR_LOGIN, NULL, 0); } if (!sb_session_lost()) told = 0; } /* (the account dropped this sign-in: Continue Watching and the Library stop syncing until it is back) */ { int pplat_take_open_downloads(void); static int want; if (frameNo % 4 == 0 && pplat_take_open_downloads()) want = 1; if (want && app_splash_done && !player_open()) { want = 0; ph_sheet_close(); if (SCR != SCR_DISC) app_go(SCR_DISC, NULL, 1); } } /* (its notification tapped: straight to Downloads, as soon as the app is up) */ { void ph_leave_tick(void); ph_leave_tick(); } if (frameNo == 3) { void pplat_first_frame(void); pplat_first_frame(); } /* (two frames of its own drawn: Android's cover over them can go) */ ph_dl_tick(); back_tick(); tab_tick(); hold_tick(); { extern float app_hold_progress(void); float hp = app_hold_progress(); if (hp > 0) ph_hold_feel(hp); } /* a card held: its ticks */ cur ^= 1; nDrag[cur] = 0; dragFloor[cur] = 0; nScrub[cur] = 0;
   if (F.down && !F.drag && !F.pressed && !F.caught && app_now() - F.t0 >= HOLD_AFTER) { F.pressed = 1; if (sheet || app_overlay || F.y0 < barTop) app_pointer_button(1, F.x, F.y); } /* (on the bar, its row of choices or the mini player: the page under them never held) */ /* a finger that rests: OK held */
-  if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; } } /* after a turn the system bars come back a moment later */
+  if (app_now() - insAt < 1.5 || !(frameNo % 30)) { static int n; if (!(n++ % 6) || app_now() - insAt >= 1.5) { float t, b, l, r; pplat_insets(&t, &b); pplat_insets_lr(&l, &r); INS_T = t / pxPerUnit; INS_B = b / pxPerUnit; INS_L = l / pxPerUnit; INS_R = r / pxPerUnit; } } /* after a turn the system bars come back a moment later */
   keyboard_tick(); cast_pump();
   { extern void subpref_tick(void); subpref_tick(); } /* subtitle lookups outside the player */
+  { extern void ratings_tick(void); extern void secrets_tick(void); ratings_tick(); secrets_tick(); }
   ph_nosub_tick();
   { extern int mt_session_lost_take(void); if (mt_session_lost_take() && SCR != SCR_LOGIN) { toast(T("This profile is disabled"), 3200, NULL); app_go(SCR_LOGIN, NULL, 1); } }
 }
@@ -690,14 +693,17 @@ static struct {
   void (*go)(void);
   char just[SB_ID];
   int pausedByUs;
+  int overlayHeld, scrim;
 } NS;
 static struct { char vid[SB_VID], url[SB_URL_MAX]; int decided; } NSPlay;
 static Screen nosubHost;
 int ph_nosub_open(void) { return NS.on; }
 static void nosub_close(void) {
-  NS.on = 0;
+  nosub_dismiss_flags(&NS.on, &NS.overlayHeld, &NS.scrim, NULL, 0);
   if (app_overlay == &nosubHost) app_overlay = NS.under;
   NS.under = NULL;
+  NS.go = NULL;
+  fprintf(stderr, "[nosub] dismissed\n");
 }
 static void nosub_cancel(int a, int b) {
   (void)a; (void)b;
@@ -715,40 +721,54 @@ static void nosub_yes(int a, int b) {
   (void)a; (void)b;
   if (!NS.on) return;
   void (*go)(void) = NS.go;
+  int resume = 0;
   subpref_nosub_allow(NS.id);
   snprintf(NS.just, sizeof NS.just, "%s", NS.id);
-  nosub_close();
-  if (go) go();
+  nosub_dismiss_flags(&NS.on, &NS.overlayHeld, &NS.scrim, &resume, 1);
+  if (app_overlay == &nosubHost) app_overlay = NS.under;
+  NS.under = NULL;
+  NS.go = NULL;
+  fprintf(stderr, "[nosub] dismissed, continuing\n");
+  if (resume && go) go();
 }
 static int nosub_key(int k) { if (k == K_BACK) { nosub_cancel(0, 0); return 1; } return 1; }
 static void nosub_draw(void) {
-  if (!NS.on) return;
-  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(150));
+  if (!NS.on || !NS.scrim) return;
+  gfx_rect(0, 0, SB_W, SB_H, BLACK_A(168));
   hit_shield(0, 0, SB_W, SB_H);
   hit_act(0, 0, SB_W, SB_H, nosub_cancel, 0, 0);
-  float w = SB_W - 2 * PAD, h = 340, x = PAD, y = (SB_H - h) / 2;
-  ph_glass(x, y, w, h, 36, RGBA(22, 20, 30, 230));
-  gfx_ring(x, y, w, h, 36, 1.5f, WHITE_A(36));
-  hit_shield(x, y, w, h);
-  text_draw_wrapped("Vrei s\xc4\x83 continui f\xc4\x83r\xc4\x83 subtitrare?", x + 28, y + 48, w - 56, 3, F_BODY + 2, 750, TXT, 0, ALIGN_CENTER, 36);
-  float bh = 78, gap = 16, by = y + h - 28 - bh * 2 - gap, bx = x + 28, bw = w - 56;
-  float pk = press_k(bx, by, bw, bh);
-  gfx_rrect(bx, by, bw, bh, bh / 2, RGB(0x33, 0xbe, 0x61));
-  if (pk > 0) gfx_rrect(bx, by, bw, bh, bh / 2, WHITE_A((int)(28 * pk)));
-  text_draw("Da, continu\xc4\x83", bx + bw / 2, by + bh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, RGB(14, 12, 20), 0, bw - 24, ALIGN_CENTER);
-  hit_act(bx, by, bw, bh, nosub_yes, 0, 0);
-  float cy = by + bh + gap; pk = press_k(bx, cy, bw, bh);
-  ph_glass(bx, cy, bw, bh, bh / 2, RGBA(16, 14, 22, 92));
-  gfx_ring(bx, cy, bw, bh, bh / 2, 1, WHITE_A(34));
-  if (pk > 0) gfx_rrect(bx, cy, bw, bh, bh / 2, WHITE_A((int)(22 * pk)));
-  text_draw("Anuleaz\xc4\x83", bx + bw / 2, cy + bh / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, TXT, 0, bw - 24, ALIGN_CENTER);
-  hit_act(bx, cy, bw, bh, nosub_cancel, 0, 0);
+  const char *title = "Vrei s\xc4\x83 continui f\xc4\x83r\xc4\x83 subtitrare?";
+  const char *sub = "Nu am g\xc4\x83sit subtitrarea preferat\xc4\x83.";
+  float dens = pplat_density();
+  float upp = dens > 0 && pxPerUnit > 0 ? dens / pxPerUnit : 1.75f;
+  NosubModal m;
+  nosub_modal_place(SB_W, SB_H, INS_L, INS_R, INS_T, INS_B, upp, SB_W > SB_H, 2, &m);
+  if (text_width(title, F_BODY + 2, 750, 0) <= m.titleW)
+    nosub_modal_place(SB_W, SB_H, INS_L, INS_R, INS_T, INS_B, upp, SB_W > SB_H, 1, &m);
+  ph_glass(m.x, m.y, m.w, m.h, 28, RGBA(22, 20, 30, 236));
+  gfx_ring(m.x, m.y, m.w, m.h, 28, 1.5f, WHITE_A(36));
+  hit_shield(m.x, m.y, m.w, m.h);
+  text_draw_wrapped(title, m.titleX, m.titleY, m.titleW, 2, F_BODY + 2, 750, TXT, 0, ALIGN_CENTER, 36);
+  text_draw(sub, m.titleX, m.subY, F_SMALL, 500, TXT2, 0, m.titleW, ALIGN_CENTER);
+  float pk = press_k(m.btnX, m.yesY, m.btnW, m.btnH);
+  gfx_rrect(m.btnX, m.yesY, m.btnW, m.btnH, m.btnH / 2, RGB(0x33, 0xbe, 0x61));
+  if (pk > 0) gfx_rrect(m.btnX, m.yesY, m.btnW, m.btnH, m.btnH / 2, WHITE_A((int)(28 * pk)));
+  text_draw("Da, continu\xc4\x83", m.btnX + m.btnW / 2, m.yesY + m.btnH / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, RGB(14, 12, 20), 0, m.btnW - 24, ALIGN_CENTER);
+  hit_act(m.btnX, m.yesY, m.btnW, m.btnH, nosub_yes, 0, 0);
+  pk = press_k(m.btnX, m.noY, m.btnW, m.btnH);
+  ph_glass(m.btnX, m.noY, m.btnW, m.btnH, m.btnH / 2, RGBA(16, 14, 22, 92));
+  gfx_ring(m.btnX, m.noY, m.btnW, m.btnH, m.btnH / 2, 1, WHITE_A(34));
+  if (pk > 0) gfx_rrect(m.btnX, m.noY, m.btnW, m.btnH, m.btnH / 2, WHITE_A((int)(22 * pk)));
+  text_draw("Anuleaz\xc4\x83", m.btnX + m.btnW / 2, m.noY + m.btnH / 2 - text_line_height(F_SMALL + 1) / 2.0f, F_SMALL + 1, 800, TXT, 0, m.btnW - 24, ALIGN_CENTER);
+  hit_act(m.btnX, m.noY, m.btnW, m.btnH, nosub_cancel, 0, 0);
 }
 static Screen nosubHost = { NULL, NULL, nosub_key, NULL, nosub_draw, NULL, NULL, NULL, NULL, NULL };
 static void nosub_show(void) {
   if (F.down) ph_press_cancel();
   NS.under = app_overlay;
   NS.on = 1;
+  NS.overlayHeld = 1;
+  NS.scrim = 1;
   app_overlay = &nosubHost;
   phone_keyboard(0);
 }
@@ -761,7 +781,7 @@ void ph_nosub_auto(const char *type, const char *id, const char *vid, const Stre
   (void)type; (void)id; (void)vid; (void)src;
 }
 void ph_nosub_tick(void) {
-  if (NS.on) return;
+  if (NS.on) { if (!player_open()) nosub_close(); return; }
   char type[16], id[SB_ID], vid[SB_VID], title[256], addon[96], source[240], url[SB_URL_MAX];
   char langBuf[32][24];
   int nLangs = 0, total = 0, listsDone = 0, failed = 0, season = 0, episode = 0;

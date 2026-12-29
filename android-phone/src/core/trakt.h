@@ -1,5 +1,5 @@
 /* Trakt (the rating people give a title, its spread, their comments): with the app's own client id, built in from the
-   private keys file, or a user's own one added from the phone (kept in the data dir as trakt.key, used first). With
+   private keys file, or a user's own one added from the phone (kept for this session only; an older trakt.key is still read). With
    neither every Trakt call is skipped and the reviews show the other sources alone. Main thread, never blocks. */
 #ifndef SB_TRAKT_H
 #define SB_TRAKT_H
