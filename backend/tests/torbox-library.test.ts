@@ -128,7 +128,30 @@ test("relative API slash is retried only on the original endpoint and CDN locati
     assert.deepEqual(await resolve(),{ok:true,url:"https:"+location});
   }
   location="/private/link";
-  assert.deepEqual(await resolve(),{ok:false,status:307,reason:"invalid_link",shape:"relative",hostClass:"api",scheme:"https"});
+  assert.deepEqual(await resolve(),{ok:false,status:307,reason:"invalid_link",shape:"relative",hostClass:"api",scheme:"https",rejection:"host_or_relative"});
   assert.equal(calls.length,10);
   assert.ok(calls.every(u=>u.origin==="https://api.torbox.app"));
+});
+
+test("sanitized CDN rejection diagnostics distinguish all remaining HTTPS cases", async t=>{
+  const {resolveTorboxLink}=await import("../lib/torbox-fallback");
+  let data="";
+  t.mock.method(globalThis,"fetch",async()=>Response.json({data}));
+  for (const [address,code] of [
+    ["https://edge.tb-cdn.to/?x=fixture","root_path"],
+    ["https://edge.tb-cdn.io:8443/video","port"],
+    ["https://user@edge.tb-cdn.st/video","auth_component"],
+    ["https://edge.tb-cdn.pw/video#x","fragment"],
+    ["https://edge.tb-cdn.io/video?token=fixture-key","credential_token"],
+    ["https://edge.tb-cdn.io/video?token=fixture%2Dkey","credential_token"],
+    ["https://edge.tb-cdn.io/video?x=fixture-key","credential_present"],
+    ["https://edge.tb-cdn.io/video?x=%25252541","encoding_depth"],
+    ["https://edge.tb-cdn.io/video?token=fixture-key&token=second","credential_present"]
+  ]) {
+    data=address;
+    const result=await resolveTorboxLink("torrent","fixture-key",5,0);
+    assert.ok(!result.ok);
+    assert.equal(result.rejection,code);
+    assert.doesNotMatch(JSON.stringify(result),/fixture-key|tb-cdn|https:/);
+  }
 });
