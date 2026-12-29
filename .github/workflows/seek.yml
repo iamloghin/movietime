@@ -1,0 +1,32 @@
+name: Synthetic playback on Android
+on:
+  push:
+    branches: [ci/torbox-seek]
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg >/dev/null
+          cd ci/seek
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=160x120:rate=2 -f lavfi -i anullsrc=r=8000:cl=mono -t 14400 -c:v mpeg4 -q:v 6 -g 4 -c:a aac -movflags +faststart movie.mp4
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.11.1-bin.zip -o /tmp/gradle.zip
+          unzip -qq /tmp/gradle.zip -d /tmp
+          /tmp/gradle-8.11.1/bin/gradle assembleDebug
+          sudo chmod 666 /dev/kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 33
+          arch: x86_64
+          disable-animations: true
+          script: bash ci/seek/run.sh

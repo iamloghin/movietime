@@ -1,0 +1,1 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><application android:usesCleartextTraffic="true" android:label="Synthetic media probe"/><instrumentation android:name="mt.probe.Probe" android:targetPackage="mt.probe"/></manifest>
