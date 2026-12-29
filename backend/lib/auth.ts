@@ -36,8 +36,18 @@ export async function isAdmin(req: Request): Promise<boolean> {
     const token = header.slice(7).trim();
     if (safeEqual(token, password) || safeEqual(token, sessionToken(password))) return true;
   }
-  const jar = await cookies();
-  const cookie = jar.get(ADMIN_COOKIE)?.value;
+  let cookie: string | undefined;
+  try {
+    const jar = await cookies();
+    cookie = jar.get(ADMIN_COOKIE)?.value;
+  } catch (err) {
+    // Direct handler calls outside Next (unit tests) carry cookies on the Request itself.
+    if (!(err instanceof Error) || !err.message.includes("was called outside a request scope")) throw err;
+    for (const part of (req.headers.get("cookie") || "").split(";")) {
+      const [name, ...rest] = part.trim().split("=");
+      if (name === ADMIN_COOKIE) cookie = rest.join("=");
+    }
+  }
   if (cookie && safeEqual(cookie, sessionToken(password))) return true;
   return false;
 }

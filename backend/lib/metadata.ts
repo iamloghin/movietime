@@ -16,6 +16,7 @@ type Entry = { value: unknown; expiresAt: number; storedAt: number };
 const HOUR = 60 * 60 * 1000;
 const META_TTL = 12 * HOUR;
 const REVIEWS_TTL = 6 * HOUR;
+const PERSON_TTL = 24 * HOUR;
 const DEGRADED_TTL = 2 * 60 * 1000;
 const TIMEOUT = 8000;
 const MAX_ENTRIES = 200;
@@ -74,6 +75,10 @@ export async function profileCredentials(raw: string): Promise<{ id: string; cre
 // ---------- persistent cache ----------
 
 let cache = new Map<string, Entry>();
+type Mapping = { imdb: string | null; expiresAt: number; storedAt: number };
+let mappings = new Map<string, Mapping>();
+let mappingInflight = new Map<string, Promise<string | null>>();
+const MAX_MAPPINGS = 10000;
 let loadedAt = 0;
 let loading: Promise<void> | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
@@ -99,7 +104,14 @@ async function loadCache() {
         text = await readFile(localPath(), "utf8");
       }
       if (text) {
-        const entries = obj(obj(JSON.parse(text)).entries);
+        const snapshot = obj(JSON.parse(text));
+        const entries = obj(snapshot.entries);
+        for (const [k, raw] of Object.entries(obj(snapshot.mappings))) {
+          const m = raw as Mapping;
+          if (!m || typeof m.expiresAt !== "number" || m.expiresAt <= Date.now()) continue;
+          const current = mappings.get(k);
+          if (!current || current.storedAt < m.storedAt) mappings.set(k, m);
+        }
         for (const [k, raw] of Object.entries(entries)) {
           const e = raw as Entry;
           if (!e || typeof e.expiresAt !== "number" || e.expiresAt <= Date.now()) continue;
@@ -119,6 +131,11 @@ async function loadCache() {
 
 function prune() {
   const now = Date.now();
+  for (const [k, m] of mappings) if (m.expiresAt <= now) mappings.delete(k);
+  if (mappings.size > MAX_MAPPINGS) {
+    const oldest = [...mappings.entries()].sort((a, b) => a[1].storedAt - b[1].storedAt);
+    for (const [k] of oldest.slice(0, mappings.size - MAX_MAPPINGS)) mappings.delete(k);
+  }
   for (const [k, e] of cache) if (e.expiresAt <= now) cache.delete(k);
   const sorted = [...cache.entries()].sort((a, b) => b[1].storedAt - a[1].storedAt);
   let bytes = 0;
@@ -132,7 +149,7 @@ async function persist() {
   writeChain = writeChain.then(async () => {
     try {
       prune();
-      const text = JSON.stringify({ entries: Object.fromEntries(cache) });
+      const text = JSON.stringify({ entries: Object.fromEntries(cache), mappings: Object.fromEntries(mappings) });
       if (process.env.BLOB_READ_WRITE_TOKEN) {
         await put(blobPath(), text, {
           access: "private", allowOverwrite: true, contentType: "application/json",
@@ -172,6 +189,8 @@ async function cached<T>(key: string, load: () => Promise<{ value: T; ttl: numbe
 
 export function resetMetadataMemory() {
   cache = new Map();
+  mappings = new Map();
+  mappingInflight = new Map();
   loadedAt = 0;
   loading = null;
   inflight.clear();
@@ -243,6 +262,90 @@ function knownTmdbId(meta: Obj): number | null {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+// ---------- person and title identifiers ----------
+
+const LOOKUP_CONCURRENCY = 12;
+
+function positiveId(v: unknown): number | null {
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : null;
+}
+
+function imdbId(v: unknown, prefix: "tt" | "nm"): string | null {
+  const id = str(v);
+  return (prefix === "tt" ? /^tt\d+$/ : /^nm\d+$/).test(id) ? id : null;
+}
+
+async function pool<T>(items: T[], concurrency: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (next < items.length) {
+      const item = items[next++];
+      await work(item);
+    }
+  }));
+}
+
+type MappingKind = "person" | "movie" | "tv";
+
+function rememberMapping(kind: MappingKind, id: number, imdb: string | null) {
+  const now = Date.now();
+  mappings.delete(kind + ":" + id);
+  mappings.set(kind + ":" + id, { imdb, storedAt: now, expiresAt: now + (imdb ? 7 * PERSON_TTL : PERSON_TTL) });
+}
+
+function mapped(kind: MappingKind, id: number): Mapping | null {
+  const m = mappings.get(kind + ":" + id);
+  return m && m.expiresAt > Date.now() ? m : null;
+}
+
+/** Resolves TMDB ids to IMDb ids. The outer request persists all new mappings together. */
+async function resolveMappings(
+  credential: Credential, kind: MappingKind, ids: number[], deadline: number,
+): Promise<{ values: Map<number, string | null>; degraded: boolean }> {
+  const values = new Map<number, string | null>();
+  let degraded = false;
+  await pool([...new Set(ids)], LOOKUP_CONCURRENCY, async (id) => {
+    const hit = mapped(kind, id);
+    if (hit) { values.set(id, hit.imdb); return; }
+    if (Date.now() >= deadline) { degraded = true; values.set(id, null); return; }
+    // Deduplicate only within the same profile credential.
+    const key = credential.version + "|" + kind + ":" + id;
+    let task = mappingInflight.get(key);
+    if (!task) {
+      task = (async () => {
+        for (let attempt = 0; ; attempt++) {
+          try {
+            const data = obj(await tmdb(credential, "/" + kind + "/" + id + "/external_ids"));
+            const imdb = imdbId(data.imdb_id, kind === "person" ? "nm" : "tt");
+            rememberMapping(kind, id, imdb);
+            return imdb;
+          } catch (err) {
+            if (err instanceof UpstreamError && err.status === 404) {
+              rememberMapping(kind, id, null);
+              return null;
+            }
+            if (err instanceof UpstreamError && (err.status === 429 || err.status >= 500) && attempt < 2 && Date.now() + 1000 < deadline) {
+              await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+              continue;
+            }
+            throw err;
+          }
+        }
+      })();
+      mappingInflight.set(key, task);
+    }
+    try {
+      values.set(id, await task);
+    } catch {
+      degraded = true;
+      values.set(id, null);
+    } finally {
+      if (mappingInflight.get(key) === task) mappingInflight.delete(key);
+    }
+  });
+  return { values, degraded };
+}
+
 // ---------- metadata ----------
 
 function poorDescription(v: unknown): boolean {
@@ -296,7 +399,7 @@ export async function getEnrichedMeta(type: MetaType, id: string, profileId: str
     // Without a TMDB key the original Cinemeta response is returned unchanged.
     return cached("plain:" + type + ":" + id, async () => ({ value: await cinemeta(type, id), ttl: META_TTL }));
   }
-  const key = ["meta", profileId, type, id, credential.version].join(":");
+  const key = ["meta-v2", profileId, type, id, credential.version].join(":");
   return cached(key, async () => {
     const original = await cinemeta(type, id);
     const base = obj(obj(original).meta);
@@ -351,48 +454,107 @@ export async function getEnrichedMeta(type: MetaType, id: string, profileId: str
       const aggregate = obj(d.aggregate_credits);
       const credits = obj(d.credits);
       const rawCast = arr(aggregate.cast).length ? arr(aggregate.cast) : arr(credits.cast);
-      const cast = rawCast.map(obj)
+      const castEntries = rawCast.map(obj)
         .filter((c) => str(c.name))
         .map((c, i) => ({ c, i }))
         .sort((a, b) => {
           const ao = typeof a.c.order === "number" ? a.c.order : a.i;
           const bo = typeof b.c.order === "number" ? b.c.order : b.i;
           return ao - bo || a.i - b.i;
-        })
-        .map(({ c }) => ({
-          name: str(c.name),
-          character: str(c.character) || uniq(arr(c.roles).map((r) => str(obj(r).character))).join(" / "),
-          photo: image(c.profile_path, "w185"),
-        }));
+        });
+      const cast: Obj[] = castEntries.map(({ c }) => ({
+        name: str(c.name),
+        character: str(c.character) || uniq(arr(c.roles).map((r) => str(obj(r).character))).join(" / "),
+        photo: image(c.profile_path, "w185"),
+        tmdb_id: positiveId(c.id),
+      }));
 
-      type Crew = { name: string; jobs: string[]; episodes: number; photo: string | null };
+      type Crew = { name: string; tmdb_id: number | null; jobs: string[]; episodes: number; photo: string | null };
       const crewSource = arr(aggregate.crew).length ? arr(aggregate.crew) : arr(credits.crew);
       const crew: Crew[] = crewSource.map(obj).map((c) => ({
         name: str(c.name),
+        tmdb_id: positiveId(c.id),
         jobs: [str(c.job), ...arr(c.jobs).map((j) => str(obj(j).job))].filter(Boolean),
         episodes: typeof c.total_episode_count === "number" ? c.total_episode_count : 0,
         photo: image(c.profile_path, "w185"),
       })).filter((c) => c.name);
       crew.sort((a, b) => b.episodes - a.episodes);
-      const directors = uniq(crew.filter((c) => c.jobs.includes("Director") || c.jobs.includes("Series Director")).map((c) => c.name)).slice(0, 10);
+      const DIRECTOR_JOBS = ["Director", "Series Director"];
+      const WRITER_JOBS = ["Writer", "Screenplay", "Story", "Teleplay", "Creator"];
+      const createdBy = arr(d.created_by).map(obj);
+      const directors = uniq(crew.filter((c) => c.jobs.some((j) => DIRECTOR_JOBS.includes(j))).map((c) => c.name)).slice(0, 10);
       const writers = uniq([
-        ...arr(d.created_by).map((c) => str(obj(c).name)),
-        ...crew.filter((c) => c.jobs.some((j) => ["Writer", "Screenplay", "Story", "Teleplay", "Creator"].includes(j))).map((c) => c.name),
+        ...createdBy.map((c) => str(c.name)),
+        ...crew.filter((c) => c.jobs.some((j) => WRITER_JOBS.includes(j))).map((c) => c.name),
       ]).slice(0, 10);
+
+      type PersonRef = { name: string; tmdb_id: number | null; imdb_id?: string | null; photo: string | null; job: string };
+      const samePerson = (c: Crew, person: PersonRef) =>
+        person.tmdb_id !== null && c.tmdb_id !== null ? c.tmdb_id === person.tmdb_id : c.name === person.name;
+
+      const directorEntries: PersonRef[] = directors.map((name) => {
+        const first = crew.find((c) => c.name === name && c.jobs.some((j) => DIRECTOR_JOBS.includes(j)))!;
+        const entry: PersonRef = { name, tmdb_id: first.tmdb_id, photo: crew.find((c) => c.name === name)?.photo ?? null, job: "Director" };
+        entry.job = uniq(crew.filter((c) => samePerson(c, entry)).flatMap((c) => c.jobs).filter((j) => DIRECTOR_JOBS.includes(j))).join(" / ") || "Director";
+        return entry;
+      });
+      const creators: PersonRef[] = [];
+      for (const c of createdBy) {
+        if (!str(c.name)) continue;
+        const id = positiveId(c.id);
+        if (creators.some((x) => id !== null ? x.tmdb_id === id : x.name === str(c.name))) continue;
+        creators.push({ name: str(c.name), tmdb_id: id, photo: image(c.profile_path, "w185"), job: "Creator" });
+      }
+      const writerEntries: PersonRef[] = writers.map((name) => {
+        const creator = creators.find((c) => c.name === name);
+        const first = creator ?? crew.find((c) => c.name === name && c.jobs.some((j) => WRITER_JOBS.includes(j)))!;
+        const entry: PersonRef = {
+          name, tmdb_id: first.tmdb_id,
+          photo: crew.find((c) => c.name === name)?.photo ?? null,
+          job: "Writer",
+        };
+        const jobs = crew.filter((c) => samePerson(c, entry)).flatMap((c) => c.jobs).filter((j) => WRITER_JOBS.includes(j));
+        entry.job = uniq([...(creator ? ["Creator"] : []), ...jobs]).join(" / ") || "Writer";
+        return entry;
+      });
+
+      const allPeople: Obj[] = [...cast, ...directorEntries, ...writerEntries, ...creators];
+      const personIds = allPeople.map((x) => positiveId(x.tmdb_id)).filter((x): x is number => x !== null);
+      if (personIds.length) {
+        const resolved = await resolveMappings(credential, "person", personIds, Date.now() + 10000);
+        if (resolved.degraded) degraded = true;
+        for (const x of allPeople) {
+          const id = positiveId(x.tmdb_id);
+          const imdb = id !== null ? resolved.values.get(id) ?? null : null;
+          if (imdb) x.imdb_id = imdb;
+        }
+      }
 
       const extras: Obj = { ...obj(meta.app_extras) };
       if (cast.length) {
-        extras.cast = cast;
-        meta.cast = cast.map((c) => c.name);
+        // Preserve any additional fields already supplied for the same cast member.
+        const previous = arr(extras.cast).map(obj);
+        extras.cast = cast.map((c) => {
+          const old = previous.find((x) => str(x.name) === c.name);
+          return old ? { ...old, ...c } : c;
+        });
+        meta.cast = cast.map((c) => str(c.name));
       }
+      const crewOutput = (list: PersonRef[], previous: unknown): Obj[] => list.map((x) => {
+        const old = arr(previous).map(obj).find((p) => str(p.name) === x.name);
+        return { ...(old ?? {}), ...x, imdb_id: x.imdb_id ?? null };
+      });
       if (directors.length) {
         meta.director = directors;
-        extras.directors = directors.map((name) => ({ name, photo: crew.find((c) => c.name === name)?.photo ?? null }));
+        extras.directors = crewOutput(directorEntries, extras.directors);
       }
       if (writers.length) {
         meta.writer = writers;
         meta.writers = writers;
-        extras.writers = writers.map((name) => ({ name, photo: crew.find((c) => c.name === name)?.photo ?? null }));
+        extras.writers = crewOutput(writerEntries, extras.writers);
+      }
+      if (type === "series" && (creators.length || !("creators" in extras))) {
+        extras.creators = crewOutput(creators, extras.creators);
       }
       if (Object.keys(extras).length) meta.app_extras = extras;
 
@@ -623,5 +785,230 @@ export async function getReviews(type: MetaType, id: string, profileId: string, 
       value: { id, type, tmdb: t, trakt: k, errors },
       ttl: !configured ? 0 : failed ? DEGRADED_TTL : REVIEWS_TTL,
     };
+  });
+}
+
+// ---------- person pages ----------
+
+export class PersonError extends Error {
+  status: number;
+  constructor(message: string, status: number) { super(message); this.status = status; }
+}
+
+type Section = "acting" | "directing" | "writing" | "creator";
+type Candidate = {
+  key: string;
+  tmdbId: number;
+  kind: "movie" | "tv";
+  name: string;
+  year: number | null;
+  roles: string[];
+  popularity: number;
+  tmdbPoster: string | null;
+};
+
+const PERSON_LIMIT = 60;
+
+function personSourceError(err: unknown): PersonError {
+  if (err instanceof PersonError) return err;
+  if (err instanceof UpstreamError && err.status === 404) return new PersonError("Person not found", 404);
+  return new PersonError("Unable to load person details", 502);
+}
+
+function translationBiography(data: Obj, language: string): string {
+  const list = arr(obj(data.translations).translations).map(obj);
+  const matches = list.filter((t) => str(t.iso_639_1) === language && str(obj(t.data).biography));
+  const preferred = matches.find((t) => str(t.iso_3166_1) === (language === "en" ? "US" : "RO")) ?? matches[0];
+  return preferred ? str(obj(preferred.data).biography) : "";
+}
+
+export async function getPerson(rawId: string, profileId: string, credentials: Credentials): Promise<unknown> {
+  const credential = credentials.tmdb;
+  if (!credential) throw new PersonError("No TMDB key is saved for this profile", 409);
+  const key = ["person-v1", profileId, rawId, credential.version].join(":");
+  return cached(key, async () => {
+    let personId: number | null = null;
+    let data: Obj;
+    try {
+      if (/^nm\d+$/.test(rawId)) {
+        const found = obj(await tmdb(credential, "/find/" + encodeURIComponent(rawId), { external_source: "imdb_id" }));
+        personId = positiveId(obj(arr(found.person_results)[0]).id);
+        if (!personId) throw new PersonError("Person not found", 404);
+      } else {
+        personId = positiveId(Number(rawId));
+      }
+      if (!personId) throw new PersonError("Person not found", 404);
+      data = obj(await tmdb(credential, "/person/" + personId, {
+        language: "ro-RO",
+        append_to_response: "combined_credits,external_ids,translations",
+      }));
+    } catch (err) {
+      throw personSourceError(err);
+    }
+
+    let degraded = false;
+    let biography = str(data.biography);
+    if (!biography) {
+      biography = translationBiography(data, "ro") || translationBiography(data, "en");
+    }
+    if (!biography) {
+      try {
+        biography = str(obj(await tmdb(credential, "/person/" + personId, { language: "en-US" })).biography);
+      } catch {
+        degraded = true;
+      }
+    }
+
+    const personImdb = imdbId(obj(data.external_ids).imdb_id, "nm") ?? imdbId(data.imdb_id, "nm");
+    if (personImdb) rememberMapping("person", personId, personImdb);
+
+    const combined = obj(data.combined_credits);
+    const sections: Record<Section, Map<string, Candidate>> = {
+      acting: new Map(), directing: new Map(), writing: new Map(), creator: new Map(),
+    };
+
+    const add = (section: Section, c: Obj, role: string) => {
+      const kind = c.media_type === "movie" ? "movie" : c.media_type === "tv" ? "tv" : null;
+      const id = positiveId(c.id);
+      if (!kind || !id) return;
+      const name = kind === "movie" ? str(c.title) || str(c.original_title) : str(c.name) || str(c.original_name);
+      if (!name) return;
+      const date = kind === "movie" ? str(c.release_date) : str(c.first_air_date);
+      const ym = /^(\d{4})/.exec(date);
+      const k = kind + ":" + id;
+      const existing = sections[section].get(k);
+      if (existing) {
+        if (role && !existing.roles.includes(role)) existing.roles.push(role);
+        return;
+      }
+      sections[section].set(k, {
+        key: k, tmdbId: id, kind, name,
+        year: ym ? Number(ym[1]) : null,
+        roles: role ? [role] : [],
+        popularity: typeof c.popularity === "number" && Number.isFinite(c.popularity) ? c.popularity : 0,
+        tmdbPoster: image(c.poster_path, "w342"),
+      });
+      const direct = imdbId(c.imdb_id, "tt") ?? imdbId(obj(c.external_ids).imdb_id, "tt");
+      if (direct && !mapped(kind, id)) rememberMapping(kind, id, direct);
+    };
+
+    for (const c of arr(combined.cast).map(obj)) add("acting", c, str(c.character));
+    for (const c of arr(combined.crew).map(obj)) {
+      const job = str(c.job);
+      const department = str(c.department);
+      if (job === "Creator" || job === "Co-Creator") add("creator", c, job);
+      if (job === "Director" || job === "Series Director" || job === "Co-Director") add("directing", c, job);
+      if (department === "Writing" || ["Writer", "Screenplay", "Story", "Teleplay", "Novel", "Original Story"].includes(job)) {
+        add("writing", c, job || "Writer");
+      }
+    }
+
+    const names: Section[] = ["acting", "directing", "writing", "creator"];
+    const sorted = new Map<Section, Candidate[]>();
+    for (const name of names) {
+      sorted.set(name, [...sections[name].values()].sort((a, b) =>
+        b.popularity - a.popularity || (b.year ?? 0) - (a.year ?? 0) || a.name.localeCompare(b.name)));
+    }
+
+    // Resolve only as many titles as needed, refilling slots left by titles without an IMDb id.
+    const attempted = new Set<string>();
+    const deadline = Date.now() + 20000;
+    while (attempted.size < 600 && Date.now() < deadline) {
+      const need = new Map<string, Candidate>();
+      for (const name of names) {
+        let count = 0;
+        for (const c of sorted.get(name)!) {
+          if (count >= PERSON_LIMIT) break;
+          const known = mapped(c.kind, c.tmdbId);
+          if (known) {
+            if (known.imdb) count++;
+          } else if (!attempted.has(c.key)) {
+            need.set(c.key, c);
+            count++;
+          }
+        }
+      }
+      if (!need.size) break;
+      const batch = [...need.values()].slice(0, 600 - attempted.size);
+      for (const c of batch) attempted.add(c.key);
+      await Promise.all((["movie", "tv"] as const).map(async (kind) => {
+        const ids = batch.filter((c) => c.kind === kind).map((c) => c.tmdbId);
+        if (!ids.length) return;
+        const result = await resolveMappings(credential, kind, ids, deadline);
+        if (result.degraded) degraded = true;
+      }));
+    }
+
+    const output = {} as Record<Section, Obj[]>;
+    for (const name of names) {
+      const list: Obj[] = [];
+      const seen = new Set<string>();
+      for (const c of sorted.get(name)!) {
+        if (list.length >= PERSON_LIMIT) break;
+        const known = mapped(c.kind, c.tmdbId);
+        if (!known) {
+          // Stop at an unresolved higher-ranked title only if the time limit prevented loading it.
+          if (!attempted.has(c.key)) degraded = true;
+          continue;
+        }
+        if (!known.imdb || seen.has(known.imdb)) continue;
+        seen.add(known.imdb);
+        const metahub = "https://images.metahub.space/poster/small/" + known.imdb + "/img";
+        list.push({
+          imdb_id: known.imdb,
+          type: c.kind === "movie" ? "movie" : "series",
+          name: c.name,
+          year: c.year,
+          poster: metahub,
+          ...(name === "acting" ? { character: c.roles.join(" / ") } : { job: c.roles.join(" / ") }),
+          popularity: c.popularity,
+        });
+      }
+      output[name] = list;
+    }
+
+    // Metahub does not have a poster for every title; use TMDB when Metahub confirms it is missing.
+    const posterItems = new Map<string, { items: Obj[]; fallback: string }>();
+    for (const name of names) {
+      for (const item of output[name]) {
+        const imdb = str(item.imdb_id);
+        const c = sorted.get(name)!.find((x) => mapped(x.kind, x.tmdbId)?.imdb === imdb);
+        if (!c?.tmdbPoster) continue;
+        const entry = posterItems.get(imdb);
+        if (entry) entry.items.push(item);
+        else posterItems.set(imdb, { items: [item], fallback: c.tmdbPoster });
+      }
+    }
+    const posterDeadline = Date.now() + 5000;
+    await pool([...posterItems.entries()], 16, async ([imdb, entry]) => {
+      if (Date.now() >= posterDeadline) return;
+      try {
+        const res = await fetch("https://images.metahub.space/poster/small/" + imdb + "/img", {
+          method: "HEAD",
+          headers: { "User-Agent": "MovieTime-backend/1.0" },
+          signal: AbortSignal.timeout(Math.max(1, Math.min(2500, posterDeadline - Date.now()))),
+          cache: "no-store",
+        });
+        if (res.status === 404 || res.status === 410) {
+          for (const item of entry.items) item.poster = entry.fallback;
+        }
+      } catch {
+        // Keep the Metahub URL if its availability could not be checked.
+      }
+    });
+
+    const value = {
+      id: personId,
+      imdb_id: personImdb,
+      name: str(data.name),
+      photo: image(data.profile_path, "w342"),
+      biography,
+      birthday: str(data.birthday) || null,
+      deathday: str(data.deathday) || null,
+      place_of_birth: str(data.place_of_birth) || null,
+      known_for_department: str(data.known_for_department) || null,
+      credits: output,
+    };
+    return { value, ttl: degraded ? DEGRADED_TTL : PERSON_TTL };
   });
 }

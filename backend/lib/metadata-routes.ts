@@ -1,5 +1,5 @@
 import { json, options } from "./http";
-import { META_MANIFEST, getEnrichedMeta, getReviews, profileCredentials, type MetaType } from "./metadata";
+import { META_MANIFEST, PersonError, getEnrichedMeta, getPerson, getReviews, profileCredentials, type MetaType } from "./metadata";
 
 export const metadataOptions = () => options();
 
@@ -53,5 +53,27 @@ export async function reviewsResponse(req: Request, typeRaw: string, idRaw: stri
     return json(data, 200, { "Cache-Control": "private, max-age=300", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" });
   } catch {
     return json({ error: "Unable to load reviews" }, 502);
+  }
+}
+
+export async function personResponse(req: Request, rawId: string): Promise<Response> {
+  const url = new URL(req.url);
+  const requested = req.headers.get("X-MovieTime-Profile")?.trim() || url.searchParams.get("profile")?.trim() || "";
+  const noStore = { "Cache-Control": "no-store", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" };
+  try {
+    const profile = requested ? await profileCredentials(requested) : null;
+    if (!profile) {
+      return json({ error: "A valid profile id is required (X-MovieTime-Profile header or ?profile=)" }, 401, noStore);
+    }
+    let id = "";
+    try { id = decodeURIComponent(rawId || ""); } catch { id = ""; }
+    if (!/^(?:[1-9]\d{0,9}|nm\d{1,20})$/.test(id)) {
+      return json({ error: "Expected a TMDB person id or an IMDb person id (nm…)" }, 400, noStore);
+    }
+    const data = await getPerson(id, profile.id, profile.credentials);
+    return json(data, 200, { "Cache-Control": "private, max-age=300", "CDN-Cache-Control": "no-store", "Vercel-CDN-Cache-Control": "no-store" });
+  } catch (err) {
+    if (err instanceof PersonError) return json({ error: err.message }, err.status, noStore);
+    return json({ error: "Unable to load person details" }, 502, noStore);
   }
 }

@@ -223,7 +223,7 @@ test("does nothing without a Refract key or when sync is disabled", async () => 
 test("saving a Refract key enables sync by default", async () => {
   await updateDb((db) => { db.profile_secrets = []; });
   const res = await secretRoute.PUT(new Request("http://localhost/s", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: FAKE_RFK }),
+    method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer fake-admin-password" }, body: JSON.stringify({ value: FAKE_RFK }),
   }), { params: Promise.resolve({ userProfileId: "DEMO01", provider: "refract" }) });
   assert.equal(res.status, 200);
   const view = await (await profileRoute.GET(new Request("http://localhost/p"), ctx())).json() as any;

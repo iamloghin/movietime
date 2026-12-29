@@ -91,7 +91,7 @@ async function getRatings(ids: string, opts: { header?: string; query?: string }
 }
 async function put(provider: string, value: unknown, id = "DEMO01") {
   const res = await secret.PUT(new Request("http://localhost/secret", {
-    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value }),
+    method: "PUT", headers: { "Content-Type": "application/json", Authorization: "Bearer fake-admin-password" }, body: JSON.stringify({ value }),
   }), sctx(provider, id));
   return { status: res.status, data: await res.json() as any };
 }
@@ -329,7 +329,7 @@ test("encrypts secrets with unique IVs and authenticates profile and provider", 
 });
 
 test("sets, masks, rotates and deletes profile secrets", async () => {
-  const initial = await secrets.GET(new Request("http://localhost"), ctx());
+  const initial = await secrets.GET(new Request("http://localhost", { headers: { Authorization: "Bearer fake-admin-password" } }), ctx());
   const list = (await initial.json() as any).secrets;
   assert.deepEqual(list.map((s: any) => s.provider), ["mdblist", "refract", "trakt", "tmdb", "tmdb_token", "rpdb"]);
   assert.equal(list[0].present, true);
@@ -350,12 +350,12 @@ test("sets, masks, rotates and deletes profile secrets", async () => {
   assert.equal((await put("tmdb", "")).status, 400);
   assert.equal((await put("tmdb", 123)).status, 400);
   assert.equal((await put("tmdb", FAKE, "MISSING")).status, 404);
-  assert.equal((await put("tmdb", FAKE, "DISABLED")).status, 403);
+  assert.equal((await put("tmdb", FAKE, "DISABLED")).status, 200);
 
   const short = await put("rpdb", "short");
   assert.equal(short.data.secrets[0].last4, null);
 
-  const removed = await secret.DELETE(new Request("http://localhost", { method: "DELETE" }), sctx());
+  const removed = await secret.DELETE(new Request("http://localhost", { method: "DELETE", headers: { Authorization: "Bearer fake-admin-password" } }), sctx());
   assert.equal(removed.status, 200);
   const db = await readDb();
   assert.equal(db.profile_secrets!.some((s) => s.profile_id === "DEMO01" && s.provider === "mdblist"), false);
@@ -366,6 +366,47 @@ test("sets, masks, rotates and deletes profile secrets", async () => {
   }), sctx("trakt"));
   assert.equal(admin.status, 200);
   assert.equal((await admin.json() as any).secrets[0].last4, "7777");
+});
+
+test("only the admin can list, save or delete profile secrets", async () => {
+  const before = structuredClone((await readDb()).profile_secrets);
+  const attempts: Record<string, string>[] = [
+    {},
+    { "X-MovieTime-Profile": "DEMO01" },
+    { Authorization: "Bearer wrong-password" },
+    { Authorization: "Bearer DEMO01" },
+  ];
+  for (const headers of attempts) {
+    for (const [list, item] of [[secrets, secret], [adminSecrets, adminSecret]] as const) {
+      const responses = [
+        await list.GET(new Request("http://localhost/s?profile=DEMO01", { headers }), ctx()),
+        await item.PUT(new Request("http://localhost/s", {
+          method: "PUT", headers: { ...headers, "Content-Type": "application/json" },
+          body: JSON.stringify({ value: ROTATED }),
+        }), sctx()),
+        await item.DELETE(new Request("http://localhost/s", { method: "DELETE", headers }), sctx()),
+      ];
+      for (const res of responses) {
+        assert.equal(res.status, 401);
+        const text = await res.text();
+        assert.equal(text.includes(FAKE), false);
+        assert.equal(text.includes("1234"), false);
+      }
+    }
+  }
+  assert.deepEqual((await readDb()).profile_secrets, before);
+
+  const adminHeaders = { Authorization: "Bearer fake-admin-password", "Content-Type": "application/json" };
+  const saved = await adminSecret.PUT(new Request("http://localhost/s", {
+    method: "PUT", headers: adminHeaders, body: JSON.stringify({ value: ROTATED }),
+  }), sctx("tmdb"));
+  assert.equal(saved.status, 200);
+  const listed = await adminSecrets.GET(new Request("http://localhost/s", { headers: adminHeaders }), ctx());
+  const tmdb = ((await listed.json()) as any).secrets.find((s: any) => s.provider === "tmdb");
+  assert.equal(tmdb.masked, "••••9012");
+  const deleted = await adminSecret.DELETE(new Request("http://localhost/s", { method: "DELETE", headers: adminHeaders }), sctx("tmdb"));
+  assert.equal(deleted.status, 200);
+  assert.equal((await readDb()).profile_secrets!.some((s) => s.profile_id === "DEMO01" && s.provider === "tmdb"), false);
 });
 
 test("fails closed when the encryption key is missing", async () => {
@@ -392,7 +433,7 @@ test("never exposes plaintext secrets in storage, responses, exports or logs", a
       headers: auth ? { Authorization: "Bearer fake-admin-password" } : {},
     });
     for (const res of [
-      await secrets.GET(req(), ctx()),
+      await secrets.GET(req(true), ctx()),
       await adminSecrets.GET(req(true), ctx()),
       await profile.GET(req(), ctx()),
       await bootstrap.GET(req(), ctx()),
