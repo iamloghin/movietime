@@ -13,13 +13,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [android-tv, android-phone, tizen, webos]
+        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["android-tv","android-phone","tizen","webos"]' || '["android-tv","android-phone"]') }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: android-actions/setup-android@v3
+        if: startsWith(matrix.platform, 'android-')
       - run: bash ci/native-test.sh "${{ matrix.platform }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.platform }}-test
           path: packages/*
