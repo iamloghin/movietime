@@ -107,7 +107,7 @@ print('== account entries: %s' % ('generation %d' % len(gens) if gens else 'off 
 PY
 CFLAGS="$CFLAGS -I$B"
 CFLAGS="$CFLAGS ${SB_EXTRA_CFLAGS:-}" # (development: e.g. -DSB_SUMMARIES=1 to try a held feature; touch the files it changes)
-CFLAGS="$CFLAGS -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.29-2}\""
+CFLAGS="$CFLAGS -DMOVIETIME_RELEASE=\"${MOVIETIME_RELEASE:-v2026.12.29-3}\""
 
 # ---- third-party ---------------------------------------------------------------------------
 if [ $CLEAN_TP = 1 ]; then rm -rf "$B/tp"; mkdir -p "$B/tp"; fi

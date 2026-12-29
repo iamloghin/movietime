@@ -19,13 +19,15 @@ static void put(Title *t, const char *name, const char *role, const char *path, 
   if (t->n >= MAXC || !name || !*name) return; for (int i = 0; i < t->n; i++) if (t->c[i].tid == tid && t->c[i].kind == kind) return;
   Credit *c = &t->c[t->n++]; memset(c, 0, sizeof *c); snprintf(c->name, sizeof c->name, "%s", name); snprintf(c->role, sizeof c->role, "%s", role ? role : "");
   if (path && *path) snprintf(c->img, sizeof c->img, "https://image.tmdb.org/t/p/w185%s", path); c->tid = tid; c->kind = kind; }
-/* a credits answer (a film's credits, a series' aggregate credits) into the title: directors and writers first (a film's), then the cast */
+/* a credits answer (a film's credits, a series' aggregate credits) into the title: directors, then writers (creators for a series), then the cast in billing order */
 static void take(Title *t, const cJSON *j) {
-  t->n = 0; const cJSON *x;
-  if (strcmp(t->type, "series")) { int nd = 0, nw = 0;
-    cJSON_ArrayForEach(x, js_arr(j, "crew")) { const char *job = js_str(x, "job", ""); int tid = (int)js_num(x, "id", 0);
-      if (!strcmp(job, "Director") && nd < 2) { put(t, js_str(x, "name", ""), "", js_str(x, "profile_path", ""), tid, CRED_DIRECTOR); nd++; }
-      else if ((!strcmp(job, "Screenplay") || !strcmp(job, "Writer")) && nw < 2) { put(t, js_str(x, "name", ""), "", js_str(x, "profile_path", ""), tid, CRED_WRITER); nw++; } } }
+  t->n = 0; const cJSON *x; int series = !strcmp(t->type, "series");
+  cJSON_ArrayForEach(x, js_arr(j, "crew")) { const char *job = js_str(x, "job", ""); int tid = (int)js_num(x, "id", 0);
+    if (!strcmp(job, "Director")) put(t, js_str(x, "name", ""), "", js_str(x, "profile_path", ""), tid, CRED_DIRECTOR); }
+  if (series) cJSON_ArrayForEach(x, js_arr(j, "crew")) { const char *job = js_str(x, "job", "");
+    if (!strcmp(job, "Creator") || !strcmp(job, "Series Creator")) put(t, js_str(x, "name", ""), "", js_str(x, "profile_path", ""), (int)js_num(x, "id", 0), CRED_CREATOR); }
+  if (!series) cJSON_ArrayForEach(x, js_arr(j, "crew")) { const char *job = js_str(x, "job", "");
+    if (!strcmp(job, "Screenplay") || !strcmp(job, "Writer")) put(t, js_str(x, "name", ""), "", js_str(x, "profile_path", ""), (int)js_num(x, "id", 0), CRED_WRITER); }
   cJSON_ArrayForEach(x, js_arr(j, "cast")) { const char *role = js_str(x, "character", NULL);
     if (!role) { const cJSON *r = cJSON_GetArrayItem(js_arr(x, "roles"), 0); role = js_str(r, "character", ""); } /* (a series: the first part they play) */
     put(t, js_str(x, "name", ""), role, js_str(x, "profile_path", ""), (int)js_num(x, "id", 0), CRED_CAST); }

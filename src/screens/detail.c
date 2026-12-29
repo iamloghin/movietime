@@ -45,7 +45,7 @@
 #define EP_W 617.0f   /* episode card 589 + gap */
 #define MAXBTN 9 /* (Play, Trailer, Collection, Similar, Library, Reviews, the eye, the mark) */
 #define MAXSEASON 64
-#define MAXPPL 7 /* the first of the cast (TMDB's, in billing order): seven faces, clear of the poster */
+#define MAXPPL 48 /* directors, writers or creators, then the cast; the row scrolls */
 #define PP_VIS 10
 #define PP_STEP 154.0f   /* a face's column 140 + 14 */
 #define BD 76.0f         /* a round button */
@@ -327,27 +327,53 @@ static void ppl_add(const char *n) { char t[128]; snprintf(t, sizeof t, "%s", n)
   Person *p = &D.ppl[D.nppl++]; memset(p, 0, sizeof *p); snprintf(p->name, sizeof p->name, "%s", a); }
 static void on_face(int i, const char *id, const char *img, void *ud) {
   if ((unsigned)(uintptr_t)ud != D.gen || i >= D.nppl) return; Person *p = &D.ppl[i];
-  snprintf(p->id, sizeof p->id, "%s", id); snprintf(p->img, sizeof p->img, "%s", img); p->settled = 1;
+  if (id && *id && !p->id[0]) snprintf(p->id, sizeof p->id, "%s", id);
+  if (img && *img && !p->img[0]) snprintf(p->img, sizeof p->img, "%s", img);
+  p->settled = 1;
 }
-static void ppl_from_extra(const cJSON *arr, const char *roleFallback, int maxn) {
-  const cJSON *e; int n = 0;
-  cJSON_ArrayForEach(e, arr) {
-    if (n >= maxn || D.nppl >= MAXPPL) break;
+static int ppl_same(const Person *p, const char *nm, int tid, const char *imdb) {
+  if (tid && p->tid == tid) return 1;
+  if (imdb && imdb[0] && p->id[0] && !strcmp(p->id, imdb)) return 1;
+  return nm && !strcmp(p->name, nm);
+}
+static void ppl_photo(char *out, size_t cap, const char *ph) {
+  if (!ph || !*ph) { out[0] = 0; return; }
+  if (ph[0] == '/') snprintf(out, cap, "https://image.tmdb.org/t/p/w185%s", ph);
+  else snprintf(out, cap, "%s", ph);
+}
+static int cast_rank(const cJSON *e, int i) { /* main actors first, then the rest; billing order inside each */
+  int main = 1;
+  if (cJSON_IsObject(e)) {
+    if (cJSON_GetObjectItemCaseSensitive(e, "main")) main = js_bool(e, "main", 1);
+    else { const char *bill = js_str(e, "billing", js_str(e, "cast_type", "")); if (!strcasecmp(bill, "other") || !strcasecmp(bill, "supporting") || !strcasecmp(bill, "guest")) main = 0; }
+  }
+  int ord = cJSON_IsObject(e) ? (int)js_num(e, "order", i) : i;
+  return (main ? 0 : 100000) + ord;
+}
+static void ppl_from_extra(const cJSON *arr, const char *roleFallback, int castOrder) {
+  const cJSON *e, *items[64]; int rank[64], nord = 0, i;
+  if (!arr) return;
+  cJSON_ArrayForEach(e, arr) { if (nord < 64) { items[nord] = e; rank[nord] = castOrder ? cast_rank(e, nord) : nord; nord++; } }
+  if (castOrder) for (i = 1; i < nord; i++) { const cJSON *cur = items[i]; int cr = rank[i], j = i;
+    while (j > 0 && rank[j - 1] > cr) { items[j] = items[j - 1]; rank[j] = rank[j - 1]; j--; }
+    items[j] = cur; rank[j] = cr; }
+  for (i = 0; i < nord && D.nppl < MAXPPL; i++) {
+    e = items[i];
     const char *nm = cJSON_IsString(e) ? e->valuestring : js_str(e, "name", "");
     if (!nm || !*nm) continue;
-    int dup = 0; for (int k = 0; k < D.nppl && !dup; k++) dup = !strcmp(D.ppl[k].name, nm); if (dup) continue;
+    int tid = cJSON_IsObject(e) ? (int)js_num(e, "tmdb_id", js_num(e, "tmdbId", js_num(e, "id", 0))) : 0;
+    const char *im = cJSON_IsObject(e) ? js_str(e, "imdb_id", js_str(e, "imdbId", "")) : "";
+    int dup = 0; for (int k = 0; k < D.nppl && !dup; k++) dup = ppl_same(&D.ppl[k], nm, tid, im); if (dup) continue;
     Person *p = &D.ppl[D.nppl++]; memset(p, 0, sizeof *p);
     snprintf(p->name, sizeof p->name, "%s", nm);
     if (cJSON_IsObject(e)) {
-      snprintf(p->img, sizeof p->img, "%s", js_str(e, "photo", js_str(e, "profile_path", "")));
-      const char *im = js_str(e, "imdb_id", js_str(e, "imdbId", ""));
+      ppl_photo(p->img, sizeof p->img, js_str(e, "photo", js_str(e, "profile_path", "")));
       if (!strncmp(im, "nm", 2)) snprintf(p->id, sizeof p->id, "%s", im);
-      p->tid = (int)js_num(e, "tmdb_id", js_num(e, "tmdbId", js_num(e, "id", 0)));
-      const char *role = js_str(e, "character", js_str(e, "job", roleFallback ? roleFallback : ""));
-      snprintf(p->role, sizeof p->role, "%s", role);
-      p->settled = 1;
-    }
-    n++;
+      p->tid = tid;
+      const char *role = castOrder ? js_str(e, "character", "") : (roleFallback ? roleFallback : "");
+      snprintf(p->role, sizeof p->role, "%s", role ? role : "");
+      p->settled = p->img[0] != 0;
+    } else if (roleFallback) snprintf(p->role, sizeof p->role, "%s", roleFallback);
   }
 }
 static void ppl_build(void) {
@@ -356,29 +382,33 @@ static void ppl_build(void) {
   D.nppl = 0;
   { const cJSON *ex = js_obj(D.meta, "app_extras");
     if (ex && (js_arr(ex, "cast") || js_arr(ex, "directors") || js_arr(ex, "writers") || js_arr(ex, "creators"))) {
-      ppl_from_extra(js_arr(ex, "directors"), T("Director"), 2);
-      ppl_from_extra(js_arr(ex, "writers"), T("Writer"), 2);
-      ppl_from_extra(js_arr(ex, "creators"), T("Creator"), 2);
-      ppl_from_extra(js_arr(ex, "cast"), "", 9);
-      D.pIdx = keep < D.nppl ? keep : 0; faces_cancel();
+      int series = !strcmp(D.p.it.type, "series");
+      ppl_from_extra(js_arr(ex, "directors"), T("Director"), 0);
+      if (series) { ppl_from_extra(js_arr(ex, "creators"), T("Creator"), 0); ppl_from_extra(js_arr(ex, "writers"), T("Writer"), 0); }
+      else ppl_from_extra(js_arr(ex, "writers"), T("Writer"), 0);
+      ppl_from_extra(js_arr(ex, "cast"), "", 1);
+      D.pIdx = keep < D.nppl ? keep : 0;
       int same = nold == D.nppl; for (int i = 0; same && i < D.nppl; i++) same = !strcmp(old[i], D.ppl[i].name);
       if (same) for (int i = 0; i < D.nppl; i++) { D.ppl[i].a = kept[i].a; D.ppl[i].f = kept[i].f; }
+      int need = 0; for (int i = 0; i < D.nppl; i++) if (!D.ppl[i].settled) need = 1;
+      if (need) { const char *names[MAXPPL]; for (int i = 0; i < D.nppl; i++) names[i] = D.ppl[i].name; faces_find(names, D.nppl, js_str(D.meta, "name", ""), on_face, (void *)(uintptr_t)D.gen); }
+      else faces_cancel();
       return; } }
   { const Credit *c = NULL; int n = credits_get(D.p.it.type, ID(), &c); /* TMDB's people: the cast and the parts they play, with their photos */
     if (n < 0 && app_now() - D.openAt < 2.0) { faces_cancel(); D.pIdx = 0; return; } /* on its way: the row waits for it (2 s at most), never a short list replaced by it */
     if (n > 0) { for (int i = 0; i < n && D.nppl < MAXPPL; i++) { int dup = 0; for (int k = 0; k < D.nppl && !dup; k++) dup = !strcmp(D.ppl[k].name, c[i].name); if (dup) continue;
         Person *p = &D.ppl[D.nppl++]; memset(p, 0, sizeof *p); snprintf(p->name, sizeof p->name, "%s", c[i].name); snprintf(p->img, sizeof p->img, "%s", c[i].img); p->tid = c[i].tid; p->settled = 1;
-        snprintf(p->role, sizeof p->role, "%s", c[i].kind == CRED_DIRECTOR ? T("Director") : c[i].kind == CRED_WRITER ? T("Writer") : c[i].role); }
+        snprintf(p->role, sizeof p->role, "%s", c[i].kind == CRED_DIRECTOR ? T("Director") : c[i].kind == CRED_CREATOR ? T("Creator") : c[i].kind == CRED_WRITER ? T("Writer") : c[i].role); }
       D.pIdx = keep < D.nppl ? keep : 0; faces_cancel();
       int same = nold == D.nppl; for (int i = 0; same && i < D.nppl; i++) same = !strcmp(old[i], D.ppl[i].name);
       if (same) for (int i = 0; i < D.nppl; i++) { D.ppl[i].a = kept[i].a; D.ppl[i].f = kept[i].f; } /* (the same people: their fades stay) */
       return; } }
-  const char *keys[3] = { "director", "writer", "cast" }; int maxn[3] = { 1, 1, 9 }; /* the cast first: two directors and two writers left room for five actors */
+  const char *keys[3] = { "director", "writer", "cast" }; int maxn[3] = { MAXPPL, MAXPPL, MAXPPL };
   for (int k = 0; k < 3; k++) { const cJSON *x = cJSON_GetObjectItem(D.meta, keys[k]), *e; int n = 0;
     if (cJSON_IsArray(x)) cJSON_ArrayForEach(e, x) { if (n >= maxn[k]) break; if (cJSON_IsString(e)) { ppl_add(e->valuestring); n++; } }
     else if (cJSON_IsString(x)) { char buf[512]; snprintf(buf, sizeof buf, "%s", x->valuestring); char *sv; for (char *t = strtok_r(buf, ",", &sv); t && n < maxn[k]; t = strtok_r(NULL, ",", &sv)) { ppl_add(t); n++; } } }
   /* the details' links when the old name lists are missing (the protocol's newer form: {name, category, url}) */
-  if (!D.nppl) { static const char *cats[3] = { "Directors", "Writers", "Cast" }; int maxl[3] = { 1, 1, 9 };
+  if (!D.nppl) { static const char *cats[3] = { "Directors", "Writers", "Cast" }; int maxl[3] = { MAXPPL, MAXPPL, MAXPPL };
     for (int k = 0; k < 3; k++) { const cJSON *l; int n = 0; cJSON_ArrayForEach(l, js_arr(D.meta, "links")) { if (n >= maxl[k]) break; const char *c = js_str(l, "category", ""); if (strcasecmp(c, cats[k]) && !(k < 2 && !strncasecmp(c, cats[k], strlen(cats[k]) - 1))) continue; const char *nm = js_str(l, "name", ""); if (*nm) { ppl_add(nm); n++; } } } }
   D.pIdx = keep < D.nppl ? keep : (D.nppl ? D.nppl - 1 : 0);
   int same = nold == D.nppl; for (int i = 0; same && i < D.nppl; i++) same = !strcmp(old[i], D.ppl[i].name);
@@ -565,7 +595,7 @@ static void enter(const void *pp) { mkPopJ = -1; mkPopAt = -10; for (int j = 0; 
   if (pp) D.p = *(const DetailParams *)pp;
   if (pp && !strncmp(D.p.it.id, "tt", 2)) { taste_quiet(D.p.it.id, D.p.it.type, TQ_PAGE); taste_row_opened(D.p.it.id); } /* (a page opened again and again without playing: a little interest) */
   if (!strncmp(D.p.it.id, "tt", 2)) { parental_get(D.p.it.id, NULL, NULL); rating_get(D.p.it.type, D.p.it.id, rating_ahead, NULL); mt_ratings_note(D.p.it.id); } /* (the viewer notice's data, ahead of Play) */
-  D.gen++; D.ver++; D.openAt = app_now(); D.zone = 0; D.btnIdx = 0; D.nbtn = 0; D.nppl = 0; D.pIdx = 0; D.nfacts = 0; D.collKey[0] = 0; D.collN = 0; D.collIx = -1; D.collName[0] = 0; D.facts[2][0] = 0; D.collVer = 0; D.hadPpl = 0; faces_cancel(); orig_reset(); cine_open();
+  D.gen++; D.ver++; D.openAt = app_now(); D.zone = 0; D.btnIdx = 0; D.nbtn = 0; D.nppl = 0; D.pIdx = 0; tween_set(&D.pScroll, 0); D.nfacts = 0; D.collKey[0] = 0; D.collN = 0; D.collIx = -1; D.collName[0] = 0; D.facts[2][0] = 0; D.collVer = 0; D.hadPpl = 0; faces_cancel(); orig_reset(); cine_open();
   if (D.meta) cJSON_Delete(D.meta); D.meta = NULL; if (D.pend) cJSON_Delete(D.pend); D.pend = NULL; free(D.watched); D.watched = NULL;
   memset(&D.tw, 0, sizeof D.tw); D.tgen = tmdb_generation(); D.locDone = 0;
   for (int i = 0; i < D.nseasons; i++) free(D.seasons[i].eps); D.nseasons = 0; D.eps = NULL; D.neps = 0; D.sPending = 0;
@@ -681,7 +711,11 @@ static void tick(float dt) {
     orig_ask();
   }
   { static int waited; if (D.meta && (credits_gen() != D.credGen || (!D.nppl && !waited && app_now() - D.openAt >= 2.0))) { waited = app_now() - D.openAt >= 2.0; D.credGen = credits_gen(); unsigned n0 = D.nppl; ppl_build(); if ((unsigned)D.nppl != n0) DC.ok = 0; if (!n0 && D.nppl && !D.hadPpl && !D.moreWait) { timer_start(&D.pplIn, 0.42f); D.hadPpl = 1; } } /* (late faces fade up, never pop) */ if (app_now() - D.openAt < 0.1) waited = 0; } /* TMDB's people came in, or 2 s went by: the names Cinemeta has */
-  tween_set(&D.pScroll, 0); /* (seven faces: no scrolling) */
+  { float view = 7 * PP_STEP, x = D.pIdx * PP_STEP, want = D.pScroll.to;
+    if (x < want) want = x;
+    if (x + 140 > want + view) want = x + 140 - view;
+    float maxs = D.nppl * PP_STEP - view; if (maxs < 0) maxs = 0; if (want < 0) want = 0; if (want > maxs) want = maxs;
+    if (fabsf(want - D.pScroll.to) > 0.5f) tween_to(&D.pScroll, want, 0.22f, EASE_OUT); tween_tick(&D.pScroll, dt); }
   nudge_tick(&D.nudge, dt); fpill_tick(&D.pill, dt); faces_tick();
   { float mh = more_h() + more_after(); if (!D.moreHSet) { tween_set(&D.moreH, mh); D.moreHSet = 1; } else if (fabsf(mh - D.moreH.to) > 0.5f) tween_to(&D.moreH, mh, 0.42f, EASE_OUT); tween_tick(&D.moreH, dt); }
   tween_tick(&D.lowerY, dt); tween_tick(&D.moreA, dt); tween_tick(&D.moreY, dt); tween_tick(&D.btnsA, dt); tween_tick(&D.btnsY, dt);
