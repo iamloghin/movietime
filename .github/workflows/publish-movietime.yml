@@ -1,0 +1,154 @@
+name: Verify and publish MovieTime v2026.12.30-1
+on:
+  push:
+    branches: [ci/publish-movietime-52719355825]
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: publish-movietime-52719355825
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'iamloghin/movietime' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE: 5a70aad4585f9c86b8cb00beb0692fd1ff06b31a
+      TAG: v2026.12.30-1
+      RUN: '52719355825'
+      GH_REPO: iamloghin/movietime
+    steps:
+      - run: sudo apt-get update -qq && sudo apt-get install -y python3-lxml python3-cryptography
+      - name: Verify provenance, signatures, versions and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$SOURCE"
+          gh api "$api/actions/runs/$RUN" | jq -e --arg sha "$SOURCE" '.head_sha==$sha and .head_branch=="main" and .event=="workflow_dispatch" and .path==".github/workflows/movietime-signing.yml" and .conclusion=="success" and .head_repository.full_name=="iamloghin/movietime"'
+          gh api "$api/actions/runs/$RUN/jobs" | jq -e '(.jobs|length)==6 and all(.jobs[]; .conclusion=="success")'
+          gh api "$api/actions/runs/$RUN/artifacts" | jq -e --arg name "movietime-signed-$SOURCE" '[.artifacts[]|select(.name==$name and .expired==false)] | if length==1 then .[0] else error("Missing or duplicate artifact") end' > artifact.json
+          id=$(jq -r .id artifact.json)
+          digest=$(jq -r .digest artifact.json)
+          test "$id" = "18228101812"
+          test "$digest" = "sha256:9eed3eaaad26d69002b02f2e7797f97fa4a3658be1a097316b5bc26648c5448c"
+          gh api "$api/actions/artifacts/$id/zip" > bundle.zip
+          echo "${digest#sha256:}  bundle.zip" | sha256sum -c -
+          mkdir packages
+          cd packages
+          /usr/bin/python3 -I - <<'PY'
+          import os, pathlib, json, subprocess, hashlib, zipfile, tarfile, io, re
+          from urllib.parse import unquote
+          from base64 import b64decode
+          from lxml import etree as ET
+          from cryptography import x509
+          from cryptography.hazmat.primitives import hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+          pins=["9e49d96a47e2476fee97130fb3a562bc8050bad0d6dd80bb6a58c061a28be1a2","9ef0de5626c8af596bca8cf792e7853d41f9bb10c369eef501c82902e798d1bf","876efcaf1cd9ee5f3277985b6e266e9b4b005955c83b3dbaba27d22fc470c79d","352bf4b652b87a0110179c2978d46468e3c784fb2e12ecc99c04656500d72371"]
+          def check(ok,msg):
+              if not ok: raise SystemExit(msg)
+          def cmd(*args):
+              return subprocess.check_output(args)
+          P=pathlib.Path
+          sha=lambda data:hashlib.sha256(data).hexdigest()
+          files=['movietime-android.apk','movietime-androidtv.apk','movietime-tizen.tpk','movietime-webos.ipk']
+          with zipfile.ZipFile('../bundle.zip') as z:
+              check(sorted(z.namelist())==sorted(files+['SHA256SUMS']),'Unexpected bundle contents')
+              z.extractall()
+          expected=''.join(sha(P(f).read_bytes())+'  '+f+'\n' for f in sorted(files))
+          check(P('SHA256SUMS').read_text()==expected,'Checksums differ')
+          print(expected)
+          tools=P(os.environ['ANDROID_HOME'])/'build-tools'/'35.0.0'
+          for i,(role,code,version) in enumerate([('phone',10205,'1.2.3'),('tv',2026123001,'v2026.12.30-1')]):
+              cert=cmd(tools/'apksigner','verify','--print-certs',files[i]).decode()
+              check(re.findall('certificate SHA-256 digest: ([a-f0-9]+)',cert)==[pins[i]],'Unexpected Android identity')
+              info=cmd(tools/'aapt','dump','badging',files[i]).decode()
+              print(info.splitlines()[0],pins[i])
+              check(info.startswith(f"package: name='app.movietime.{role}' versionCode='{code}' versionName='{version}'") and 'application-debuggable' not in info,'Wrong Android package')
+          def canonical(node):
+              return ET.tostring(node,method='c14n',exclusive=True,with_comments=False)
+          with zipfile.ZipFile(files[2]) as z:
+              names=[n for n in z.namelist() if not n.endswith('/')]
+              check(len(names)==len(set(names)),'Duplicate TPK entries')
+              m=ET.fromstring(z.read('tizen-manifest.xml'))
+              print(m.attrib)
+              check(m.get('version')=='1.2.1' and m.get('package')=='MovTime01','TPK version')
+              required=set(names)-{'author-signature.xml','signature1.xml'}
+              for i,name in enumerate(['author-signature.xml','signature1.xml']):
+                  root=ET.fromstring(z.read(name))
+                  der=b64decode(root.findtext('.//{*}X509Certificate'))
+                  check(sha(der)==pins[i+2],'Tizen pin')
+                  signed=root.find('{*}SignedInfo')
+                  x509.load_der_x509_certificate(der).public_key().verify(b64decode(root.findtext('{*}SignatureValue')),canonical(signed),padding.PKCS1v15(),hashes.SHA512())
+                  found=set()
+                  for ref in signed.findall('{*}Reference'):
+                      path=unquote(ref.get('URI'))
+                      if path.startswith('#'):
+                          data=canonical(root.find('{*}Object'))
+                      else:
+                          data=z.read(path)
+                          found.add(path)
+                      check(hashlib.sha512(data).digest()==b64decode(ref.findtext('{*}DigestValue')),'TPK digest')
+                  check(found==required,'Incomplete TPK signature')
+                  required.add(name)
+                  print(name,pins[i+2])
+          with tarfile.open(fileobj=io.BytesIO(cmd('ar','p',files[3],'data.tar.gz')),mode='r:gz') as t:
+              apps=[json.load(t.extractfile(m)) for m in t if m.name.endswith('/tv.movietime.app/appinfo.json')]
+              check(len(apps)==1 and apps[0]['id']=='tv.movietime.app' and apps[0]['version']=='1.2.4','Wrong IPK')
+              print('webOS 1.2.4')
+          
+          PY
+          sha256sum -c SHA256SUMS
+          
+      - name: Stage, compare all five asset digests, publish and download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GH_REPO"
+          test "$(gh api "$api/commits/main" --jq .sha)" = "$SOURCE"
+          gh api "$api/git/matching-refs/tags/$TAG" | jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref!=$tag)'
+          gh api --paginate "$api/releases" --jq '.[].tag_name' > existing
+          if grep -Fxq "$TAG" existing; then exit 1; fi
+          cat > notes.md <<'NOTES'
+          ## Discover and TorBox playback
+          - Browse movies and shows in Discover, filter catalogs and genres, and explore your connected TorBox library.
+          - Play a single personal video directly or select a video from a multi-file folder. Direct TorBox playback requires explicit owner opt-in on a trusted profile. The player can see the TorBox credential in a redirect. Keep this option disabled on shared or untrusted devices.
+          - TV rating badges now follow the phone design. Rating source and key management stay in the owner dashboard.
+          
+          ## Downloads and compatibility
+          - Android Phone 1.2.3 — movietime-android.apk
+          - Android TV v2026.12.30-1 — movietime-androidtv.apk
+          - Samsung Tizen 1.2.1 — movietime-tizen.tpk
+          - LG webOS 1.2.4 — movietime-webos.ipk
+          
+          **Back up data before installing.** This release starts a new persistent signing identity for each Android app and for Tizen. Existing installations may reject an in-place update. Keep your working installation if that happens. The Tizen developer signatures do not guarantee installation on Samsung TVs requiring a device-specific certificate. The webOS IPK uses standard developer packaging without a local signing key.
+          
+          Optional native extensions for torrent playback, downloads, seek previews and format conversion are not bundled on all platforms. A playback reconnect or seek that reopens the original TorBox startup link after two minutes may require selecting the video again.
+          
+          [Source and signing fingerprints](https://github.com/iamloghin/movietime/blob/5a70aad4585f9c86b8cb00beb0692fd1ff06b31a/docs/SIGNING.md) · [Build and signing run](https://github.com/iamloghin/movietime/actions/runs/52719355825). Check downloads against SHA256SUMS.
+          NOTES
+          cd packages
+          sha256sum -c SHA256SUMS
+          gh release create "$TAG" --target "$SOURCE" --draft --title "MovieTime $TAG · Discover and TorBox" --notes-file ../notes.md ./*
+          rid=$(gh api "$api/releases" | jq -er --arg tag "$TAG" '.[]|select(.tag_name==$tag and .draft)|.id')
+          gh api "$api/releases/$rid" > ../draft.json
+          jq -e --arg sha "$SOURCE" '.draft and (.prerelease|not) and .target_commitish==$sha and (.assets|length)==5' ../draft.json
+          for file in *; do
+            test "$(jq -r --arg name "$file" '.assets[]|select(.name==$name and .state=="uploaded")|.digest' ../draft.json)" = "sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+          done
+          gh api -X PATCH "$api/releases/$rid" -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
+          test "$(gh api "$api/commits/$TAG" --jq .sha)" = "$SOURCE"
+          for i in {1..10}; do
+            if [[ $(gh api "$api/releases/latest" --jq .id) == "$rid" ]]; then break; fi
+            sleep 3
+          done
+          test "$(gh api "$api/releases/latest" --jq .id)" = "$rid"
+          for file in *; do
+            url="https://github.com/$GH_REPO/releases/download/$TAG/$file"
+            curl -fsSL --retry 5 --retry-all-errors "$url" -o ../retrieved
+            cmp "$file" ../retrieved
+            echo "Verified $url"
+          done
