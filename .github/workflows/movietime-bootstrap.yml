@@ -24,4 +24,4 @@ jobs:
       - name: Initialize empty protected environment
         run: /usr/bin/python3 -I ci/owner-keys.py bootstrap
         env:
-          GH_TOKEN: ${{ secrets.MT_BOOTSTRAP_TOKEN }}
+          GH_TOKEN: ${{ secrets.MT_BOOTSTRAP_TOKEN || secrets.MTBOOTSTRAP_TOKEN }}
