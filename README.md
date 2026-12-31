@@ -2,6 +2,10 @@
 
 MovieTime is a private fork of Stremio Origin for Android Phone, Android TV, Samsung Tizen, and LG webOS, with a self-hosted sync backend.
 
+## Install MovieTime
+
+Read [installation and migration](docs/INSTALL.md) before updating. Download the file for your device from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest).
+
 ## Platforms
 
 | Folder | Platform | Package ID |
