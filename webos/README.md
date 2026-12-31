@@ -18,7 +18,6 @@
 - Seek previews: a picture of the film on the seek bar, for debrid and direct links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
 - Home, Discover, Library and Search, with the plugins from your MovieTime profile
-- Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
 - Home Studio: three Home layouts (Classic, Cinema, Unfold), Arrange rows, trailers in the poster, and Play from Home
 - Player Studio: try the player's settings on a playing sample
 - Taste: Love, Like or Not for me, and a For you shelf with mood pills on Discover
@@ -45,12 +44,13 @@
 - Picture size: original, fill or zoom
 - The app's own screen saver
 - The pointer hides when idle, and OK presses what you point at
-- 28 languages, Arabic included (right to left); updates and Share logs from the app
+- 28 languages, including right-to-left Arabic, and in-app log sharing
 - Romanian Cinemagia trailers with a D-pad chooser, continuous subtitle auto-sync, a profile lock until logout, preferred subtitle languages, and an In Cinemas badge
 - Combined All / Toate sources view by default, an În cinema row on Home, and a missing-subtitles prompt when preferred languages are absent
 
 ## Install
-LG TVs on webOS 3 or later (ARM). Install the MovieTime `.ipk` (`tv.movietime.app`) with the TV in Developer Mode. It sits beside stock Stremio and Stremio Original.
+
+Download `movietime-webos.ipk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Read [installation and migration](../docs/INSTALL.md) and follow the [LG webOS guide](docs/install.md).
 
 ## Compatibility
 Developed and tested on webOS 4.4, and reported working by users on webOS 3 to 26. [More](docs/compatibility.md).
