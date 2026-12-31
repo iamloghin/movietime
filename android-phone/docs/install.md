@@ -1,15 +1,9 @@
-# Install Stremio Origin on an Android phone or tablet
+# Install MovieTime on an Android phone or tablet
 
-Download one file and open it. About two minutes.
+Read [Installation and migration](../../docs/INSTALL.md) before updating. Download `movietime-android.apk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Use the same APK for phones and tablets.
 
-**You need:** an Android phone or tablet (Android 7.0 or later) and the APK from this repository's Releases page: `stremio-origin-phone-1.2.2-arm64-v8a.apk` for nearly every phone from 2017 on, or `armeabi-v7a` for older 32-bit ones.
+1. Open the APK from **Downloads** on your Android device.
+2. If prompted, allow your browser or file manager to install unknown apps. Return to the installer and select **Install**. You can revoke the permission afterwards.
+3. Open **MovieTime** and use the profile ID from your administrator.
 
-## Steps
-1. **Download the APK** from Releases in the phone's browser.
-2. **Open it** from the notification or the Downloads app.
-3. **Allow installs from unknown apps** when Android asks: switch on the browser or file app you opened it with, and go back.
-4. **Install**, then **Open** and sign in with your Stremio account.
-
-## Good to know
-- **Updating:** update in the app.
-- **Casting:** to play on a TV, install Stremio Origin on the TV too, on the same network.
+If Android rejects the update, stop and keep your working installation.
