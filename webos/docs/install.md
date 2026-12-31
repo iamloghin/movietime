@@ -1,18 +1,8 @@
 # Install MovieTime on an LG TV
 
-Two ways: the Homebrew Channel, or the `.ipk` file from a computer.
+Read [Installation and migration](../../docs/INSTALL.md) before updating. Download `movietime-webos.ipk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Use a computer on the same network as the TV. The app ID is `tv.movietime.app`.
 
-MovieTime installs as `tv.movietime.app`, beside stock Stremio and Stremio Original (`tv.stremioorigin.app.original`).
-
-## With the Homebrew Channel
-The Homebrew Channel is installed on TVs set up with the [webOS Homebrew](https://www.webosbrew.org/) tools.
-
-1. **Open the Homebrew Channel** on the TV and search for **MovieTime**.
-2. If it doesn't show up, install the `.ipk` from a computer (below).
-3. **Install it**, then open MovieTime and connect with your profile ID.
-
-## With a computer (Developer Mode)
-**You need:** a computer on the same network as the TV, and `tv.movietime.app_1.2.3_arm.ipk`.
+## Developer Mode
 
 1. **On the TV, open the LG Content Store**, search for **Developer Mode**, and install it.
 2. **Open Developer Mode** and sign in with an LG developer account. It is free: you can make one on the [webOS TV developer site](https://webostv.developer.lge.com/).
@@ -20,8 +10,6 @@ The Homebrew Channel is installed on TVs set up with the [webOS Homebrew](https:
 4. **On the computer, install [Device Manager for webOS](https://github.com/webosbrew/dev-manager-desktop/releases)** and open it.
 5. **Add the TV:** choose **Add Device**, type the TV's IP address and the passphrase.
 6. **Install the file:** choose the `.ipk` you downloaded and install it.
-7. **On the TV, open MovieTime** and connect with your profile ID.
+7. Open **MovieTime**, enter your administrator-provided **Profile ID** and choose **Connect**.
 
-## Good to know
-- Developer Mode runs out after a while, and the apps installed this way are removed when it does. Open the Developer Mode app and press **Extend** to keep it on.
-- **Updating:** update in the app, or install a newer `.ipk`.
+Check the remaining session time in **Developer Mode** and select **Extend** before it expires. Expiry can remove apps installed this way. For manual updates, use the newer IPK from the same release page.
