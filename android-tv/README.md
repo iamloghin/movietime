@@ -6,19 +6,18 @@
   <img src="docs/platform-android-tv.svg" height="72" alt="Android" align="middle">
 </p>
 
-<h1 align="center">Stremio Origin for Android TV</h1>
+<h1 align="center">MovieTime for Android TV</h1>
 
-<p align="center">A native app for Stremio addons, written in C.</p>
+<p align="center">MovieTime is based on Stremio Origin, a native app for Stremio addons written in C.</p>
 
 <p align="center"><em>Stremio™ is a trademark of its owner. Stremio Origin is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Android is a trademark of its owner; its logo only shows which platform this is for.</em></p>
 
-<p align="center">You bring your own Stremio account and your own addons. The app ships empty and plays only the stream links your addons return.</p>
+<p align="center">Connect with the MovieTime profile ID supplied by your administrator. The app plays stream links returned by your profile’s addons.</p>
 
 ## Features
 - Seek previews: a picture of the film on the seek bar, for debrid and direct links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
-- Home, Discover, Library and Search, with the addons from your Stremio account
-- Profiles: up to five people per account, each with their own library, Continue Watching and Trakt, and an optional lock. They follow your Stremio account, and addons can be on or off per profile
+- Home, Discover, Library and Search, with the addons from your MovieTime profile
 - Home Studio: three Home layouts (Classic, Cinema, Unfold), Arrange rows, trailers in the poster, and Play from Home
 - Player Studio: try the player's settings on a playing sample
 - Taste: Love, Like or Not for me, and a For you shelf with mood pills on Discover
@@ -37,7 +36,7 @@
 - A viewer notice as a film starts: an age and its reasons, from IMDb's Parents Guide
 - A row for every catalog, with artwork, logos, trailers, people, reviews and ratings
 - Titles and descriptions in your language
-- Library, watched state and Continue Watching synced with your Stremio account
+- Library, watched state and Continue Watching synced with your MovieTime profile
 - Accent colour, a 12 or 24 hour clock and interface sounds
 - Dolby Vision, HDR10 and HLG where your Android TV supports them
 - Dolby Digital, DTS and TrueHD passed to your sound system, or decoded in the app when it can't take them
@@ -45,10 +44,11 @@
 - Picture size: original, fill or zoom
 - The app's own screen saver
 - Made for the Android TV remote
-- 28 languages, Arabic included (right to left); updates and Share logs from the app
+- 28 languages, including right-to-left Arabic, and in-app log sharing
 
 ## Install
-Install with the Downloader app, code **2557412**. Or open the APK from [Releases](https://github.com/stremio-origin/androidtv/releases) on your Android TV. Allow installs from unknown apps when Android asks. One APK covers 32-bit and 64-bit Android TVs. [Step by step](docs/install.md).
+
+Download `movietime-androidtv.apk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Read [installation and migration](../docs/INSTALL.md) and follow the [Android TV guide](docs/install.md).
 
 ## Compatibility
 Android 5.0 or later. Developed and tested on Android TV emulators (Android 12). Please tell me how it runs on yours. [More](docs/compatibility.md).
