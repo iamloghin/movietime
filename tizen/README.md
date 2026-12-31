@@ -17,8 +17,7 @@
 ## Features
 - Seek previews: a picture of the film on the seek bar, for debrid and direct links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
-- Home, Discover, Library and Search, with the addons from your Stremio account
-- Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
+- Home, Discover, Library and Search, with the addons from your MovieTime profile
 - Home Studio: three Home layouts (Classic, Cinema, Unfold), Arrange rows, trailers in the poster, and Play from Home
 - Player Studio: try the player's settings on a playing sample
 - Taste: Love, Like or Not for me, and a For you shelf with mood pills on Discover
@@ -38,7 +37,7 @@
 - A viewer notice as a film starts: an age and its reasons, from IMDb's Parents Guide
 - A row for every catalog, with artwork, logos, trailers, people, reviews and ratings
 - Titles and descriptions in your language
-- Library, watched state and Continue Watching synced with your Stremio account
+- Library, watched state and Continue Watching synced with your MovieTime profile
 - Accent colour, a 12 or 24 hour clock and interface sounds
 - DTS sound converted on the TV when it can't play it
 - Torrents, with an optional USB drive
@@ -48,10 +47,11 @@
 - 28 languages, Arabic included (right to left); Share logs from the app
 
 ## Install
-Turn on Developer Mode on the TV, then install the `.tpk` from [Releases](https://github.com/stremio-origin/tizen/releases) from a computer. [Step by step](docs/install.md).
+
+Download `movietime-tizen.tpk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Read [installation and migration](../docs/INSTALL.md) and follow the [Samsung Tizen guide](docs/install.md).
 
 ## Compatibility
-One `.tpk` serves every Samsung TV (`MovTime01`, app `MovTime01.MovieTime`), so it installs beside official Stremio and Stremio Original. The same app builds for LG webOS as `tv.movietime.app` (`tools/package.sh`). Developed and tested on Tizen 5.5, and reported working on 4.0, 6.0 and 8.0 by users. Updating: the app shows a code to open on a phone or computer, and you install the new `.tpk` from there. [More](docs/compatibility.md).
+The Samsung app ID is `MovTime01.MovieTime`. Device-specific certificate requirements may apply. See [Compatibility](docs/compatibility.md).
 
 ## Privacy
 - Connect uses a MovieTime profile ID against `https://movietime-sync.vercel.app`. The profile ID stays on the TV.
