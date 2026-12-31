@@ -6,19 +6,18 @@
   <img src="docs/platform-android-phone.svg" height="72" alt="Android" align="middle">
 </p>
 
-<h1 align="center">Stremio Origin for Android phones and tablets</h1>
+<h1 align="center">MovieTime for Android phones and tablets</h1>
 
-<p align="center">A native app for Stremio addons, written in C.</p>
+<p align="center">MovieTime is based on Stremio Origin, a native app for Stremio addons written in C.</p>
 
 <p align="center"><em>Stremio™ is a trademark of its owner. Stremio Origin is independent and unofficial, and is not affiliated with, endorsed by or sponsored by Stremio. Android is a trademark of its owner; its logo only shows which platform this is for.</em></p>
 
-<p align="center">You bring your own Stremio account and your own addons. The app ships empty and plays only the stream links your addons return.</p>
+<p align="center">Connect with the MovieTime profile ID supplied by your administrator. The app plays stream links returned by your profile’s addons.</p>
 
 ## Features
 - Seek previews: a picture of the film on the seek bar, for debrid, direct and torrent links
 - Trakt: link with a code, scrobbling, rows on Home, watched marks and Continue Watching from Trakt
-- Home, Discover, Library and Search, with the addons from your Stremio account
-- Profiles: up to five people per account, with faces and an optional lock. They follow your Stremio account, and addons can be on or off per profile
+- Home, Discover, Library and Search, with the addons from your MovieTime profile
 - Taste: Love, Like or Not for me, and a For you row on Home
 - Arrange rows on Home, and Search plays a pasted link or magnet
 - Film collections in order, in the Library too, and the next film after the credits
@@ -32,7 +31,7 @@
 - A viewer notice as a film starts: an age and its reasons, from IMDb's Parents Guide
 - A row for every catalog, with artwork, logos, trailers, people, reviews and ratings
 - Titles and descriptions in your language
-- Library, watched state and Continue Watching synced with your Stremio account
+- Library, watched state and Continue Watching synced with your MovieTime profile
 - Accent colour, taken from the artwork or the logo
 - Downloads to watch offline: torrents and direct links, a whole season or collection at once, kept in the app, a folder or on an SD card
 - Watch a download while it is still downloading, torrent or direct link
@@ -44,10 +43,11 @@
 - DTS and TrueHD sound decoded in the app, and HDR10 where your phone supports it; Dolby Vision files play as their HDR10 or SDR layer
 - Pinch to zoom, and a wider layout on tablets
 - Play in the built-in player or send a stream to an external player
-- 28 languages, Arabic included (right to left); updates and Share logs from the app
+- 28 languages, including right-to-left Arabic, and in-app log sharing
 
 ## Install
-Download the APK from [Releases](https://github.com/stremio-origin/android-phone/releases) and open it. Allow installs from unknown apps when Android asks. Use `arm64-v8a` for nearly every phone from 2017 on and `armeabi-v7a` for older 32-bit ones.
+
+Download `movietime-android.apk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). Read [installation and migration](../docs/INSTALL.md) and follow the [Android Phone guide](docs/install.md).
 
 ## Compatibility
 Android 7.0 or later. Developed and tested on Android 14. [More](docs/compatibility.md).
