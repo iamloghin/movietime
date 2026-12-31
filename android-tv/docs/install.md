@@ -1,12 +1,9 @@
-# Install Stremio Origin on an Android TV
+# Install MovieTime on Android TV
 
-Use the Downloader app. About two minutes.
+Read [Installation and migration](../../docs/INSTALL.md) before updating. Download `movietime-androidtv.apk` from the [latest MovieTime release](https://github.com/iamloghin/movietime/releases/latest). You can also download the APK on a computer and transfer it to the TV using a USB drive.
 
-## Steps
-1. **On the Android TV, install Downloader** (by AFTVnews) from the store.
-2. **Open Downloader** and type the code **2557412** in the address box, then choose **Go**.
-3. **Install.** If Android asks, allow Downloader to install unknown apps, then go back and install again.
-4. **Open Stremio Origin** and sign in with your Stremio account.
+1. Open the APK on the TV using a file manager.
+2. If prompted, allow that file manager to install unknown apps. Return to the installer and choose **Install**. You can revoke the permission afterwards.
+3. Open **MovieTime**, enter your administrator-provided **Profile ID** and choose **Connect**.
 
-## Good to know
-- **Updating:** update in the app.
+If Android rejects the update, stop and keep your working installation.
