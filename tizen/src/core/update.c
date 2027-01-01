@@ -43,6 +43,7 @@
 #ifndef MOVIETIME_RELEASE
 #define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
+#include "../../../shared/release_check.h"
 typedef struct { char ver[32], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
   char cur[24], appinfo[1200]; int read; Rel avail; int has, state; char msg[240]; unsigned serial;
@@ -57,7 +58,7 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
-  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
+  snprintf(U.cur, sizeof U.cur, "%s", MT_RUNNING_TAG);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
   for (int i = 0; i < 2; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
@@ -115,7 +116,7 @@ static int reached; /* the release list or the listing answered: finding nothing
 static int stList = -1, stListing = -1; /* what the release list and the listing answered (-1: not asked this time), for the log */
 static void done(const Rel *best, int manual) {
   char at[32]; snprintf(at, sizeof at, "%.0f", now_ms()); store_set("updAt", at);
-  if (best && U.cur[0] && ver_cmp(best->ver, U.cur) > 0) {
+  if (best && mt_release_newer(best->ver, U.cur)) {
     U.avail = *best; U.has = 1; U.state = UPD_AVAIL; store_set("updVer", best->ver);
     fprintf(stderr, "[update] %s available (running %s)\n", best->ver, U.cur);
     if (!manual) { if (player_open()) pillPend = 1; else pill_show(); } /* (never over a film: after it) */
@@ -153,7 +154,7 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   (void)len; int manual = (int)(size_t)ud; Rel best; memset(&best, 0, sizeof best); stList = st; stListing = -1;
   cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
   reached = cJSON_IsObject(r);
-  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+  if (reached && mt_release_matches(r, "movietime-tizen.tpk")) {
     const char *tag = js_str(r, "tag_name", js_str(r, "name", ""));
     const char *page = js_str(r, "html_url", "");
     if (tag && *tag) {

@@ -30,6 +30,7 @@
 #ifndef MOVIETIME_RELEASE
 #define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
+#include "../../../shared/release_check.h"
 #define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 typedef struct { char ver[32], url[512], html[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
 static struct {
@@ -45,7 +46,7 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
-  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
+  snprintf(U.cur, sizeof U.cur, "%s", MT_RUNNING_TAG);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
   for (int i = 0; i < 2 && !U.appinfo[0]; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
@@ -67,6 +68,8 @@ unsigned update_serial(void) { return U.serial; }
 
 static const char *rel_body(const char *s) { return s && (*s == 'v' || *s == 'V') ? s + 1 : (s ? s : ""); }
 static int ver_cmp(const char *a, const char *b) {
+  int ac = mt_calendar_code(a), bc = mt_calendar_code(b);
+  if (ac && bc) return (ac > bc) - (ac < bc);
   a = rel_body(a); b = rel_body(b);
   for (int i = 0; i < 3; i++) { long x = a ? strtol(a, NULL, 10) : 0, y = b ? strtol(b, NULL, 10) : 0;
     if (x != y) return x > y ? 1 : -1;
@@ -112,7 +115,7 @@ static int reached; /* the release list or the listing answered: finding nothing
 static int lastSt; /* the list's HTTP answer (0: none), for the log when it could not be read */
 static void done(const Rel *best, int manual) {
   char at[32]; snprintf(at, sizeof at, "%.0f", now_ms()); store_set("updAt", at);
-  if (best && U.cur[0] && ver_cmp(best->ver, U.cur) > 0) {
+  if (best && mt_release_newer(best->ver, U.cur)) {
     U.avail = *best; U.has = 1; U.state = UPD_AVAIL; store_set("updVer", best->ver);
     fprintf(stderr, "[update] %s available (running %s)\n", best->ver, U.cur);
     if (!manual) { if (player_open()) pillPend = 1; else pill_show(); } /* (never over a film: after it) */
@@ -129,7 +132,7 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   (void)len; int manual = (int)(size_t)ud; Rel best; memset(&best, 0, sizeof best); lastSt = st;
   cJSON *r = st == 200 ? cJSON_Parse((const char *)body) : NULL;
   reached = cJSON_IsObject(r);
-  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+  if (reached && mt_release_matches(r, "movietime-webos.ipk")) {
     const char *tag = cJSON_IsString(cJSON_GetObjectItemCaseSensitive(r, "tag_name")) ? cJSON_GetObjectItemCaseSensitive(r, "tag_name")->valuestring : "";
     const char *html = cJSON_IsString(cJSON_GetObjectItemCaseSensitive(r, "html_url")) ? cJSON_GetObjectItemCaseSensitive(r, "html_url")->valuestring : "";
     if (tag[0]) {

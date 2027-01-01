@@ -30,6 +30,7 @@
 #ifndef MOVIETIME_RELEASE
 #define MOVIETIME_RELEASE "v2026.12.30-1" /* embedded at build time: vYYYY.MM.DD-N */
 #endif
+#include "../../../shared/release_check.h"
 #define UPD_GH "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_APK "movietime-androidtv.apk"
 typedef struct { char ver[24], url[512], sha[72]; char notes[5][256]; int nnotes; } Rel;
@@ -46,13 +47,13 @@ static double now_ms(void) { struct timespec t; clock_gettime(CLOCK_REALTIME, &t
 /* "1.0.0" from appinfo.json beside the binary (the package), or pkg/ for the Mac preview */
 static void read_current(void) {
   if (U.read) return; U.read = 1;
-  snprintf(U.cur, sizeof U.cur, "%s", MOVIETIME_RELEASE);
+  snprintf(U.cur, sizeof U.cur, "%s", MT_RUNNING_TAG);
   const char *cands[2] = { "%s/../appinfo.json", "%s/../pkg/appinfo.json" };
   for (int i = 0; i < 2 && !U.cur[0]; i++) {
     char p[1200]; snprintf(p, sizeof p, cands[i], plat_asset_dir());
     FILE *f = fopen(p, "rb"); if (!f) continue; char b[4096]; size_t n = fread(b, 1, sizeof b - 1, f); b[n] = 0; fclose(f);
     cJSON *j = cJSON_Parse(b); cJSON *v = cJSON_GetObjectItemCaseSensitive(j, "version");
-    if (cJSON_IsString(v) && v->valuestring) snprintf(U.appinfo, sizeof U.appinfo, "%s", p); /* the running release is MOVIETIME_RELEASE */
+    if (cJSON_IsString(v) && v->valuestring) snprintf(U.appinfo, sizeof U.appinfo, "%s", p); /* the running release is MT_RUNNING_TAG */
     cJSON_Delete(j);
   }
   { char w[1200], sh[1200]; snprintf(w, sizeof w, "%s/relaunch.wait", plat_data_dir()); snprintf(sh, sizeof sh, "%s/relaunch.sh", plat_data_dir()); if (access(w, F_OK)) unlink(sh); } /* the script that opened the app again after its update: done once it stops waiting */
@@ -122,7 +123,7 @@ static int reached; /* the release list or the listing answered: finding nothing
 static int lastSt; /* the list's HTTP answer (0: none), for the log when it could not be read */
 static void done(const Rel *best, int manual) {
   char at[32]; snprintf(at, sizeof at, "%.0f", now_ms()); store_set("updAt", at);
-  if (best && U.cur[0] && ver_cmp(best->ver, U.cur) > 0) {
+  if (best && mt_release_newer(best->ver, U.cur)) {
     U.avail = *best; U.has = 1; U.state = UPD_AVAIL; store_set("updVer", best->ver);
     fprintf(stderr, "[update] %s available (running %s)\n", best->ver, U.cur);
     if (!manual) { if (player_open()) pillPend = 1; else pill_show(); } /* (never over a film: after it) */
@@ -150,7 +151,7 @@ static void on_releases(int st, const unsigned char *body, size_t len, void *ud)
   (void)len; int manual = (int)(size_t)ud; Rel best; int has = 0; memset(&best, 0, sizeof best); lastSt = st;
   cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
   reached = cJSON_IsObject(r);
-  if (reached && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "draft")) && !cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(r, "prerelease"))) {
+  if (reached && mt_release_matches(r, UPD_APK)) {
     cJSON *tag = cJSON_GetObjectItemCaseSensitive(r, "tag_name"), *a;
     const char *ver = cJSON_IsString(tag) ? tag->valuestring : "";
     cJSON_ArrayForEach(a, cJSON_GetObjectItemCaseSensitive(r, "assets")) {

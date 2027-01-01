@@ -9,7 +9,9 @@ export ORIGIN_BUILD="$HOME/origin-build"
 p=$ORIGIN_BUILD
 mkdir "$p" || { echo "Use a fresh runner with no ~/origin-build"; exit 1; }
 mkdir -p "$p"/{mac,src,android,sdk} "$out"
+export MOVIETIME_RELEASE="${MOVIETIME_RELEASE:?Explicit release tag required}"
 cd "$platform"
+python3 -I "$root/ci/release_meta.py" stage "$platform"
 fetch() { curl --fail --location --retry 3 --proto '=https' "$1" -o "$p/src/${1##*/}"; }
 if [[ $platform != webos ]]; then
   fetch https://github.com/libsdl-org/SDL/releases/download/release-2.30.12/SDL2-2.30.12.tar.gz

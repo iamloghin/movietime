@@ -40,6 +40,7 @@
 #ifndef MOVIETIME_RELEASE
 #define MOVIETIME_RELEASE "v2026.12.30-1"
 #endif
+#include "../../../shared/release_check.h"
 #define UPD_GH "https://api.github.com/repos/stremio-origin/" SB_REPO "/releases?per_page=8"
 #define UPD_MT "https://api.github.com/repos/iamloghin/movietime/releases/latest"
 #define UPD_MAN "https://stremio-origin.github.io/" SB_REPO "/api/apps/" SB_APP_ID "/manifest.json"
@@ -72,7 +73,7 @@ static void read_current(void) {
 }
 const char *update_current(void) {
 #ifdef SB_PHONE
-  return MOVIETIME_RELEASE;
+  return MT_RUNNING_TAG;
 #else
   read_current(); return U.cur;
 #endif
@@ -140,7 +141,7 @@ static int reached; /* the release list or the listing answered: finding nothing
 static int lastSt; /* the list's HTTP answer (0: none), for the log when it could not be read */
 static void done(const Rel *best, int manual) {
   char at[32]; snprintf(at, sizeof at, "%.0f", now_ms()); store_set("updAt", at);
-  if (best && U.cur[0] && ver_cmp(best->ver, U.cur) > 0) {
+  if (best && mt_release_newer(best->ver, U.cur)) {
     U.avail = *best; U.has = 1; U.state = UPD_AVAIL; store_set("updVer", best->ver);
     fprintf(stderr, "[update] %s available (running %s)\n", best->ver, U.cur);
     if (!manual) { if (player_open()) pillPend = 1; else pill_show(); } /* (never over a film: after it) */
@@ -211,7 +212,7 @@ static void on_mt_release(int st, const unsigned char *body, size_t len, void *u
   cJSON *r = st == 200 && body ? cJSON_Parse((const char *)body) : NULL;
   const char *tag = cJSON_IsObject(r) ? js_str(r, "tag_name", "") : "";
   Rel best; memset(&best, 0, sizeof best); int has = 0;
-  if (cJSON_IsObject(r) && tag[0]) {
+  if (mt_release_matches(r, "movietime-android.apk")) {
     reached = 1;
     snprintf(best.ver, sizeof best.ver, "%s", tag);
     const cJSON *a;
@@ -229,11 +230,11 @@ static void on_mt_release(int st, const unsigned char *body, size_t len, void *u
   }
   cJSON_Delete(r);
   { int y = 0, m = 0, d = 0, n = 0; int tagged = tag_parts(best.ver, &y, &m, &d, &n);
-  if (reached && tagged && tag_cmp(best.ver, MOVIETIME_RELEASE) > 0 && has && best.url[0]) {
+  if (reached && tagged && mt_release_newer(best.ver, MT_RUNNING_TAG) && has && best.url[0]) {
     U.avail = best; U.has = 1; U.state = UPD_AVAIL;
-    fprintf(stderr, "[update] %s available (running %s)\n", best.ver, MOVIETIME_RELEASE);
+    fprintf(stderr, "[update] %s available (running %s)\n", best.ver, MT_RUNNING_TAG);
     if (!manual) { if (player_open()) pillPend = 1; else pill_show(); }
-  } else if (reached && tagged && tag_cmp(best.ver, MOVIETIME_RELEASE) <= 0) {
+  } else if (reached && tagged && tag_cmp(best.ver, MT_RUNNING_TAG) <= 0) {
     U.has = 0; U.state = UPD_NONE;
     if (manual) toast(T("You have the latest version"), 2000, NULL);
     fprintf(stderr, "[update] up to date\n");
